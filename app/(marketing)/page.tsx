@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import {
   AlertTriangle, ArrowRight, Briefcase, Building2, Calculator, Check, ChevronDown, CloudUpload, FileSpreadsheet,
@@ -6,7 +7,9 @@ import {
 import { ProductPreview } from "@/components/marketing/ProductPreview";
 import { BRAND } from "@/lib/brand";
 import { MAX_MB, MAX_PAGES } from "@/lib/extract";
-import { PLANS } from "@/lib/placeholders";
+import { BillingNotice, PlanCards, RegionPicker } from "@/components/Pricing";
+import { regionalPricing } from "@/lib/pricing";
+import { detectCountry } from "@/lib/region";
 
 function SectionHeading({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
   return (
@@ -49,7 +52,9 @@ const FAQ = [
   { q: "How are uploaded documents handled?", a: "Uploaded PDFs are stored privately and used only to extract your invoice data. With AI extraction enabled, the PDF is sent to our AI provider for processing. You can delete a document and its PDF at any time." },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const { country, source } = detectCountry(await headers());
+  const pricing = regionalPricing(country);
   return (
     <>
       {/* Hero */}
@@ -150,22 +155,13 @@ export default function LandingPage() {
 
       {/* Pricing */}
       <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 lg:py-24">
-        <SectionHeading eyebrow="Pricing" title="Simple monthly plans" text="Pay for the volume you process. Final pricing is being decided." />
-        <p className="mx-auto mt-6 w-fit rounded-full bg-orange-soft px-3 py-1 text-xs font-medium text-orange">Placeholder pricing: amounts not final</p>
-        <div className="mt-10 grid gap-4 lg:grid-cols-3">
-          {PLANS.map((p) => (
-            <div key={p.name} className={`card relative flex flex-col p-6 ${p.featured ? "border-violet ring-1 ring-violet" : ""}`}>
-              {p.featured && <span className="absolute -top-3 left-6 rounded-full bg-violet px-2.5 py-0.5 text-xs font-medium text-white">Most popular</span>}
-              <h3 className="font-semibold">{p.name}</h3>
-              <p className="mt-1 text-sm text-muted">{p.blurb}</p>
-              <p className="mt-5"><span className="text-4xl font-semibold tracking-tight">{p.price}</span><span className="text-sm text-muted">{p.period}</span></p>
-              <ul className="mt-6 flex-1 space-y-2.5 text-sm">
-                {p.features.map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />{f}</li>)}
-              </ul>
-              <Link href="/signup" className={`mt-8 justify-center ${p.featured ? "btn-primary" : "btn"}`}>{p.cta}</Link>
-            </div>
-          ))}
+        <SectionHeading eyebrow="Pricing" title="Simple monthly plans" text="Every plan includes the full product. Plans differ only in how many pages you can process each month." />
+        <div className="mt-8 space-y-4">
+          <RegionPicker pricing={pricing} source={source} action="/pricing" />
+          <div className="mx-auto max-w-3xl"><BillingNotice /></div>
         </div>
+        <div className="mt-10"><PlanCards pricing={pricing} /></div>
+        <p className="mt-8 text-center"><Link href="/pricing" className="btn">Compare plans and pricing FAQs <ArrowRight className="size-4" aria-hidden /></Link></p>
       </section>
 
       {/* FAQ */}

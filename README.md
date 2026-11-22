@@ -55,5 +55,5 @@ This is the core workflow only. Before taking paying customers you still need:
 
 - **Accounts and auth.** There is no login. Anyone who can reach the server sees every document. Run it locally or behind your own auth.
 - **Storage.** It uses a JSON file and a local folder, which works for a single server process. Move to Postgres and private object storage before multi-instance hosting. Background jobs run in-process via Next.js `after()`. A restart interrupts them, and they show up as "Failed: interrupted" with a Reprocess button.
-- **Billing.** Razorpay subscriptions, quotas and pricing pages are not built (design in `docs/architecture.md`).
+- **Billing.** Regional pricing (`/pricing`, config in `lib/pricing.ts`) and the plan page (`/app/billing`) are display only. Razorpay subscriptions, payments and quota enforcement are not built (design in `docs/architecture.md`).
 - **Other missing pieces:** landing page, emails, admin panel, analytics, rate limiting, automatic file expiry.

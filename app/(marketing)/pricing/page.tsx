@@ -1,0 +1,64 @@
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { ChevronDown } from "lucide-react";
+import { BillingNotice, ComparisonTable, PlanCards, RegionPicker, pages } from "@/components/Pricing";
+import { BRAND } from "@/lib/brand";
+import { LOCAL_PRICES, PLAN_IDS, PLANS, countryName, regionalPricing } from "@/lib/pricing";
+import { detectCountry } from "@/lib/region";
+
+export const metadata: Metadata = { title: "Pricing", description: `${BRAND.name} plans and regional monthly pricing.` };
+
+const localCountries = Object.keys(LOCAL_PRICES).map(countryName).join(" and ");
+const limits = PLAN_IDS.map((id) => `${PLANS[id].name} ${pages(PLANS[id].monthlyPages)}`).join(", ");
+
+const FAQ = [
+  { q: "Can I subscribe now?", a: "Not yet. Billing is not available, so no plan can be bought and no payment is taken. These prices show what we plan to charge when billing launches." },
+  { q: "How will billing work?", a: "Plans are billed monthly. Payment methods, invoices and cancellation will be handled from your account once billing launches." },
+  { q: "What counts towards my monthly limit?", a: `Pages, not files: a three-page invoice uses three pages. Proposed monthly allowances are ${limits}. These limits are early estimates and may change before launch.` },
+  { q: "What happens if I reach my limit?", a: "That hasn't been decided yet. During the preview nothing is limited or charged." },
+  { q: "Why do prices differ by country?", a: "We price by region so the product is affordable for accounting teams in lower-cost markets. The plans and features are the same everywhere; only the price differs." },
+  { q: "How is my region chosen?", a: "For display, we estimate your country from your approximate location or browser language, and you can pick another country above. This is only a guide: when billing launches, your billing country will be confirmed at checkout and that decides your price." },
+  { q: "Which currencies are shown?", a: `Prices are shown in local currency for ${localCountries}, and in US dollars everywhere else. The currency you are actually charged in will be confirmed when billing launches.` },
+  { q: "Do prices include tax?", a: "Not decided yet. How taxes such as GST or VAT apply will be shown at checkout when billing launches." },
+];
+
+export default async function PricingPage({ searchParams }: PageProps<"/pricing">) {
+  const sp = await searchParams;
+  const { country, source } = detectCountry(await headers(), typeof sp.country === "string" ? sp.country : null);
+  const pricing = regionalPricing(country);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-16 px-4 py-16 sm:px-6 lg:py-20">
+      <section className="space-y-8">
+        <div className="mx-auto max-w-2xl text-center">
+          <p className="text-sm font-medium text-violet">Pricing</p>
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Monthly plans, priced for your region</h1>
+          <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan includes the full product. Plans differ only in how many pages you can process each month.</p>
+        </div>
+        <RegionPicker pricing={pricing} source={source} action="/pricing" />
+        <div className="mx-auto max-w-3xl"><BillingNotice /></div>
+        <PlanCards pricing={pricing} />
+      </section>
+
+      <section aria-labelledby="compare" className="space-y-6">
+        <h2 id="compare" className="text-center text-2xl font-semibold tracking-tight">Compare plans</h2>
+        <ComparisonTable pricing={pricing} />
+      </section>
+
+      <section aria-labelledby="pricing-faq" className="mx-auto max-w-3xl space-y-6">
+        <h2 id="pricing-faq" className="text-center text-2xl font-semibold tracking-tight">Billing and pricing questions</h2>
+        <div className="divide-y divide-line rounded-xl border border-line bg-panel">
+          {FAQ.map((f) => (
+            <details key={f.q} className="group px-5">
+              <summary className="flex cursor-pointer list-none items-center gap-4 py-4 font-medium [&::-webkit-details-marker]:hidden">
+                {f.q}
+                <ChevronDown className="ml-auto size-4 shrink-0 text-muted transition group-open:rotate-180" aria-hidden />
+              </summary>
+              <p className="pb-5 text-sm leading-relaxed text-muted">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

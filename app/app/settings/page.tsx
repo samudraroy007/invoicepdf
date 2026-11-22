@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { CreditCard, SlidersHorizontal, UserRound } from "lucide-react";
 import { PageHeader, PreviewNote } from "@/components/ui";
 import { MOCK_PROFILE, MOCK_SUBSCRIPTION } from "@/lib/placeholders";
+import { PLANS } from "@/lib/pricing";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -67,14 +68,10 @@ export default function SettingsPage() {
       <Section icon={CreditCard} title="Subscription" description="Your plan and monthly usage.">
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4">
           <div>
-            <div className="font-medium">{MOCK_SUBSCRIPTION.plan}</div>
-            <div className="text-sm text-muted">{MOCK_SUBSCRIPTION.status}</div>
+            <div className="font-medium">{MOCK_SUBSCRIPTION.planId ? PLANS[MOCK_SUBSCRIPTION.planId].name : "No plan"}</div>
+            <div className="text-sm text-muted">Billing is not yet available</div>
           </div>
-          <Link href="/#pricing" className="btn ml-auto">View plans</Link>
-        </div>
-        <div>
-          <div className="mb-1.5 flex justify-between text-sm"><span className="font-medium">Invoices this month</span><span className="text-muted">Usage tracking not connected</span></div>
-          <div className="h-2 rounded-full bg-side" aria-hidden />
+          <Link href="/app/billing" className="btn ml-auto">Plan and billing</Link>
         </div>
       </Section>
     </div>

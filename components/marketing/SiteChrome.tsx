@@ -6,7 +6,7 @@ import { BrandMark, Logo } from "../ui";
 const LINKS = [
   { href: "/#features", label: "Features" },
   { href: "/#how-it-works", label: "How it works" },
-  { href: "/#pricing", label: "Pricing" },
+  { href: "/pricing", label: "Pricing" },
   { href: "/#faq", label: "FAQ" },
 ];
 
@@ -42,7 +42,7 @@ export function SiteNav() {
 
 export function SiteFooter() {
   const cols = [
-    { title: "Product", links: [["Features", "/#features"], ["How it works", "/#how-it-works"], ["Pricing", "/#pricing"], ["FAQ", "/#faq"]] },
+    { title: "Product", links: [["Features", "/#features"], ["How it works", "/#how-it-works"], ["Pricing", "/pricing"], ["FAQ", "/#faq"]] },
     { title: "Account", links: [["Log in", "/login"], ["Get started", "/signup"], ["Open the app", "/app"]] },
     { title: "Company", links: [["Contact", `mailto:${BRAND.supportEmail}`], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"]] },
   ];

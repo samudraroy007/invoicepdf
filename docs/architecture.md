@@ -69,7 +69,14 @@ Pre-existing nit: `friendly()` in `lib/pipeline.ts` falls back to the raw error 
    - apply to `subscriptions` only if the event is newer than `last_event_at` (webhooks can arrive out of order).
 4. Events to handle: `subscription.authenticated`, `.activated`, `.charged` (renewal: move the period forward), `.pending` (payment failing, retrying), `.halted` (retries exhausted: revoke), `.cancelled`, `.completed`, `.paused`, `.resumed`, `.updated`.
 5. Entitlement check (server-side, before enqueueing a job): a live subscription with `current_period_end > now()`, and `sum(usage_records.pages)` for the current period plus this upload's pages ≤ `monthly_page_limit`.
-6. Decide later: plans and prices, the free tier, the grace policy while `pending`, and which payment methods (UPI Autopay / cards / eMandate) your Razorpay account supports for subscriptions.
+6. Decide later: the free tier, the grace policy while `pending`, and which payment methods (UPI Autopay / cards / eMandate) your Razorpay account supports for subscriptions.
+
+### Regional pricing (Stage 5: display only)
+
+- `lib/pricing.ts` is the single source of truth for plans, page limits (proposed), features, country tiers, USD tier prices and local-currency prices (INR for India, GBP for the UK). It has no payment-provider code.
+- Each distinct price has a stable `priceKey`, e.g. `pro-t4-usd-month` or `pro-in-inr-month` (3 plans × (4 tiers + 2 local) = 18 keys). At checkout, the server maps `priceKey` to a Razorpay `plan_id` from a server-side table, one Razorpay plan per key.
+- `lib/region.ts` guesses the country from `?country=`, the host's IP-country header (`x-vercel-ip-country` / `cf-ipcountry`) or the Accept-Language region, **for display only**. At checkout the server must determine the billing country itself (for example from the billing address and the payment method's issuing country, checked against IP), compute the `priceKey` from that, and never accept a price, tier or country sent by the browser.
+- Usage shown on `/app/billing` is pages in documents uploaded this calendar month, from the local store. Limits are not enforced.
 
 ## Credentials to obtain (not needed until Stage 3)
 
