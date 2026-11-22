@@ -1,0 +1,134 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Download, Sparkles } from "lucide-react";
+import { money, shortDate } from "@/lib/format";
+import type { Doc } from "@/lib/schema";
+import { Dropzone } from "./Dropzone";
+
+type Row = { supplier: string | null; number: string | null; date: string | null; description: string | null; qty: number | null; price: number | null; total: number | null; currency: string | null };
+
+// Synthetic example rows, shown until the user uploads something.
+const SAMPLE: Row[] = [
+  ["Northwind Office Supply", "INV-2026-0142", "2026-10-14", "Copy paper A4 (box)", 10, 42.5, 425],
+  ["Northwind Office Supply", "INV-2026-0142", "2026-10-14", "Toner cartridge TN-760", 3, 89, 267],
+  ["Northwind Office Supply", "INV-2026-0142", "2026-10-14", "Desk organizer", 4, 12.25, 49],
+  ["Bluebird Logistics", "BL-88213", "2026-10-18", "Pallet freight, Austin → Dallas", 2, 310, 620],
+  ["Bluebird Logistics", "BL-88213", "2026-10-18", "Liftgate delivery", 1, 75, 75],
+  ["Greenleaf Cleaning Co.", "GC-1007", "2026-10-21", "Office cleaning, October", 1, 860, 860],
+  ["Greenleaf Cleaning Co.", "GC-1007", "2026-10-21", "Window washing", 1, 140, 140],
+  ["Pixel & Pine Studio", "PP-2026-31", "2026-10-25", "Logo refresh (hours)", 12, 95, 1140],
+  ["Pixel & Pine Studio", "PP-2026-31", "2026-10-25", "Stock photo license", 2, 49, 98],
+  ["Summit Coffee Roasters", "SCR-4471", "2026-10-30", "Espresso beans 5 lb", 6, 64.5, 387],
+].map(([supplier, number, date, description, qty, price, total]) => ({ supplier, number, date, description, qty, price, total, currency: "USD" }) as Row);
+
+const WORDS = [
+  "Herding decimals", "Interrogating the PDF", "Bribing the tax column", "Untangling line items",
+  "Convincing totals to add up", "Asking the invoice nicely", "Ironing out the cells", "Counting beans",
+  "Teaching PDFs some manners", "Sharpening spreadsheets", "Negotiating with rounding errors", "Alphabetizing the chaos",
+];
+
+const toRows = (docs: Doc[]): Row[] =>
+  docs.flatMap(({ invoice: i }) => {
+    if (!i) return [];
+    const base = { supplier: i.supplierName, number: i.invoiceNumber, date: i.invoiceDate, currency: i.currency };
+    return i.lineItems.length
+      ? i.lineItems.map((l) => ({ ...base, description: l.description, qty: l.quantity, price: l.unitPrice, total: l.lineTotal }))
+      : [{ ...base, description: "(no line items)", qty: null, price: null, total: i.total }];
+  });
+
+export function UploadFlow() {
+  const [ids, setIds] = useState<string[]>([]);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [word, setWord] = useState(0);
+  const working = ids.length > 0 && (docs.length < ids.length || docs.some((d) => d.status === "queued" || d.status === "processing"));
+
+  useEffect(() => {
+    if (!working) return;
+    const poll = async () => {
+      const got = await Promise.all(ids.map((id) => fetch(`/api/documents/${id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+      setDocs(got.filter(Boolean));
+    };
+    poll();
+    const p = setInterval(poll, 1500);
+    const w = setInterval(() => setWord((n) => (n + 1 + Math.floor(Math.random() * (WORDS.length - 1))) % WORDS.length), 1400);
+    return () => (clearInterval(p), clearInterval(w));
+  }, [working, ids]);
+
+  const done = ids.length > 0 && !working;
+  const failed = docs.filter((d) => d.status === "failed");
+  const rows = done ? toRows(docs) : SAMPLE;
+  const extracted = docs.filter((d) => d.invoice).map((d) => d.id);
+
+  return (
+    <div className="space-y-0">
+      <Dropzone onUploaded={(next) => (setDocs([]), setIds(next))} />
+
+      {/* connector between the two boxes */}
+      <div className="flex flex-col items-center py-4" aria-live="polite">
+        <div className={`h-6 w-px ${working ? "flow-line" : "bg-line"}`} />
+        {working ? (
+          <div className="my-2 flex items-center gap-2 rounded-full bg-violet-soft px-4 py-2 text-sm font-medium text-violet shadow-sm">
+            <Sparkles className="size-4 animate-spin [animation-duration:3s]" />
+            <span key={word} className="animate-[fade_0.4s_ease-out]">{WORDS[word]}…</span>
+          </div>
+        ) : done ? (
+          <div className="my-2 rounded-full bg-green-soft px-4 py-2 text-sm font-medium text-green">
+            Done: {extracted.length} of {ids.length} extracted
+          </div>
+        ) : (
+          <div className="my-2 text-xs text-muted">↓ your PDFs come out like this</div>
+        )}
+        <div className={`h-6 w-px ${working ? "flow-line" : "bg-line"}`} />
+      </div>
+
+      <section className={`card transition ${working ? "opacity-50" : ""}`}>
+        <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
+          <h2 className="font-semibold">{done ? "Your extracted data" : "Example output"}</h2>
+          {!done && <span className="rounded-full bg-side px-2 py-0.5 text-xs text-muted">sample, 10 rows</span>}
+          {done && extracted.length > 0 && (
+            <div className="ml-auto flex gap-2">
+              <Link href={extracted.length === 1 ? `/documents/${extracted[0]}` : "/documents"} className="btn">Review</Link>
+              <a href={`/api/export?format=csv&ids=${extracted.join(",")}`} className="btn-primary"><Download className="size-4" /> Download CSV</a>
+            </div>
+          )}
+        </div>
+        {failed.map((d) => (
+          <p key={d.id} className="border-b border-line bg-red-soft px-4 py-2 text-sm text-red">✕ {d.fileName}: {d.error}</p>
+        ))}
+        {done && rows.length === 0 ? (
+          <p className="p-8 text-center text-sm text-muted">Nothing could be extracted.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted">
+                <tr className="border-b border-line">
+                  <th className="px-4 py-2.5 font-medium">Supplier</th>
+                  <th className="px-4 py-2.5 font-medium">Invoice #</th>
+                  <th className="px-4 py-2.5 font-medium">Date</th>
+                  <th className="px-4 py-2.5 font-medium">Description</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Qty</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Unit price</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Line total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, k) => (
+                  <tr key={k} className="border-b border-line last:border-0 hover:bg-side">
+                    <td className="px-4 py-2.5 font-medium whitespace-nowrap">{r.supplier ?? "—"}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">{r.number ?? "—"}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">{shortDate(r.date)}</td>
+                    <td className="min-w-56 px-4 py-2.5">{r.description ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{r.qty ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{money(r.price)}</td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums">{money(r.total, r.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
