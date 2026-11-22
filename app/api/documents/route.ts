@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { after, NextResponse } from "next/server";
 import { deletePdf, isId, listDocuments, mutate, savePdf } from "@/lib/db";
 import { inspectPdf } from "@/lib/extract";
-import { processMany } from "@/lib/pipeline";
+import { processMany, revalidateAll } from "@/lib/pipeline";
 import type { Doc } from "@/lib/schema";
 
 const MAX_FILES = Number(process.env.MAX_FILES_PER_UPLOAD ?? 50);
@@ -47,6 +47,7 @@ export async function DELETE(req: Request) {
   const removed = mutate((db) => {
     const gone = db.documents.filter((d) => ids.includes(d.id)).map((d) => d.id);
     db.documents = db.documents.filter((d) => !gone.includes(d.id));
+    if (gone.length) revalidateAll(db.documents);
     return gone;
   });
   removed.forEach(deletePdf);

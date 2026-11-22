@@ -20,9 +20,11 @@
   --font-mono: var(--font-geist-mono);
 }
 
-body {
-  background: var(--color-canvas);
-  color: var(--color-ink);
+@layer base {
+  body {
+    background: var(--color-panel);
+    color: var(--color-ink);
+  }
 }
 
 @utility card {

@@ -13,8 +13,9 @@ export function ReprocessButton({ id }: { id: string }) {
       onClick={async () => {
         if (!confirm("Re-run extraction? Any manual corrections on this document will be replaced.")) return;
         setBusy(true);
-        await fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess" }) });
+        const res = await fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess" }) }).catch(() => null);
         setBusy(false);
+        if (!res?.ok) alert(res ? "This document is already processing or no longer exists." : "Couldn't reach the server. Try again.");
         router.refresh();
       }}
     >

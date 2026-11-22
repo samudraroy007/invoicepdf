@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test lib/*.test.ts",
+    "test": "node --import ./tests/setup.mjs --test lib/*.test.ts tests/*.test.ts",
+    "backup": "node scripts/backup-data.mjs",
     "sample": "node scripts/make-sample-invoice.mjs"
   },
   "dependencies": {

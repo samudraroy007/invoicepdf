@@ -12,6 +12,15 @@ export function revalidate(doc: Doc, all: Doc[]) {
   doc.issues = doc.invoice ? validateInvoice(doc.invoice, others) : [];
 }
 
+/** After documents are removed, drop duplicate warnings that pointed at them. */
+export function revalidateAll(all: Doc[]) {
+  for (const d of all) {
+    if (!d.invoice) continue;
+    revalidate(d, all);
+    if (d.status === "needs_review" && !d.issues.length) d.status = "ready";
+  }
+}
+
 export async function processDocument(id: string) {
   const claimed = mutate((db) => {
     const d = db.documents.find((x) => x.id === id);

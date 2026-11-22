@@ -1,8 +1,9 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Download, Plus, Save, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Plus, Save, X } from "lucide-react";
 import type { Doc, Invoice, LineItem } from "@/lib/schema";
+import { ExportButton } from "./ExportButton";
 
 type Kind = "text" | "number" | "area";
 type Field = [keyof Invoice, string, Kind?];
@@ -69,7 +70,8 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
       <div className="card flex flex-wrap items-center gap-2 p-3">
         <span className="px-1 text-sm text-muted">{dirty ? "Unsaved changes" : doc.issues.length ? `${doc.issues.length} item${doc.issues.length === 1 ? "" : "s"} to check` : "All checks passed"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <a href={`/api/export?format=xlsx&ids=${doc.id}`} className="btn"><Download className="size-4" /> Excel</a>
+          <ExportButton format="xlsx" ids={[doc.id]} disabled={dirty} title={dirty ? "Save your changes before exporting" : undefined} />
+          <ExportButton format="csv" ids={[doc.id]} disabled={dirty} title={dirty ? "Save your changes before exporting" : undefined} />
           {doc.status === "needs_review" && !dirty && (
             <button className="btn" disabled={saving} onClick={() => patch({ action: "review" })}><CheckCircle2 className="size-4" /> Mark reviewed</button>
           )}
@@ -91,6 +93,12 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
           </ul>
         </div>
       )}
+
+      <div className="flex flex-wrap items-center gap-4 px-1 text-xs text-muted" aria-label="Legend">
+        <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-panel" /> Extracted value</span>
+        <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-orange bg-orange-soft" /> Flagged: check against the PDF</span>
+        <span>Empty = not found on the document (never shown as 0)</span>
+      </div>
 
       <div className="card divide-y divide-line">
         {GROUPS.map(([group, fields]) => (

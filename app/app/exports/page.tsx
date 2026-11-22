@@ -1,6 +1,9 @@
 import { connection } from "next/server";
-import { Download, FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet } from "lucide-react";
+import { ExportButton } from "@/components/ExportButton";
 import { read } from "@/lib/db";
+
+export const metadata = { title: "Exports" };
 
 export default async function ExportsPage() {
   await connection();
@@ -27,8 +30,8 @@ export default async function ExportsPage() {
         <div className="ml-auto flex gap-2">
           {ready.length > 0 ? (
             <>
-              <a href="/api/export?format=xlsx" className="btn-primary"><Download className="size-4" /> Excel</a>
-              <a href="/api/export?format=csv" className="btn"><Download className="size-4" /> CSV</a>
+              <ExportButton format="xlsx" primary />
+              <ExportButton format="csv" />
             </>
           ) : (
             <span className="text-sm text-muted">Upload invoices first.</span>
@@ -50,9 +53,7 @@ export default async function ExportsPage() {
                   <span>{e.docIds.length} invoice{e.docIds.length === 1 ? "" : "s"}</span>
                   <span className="text-muted">{new Date(e.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</span>
                   {ids.length > 0 ? (
-                    <a href={`/api/export?format=${e.format}&ids=${ids.join(",")}`} className="btn ml-auto" title="Regenerates from current (possibly corrected) data">
-                      <Download className="size-4" /> Download again
-                    </a>
+                    <span className="ml-auto"><ExportButton format={e.format} ids={ids} label="Download again" title="Regenerates from current (possibly corrected) data" /></span>
                   ) : (
                     <span className="ml-auto text-xs text-muted">Documents deleted</span>
                   )}

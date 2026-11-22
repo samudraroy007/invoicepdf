@@ -40,6 +40,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   const doc = mutate((db) => {
     const d = db.documents.find((x) => x.id === id);
     if (!d || !d.invoice) return null;
+    if (d.status === "queued" || d.status === "processing") return "busy" as const; // extraction would overwrite the edit
     if (parsed) {
       d.invoice = parsed.data;
       revalidate(d, db.documents);
@@ -49,5 +50,6 @@ export async function PATCH(req: Request, { params }: Ctx) {
     d.updatedAt = new Date().toISOString();
     return d;
   });
+  if (doc === "busy") return NextResponse.json({ error: "Document is being processed. Try again when it finishes." }, { status: 409 });
   return doc ? NextResponse.json(doc) : notFound();
 }

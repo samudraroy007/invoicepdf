@@ -7,7 +7,9 @@ import { ReprocessButton } from "@/components/ReprocessButton";
 import { isId, listDocuments } from "@/lib/db";
 import { fileSize } from "@/lib/format";
 
-export default async function DocumentPage({ params }: PageProps<"/documents/[id]">) {
+export const metadata = { title: "Review invoice" };
+
+export default async function DocumentPage({ params }: PageProps<"/app/documents/[id]">) {
   const { id } = await params;
   const doc = isId(id) ? listDocuments().find((d) => d.id === id) : undefined;
   if (!doc) notFound();
@@ -18,7 +20,7 @@ export default async function DocumentPage({ params }: PageProps<"/documents/[id
       <AutoRefresh active={busy} />
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0">
-          <Link href="/documents" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ChevronLeft className="size-4" /> Documents</Link>
+          <Link href="/app/documents" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ChevronLeft className="size-4" /> Documents</Link>
           <h1 className="mt-1 flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight">
             <span className="truncate">{doc.invoice?.supplierName ?? doc.fileName}</span> <StatusBadge status={doc.status} />
           </h1>
@@ -40,7 +42,7 @@ export default async function DocumentPage({ params }: PageProps<"/documents/[id
         <div className="card overflow-hidden xl:sticky xl:top-5 xl:self-start">
           <iframe src={`/api/documents/${doc.id}/file`} title={`PDF preview of ${doc.fileName}`} className="h-[70vh] w-full bg-side" />
         </div>
-        {doc.invoice ? (
+        {doc.invoice && !busy ? (
           <InvoiceEditor key={doc.updatedAt} doc={doc} />
         ) : (
           <div className="card grid place-items-center p-10 text-sm text-muted">

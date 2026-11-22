@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Download, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { money, shortDate } from "@/lib/format";
 import type { Doc } from "@/lib/schema";
 import { Dropzone } from "./Dropzone";
+import { ExportButton } from "./ExportButton";
 
 type Row = { supplier: string | null; number: string | null; date: string | null; description: string | null; qty: number | null; price: number | null; total: number | null; currency: string | null };
 
@@ -37,17 +38,19 @@ const toRows = (docs: Doc[]): Row[] =>
       : [{ ...base, description: "(no line items)", qty: null, price: null, total: i.total }];
   });
 
-export function UploadFlow() {
+export function UploadFlow({ maxMb }: { maxMb?: number }) {
   const [ids, setIds] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [polled, setPolled] = useState(false);
   const [word, setWord] = useState(0);
-  const working = ids.length > 0 && (docs.length < ids.length || docs.some((d) => d.status === "queued" || d.status === "processing"));
+  const working = ids.length > 0 && (!polled || docs.some((d) => d.status === "queued" || d.status === "processing"));
 
   useEffect(() => {
     if (!working) return;
     const poll = async () => {
       const got = await Promise.all(ids.map((id) => fetch(`/api/documents/${id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
       setDocs(got.filter(Boolean));
+      setPolled(true);
     };
     poll();
     const p = setInterval(poll, 1500);
@@ -62,7 +65,7 @@ export function UploadFlow() {
 
   return (
     <div className="space-y-0">
-      <Dropzone onUploaded={(next) => (setDocs([]), setIds(next))} />
+      <Dropzone maxMb={maxMb} onUploaded={(next) => (setDocs([]), setPolled(false), setIds(next))} />
 
       {/* connector between the two boxes */}
       <div className="flex flex-col items-center py-4" aria-live="polite">
@@ -88,8 +91,9 @@ export function UploadFlow() {
           {!done && <span className="rounded-full bg-side px-2 py-0.5 text-xs text-muted">sample, 10 rows</span>}
           {done && extracted.length > 0 && (
             <div className="ml-auto flex gap-2">
-              <Link href={extracted.length === 1 ? `/documents/${extracted[0]}` : "/documents"} className="btn">Review</Link>
-              <a href={`/api/export?format=csv&ids=${extracted.join(",")}`} className="btn-primary"><Download className="size-4" /> Download CSV</a>
+              <Link href={extracted.length === 1 ? `/app/documents/${extracted[0]}` : "/app/documents"} className="btn">Review</Link>
+              <ExportButton format="xlsx" ids={extracted} primary />
+              <ExportButton format="csv" ids={extracted} />
             </div>
           )}
         </div>

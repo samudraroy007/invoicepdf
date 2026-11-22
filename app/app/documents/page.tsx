@@ -13,7 +13,9 @@ const TABS = [
   { key: "failed", label: "Failed" },
 ];
 
-export default async function DocumentsPage({ searchParams }: PageProps<"/documents">) {
+export const metadata = { title: "Documents" };
+
+export default async function DocumentsPage({ searchParams }: PageProps<"/app/documents">) {
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
   const status = typeof sp.status === "string" ? sp.status : "";
@@ -32,7 +34,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/docume
   const href = (p: Record<string, string>) => {
     const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(sort !== "uploaded" && { sort }), ...p });
     [...s].forEach(([k, v]) => !v && s.delete(k));
-    return `/documents${s.size ? `?${s}` : ""}`;
+    return `/app/documents${s.size ? `?${s}` : ""}`;
   };
 
   return (

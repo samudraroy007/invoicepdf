@@ -34,6 +34,9 @@ lib/validate.ts   consistency checks
 lib/pipeline.ts   background job: claim → extract → validate → save; friendly errors; concurrency 3
 lib/export.ts     ExcelJS workbook + CSV (formula-injection safe)
 lib/db.ts         JSON file store + private PDF folder (./data, git-ignored)
+tests/            API route + pipeline tests; setup.mjs maps @/ and stubs next/server after()
+supabase/         SQL migrations for the SaaS schema (prepared, not applied)
+docs/             architecture.md: plan for auth, migration, queue, security, Razorpay
 app/api/...       upload / list / delete, edit / review / reprocess, PDF stream, export
 app/...           dashboard, documents, document review, exports
 ```
@@ -41,8 +44,9 @@ app/...           dashboard, documents, document review, exports
 ## Tests
 
 ```powershell
-npm test        # validation, date parsing, heuristic parser on the sample, PDF rejection, xlsx, csv
+npm test        # core logic + every API route + background pipeline (temp data dir, heuristic mode, no API calls)
 npm run build
+npm run backup  # verified copy of data/ into backups/ (git-ignored)
 ```
 
 ## Not built yet
@@ -51,5 +55,5 @@ This is the core workflow only. Before taking paying customers you still need:
 
 - **Accounts and auth.** There is no login. Anyone who can reach the server sees every document. Run it locally or behind your own auth.
 - **Storage.** It uses a JSON file and a local folder, which works for a single server process. Move to Postgres and private object storage before multi-instance hosting. Background jobs run in-process via Next.js `after()`. A restart interrupts them, and they show up as "Failed: interrupted" with a Reprocess button.
-- **Billing.** Stripe, quotas and pricing pages are not built.
+- **Billing.** Razorpay subscriptions, quotas and pricing pages are not built (design in `docs/architecture.md`).
 - **Other missing pieces:** landing page, emails, admin panel, analytics, rate limiting, automatic file expiry.

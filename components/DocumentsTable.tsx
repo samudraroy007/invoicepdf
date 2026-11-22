@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Download, RotateCw, Trash2 } from "lucide-react";
+import { RotateCw, Trash2 } from "lucide-react";
 import { fileSize, money, shortDate } from "@/lib/format";
 import type { Doc } from "@/lib/schema";
 import { StatusBadge } from "./bits";
+import { ExportButton } from "./ExportButton";
 
 export function DocumentsTable({ docs }: { docs: Doc[] }) {
   const router = useRouter();
@@ -28,20 +29,23 @@ export function DocumentsTable({ docs }: { docs: Doc[] }) {
       setSelected([]);
     });
   };
-  const reprocess = () =>
-    run(() => Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess" }) }))));
+  const reprocess = () => {
+    const extracted = docs.filter((d) => sel.includes(d.id) && d.invoice).length;
+    if (extracted && !confirm(`Re-run extraction on ${sel.length} document(s)? Manual corrections on ${extracted} of them will be replaced.`)) return;
+    run(async () => {
+      const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess" }) })));
+      const skipped = res.filter((r) => !r.ok).length;
+      if (skipped) alert(`${skipped} document(s) were skipped because they are already processing or no longer exist.`);
+    });
+  };
 
   return (
     <div className="card">
       <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
         <span className="px-1 text-sm text-muted">{sel.length ? `${sel.length} selected` : "Select documents for bulk actions"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <a className={`btn ${exportable.length ? "" : "pointer-events-none opacity-50"}`} aria-disabled={!exportable.length} href={`/api/export?format=xlsx&ids=${exportable.join(",")}`}>
-            <Download className="size-4" /> Excel
-          </a>
-          <a className={`btn ${exportable.length ? "" : "pointer-events-none opacity-50"}`} aria-disabled={!exportable.length} href={`/api/export?format=csv&ids=${exportable.join(",")}`}>
-            <Download className="size-4" /> CSV
-          </a>
+          <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} />
+          <ExportButton format="csv" ids={exportable} disabled={!exportable.length} />
           <button className="btn" disabled={!sel.length || busy} onClick={reprocess}><RotateCw className="size-4" /> Reprocess</button>
           <button className="btn text-red" disabled={!sel.length || busy} onClick={remove}><Trash2 className="size-4" /> Delete</button>
         </div>
@@ -59,6 +63,7 @@ export function DocumentsTable({ docs }: { docs: Doc[] }) {
                 <th className="px-3 py-2.5 font-medium">Supplier</th>
                 <th className="px-3 py-2.5 font-medium">Invoice #</th>
                 <th className="px-3 py-2.5 font-medium">Invoice date</th>
+                <th className="px-3 py-2.5 font-medium">Uploaded</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
                 <th className="px-3 py-2.5 font-medium">Issues</th>
                 <th className="px-3 py-2.5 font-medium">File</th>
@@ -72,11 +77,12 @@ export function DocumentsTable({ docs }: { docs: Doc[] }) {
                     <input type="checkbox" aria-label={`Select ${d.fileName}`} checked={sel.includes(d.id)} onChange={() => toggle(d.id)} className="accent-violet" />
                   </td>
                   <td className="px-3 py-3 font-medium">
-                    <Link href={`/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : "Extracting…")}</Link>
+                    <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : "Extracting…")}</Link>
                     {d.error && <div className="max-w-xs truncate text-xs font-normal text-red" title={d.error}>{d.error}</div>}
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{d.invoice?.invoiceNumber ?? "—"}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{shortDate(d.invoice?.invoiceDate)}</td>
+                  <td className="px-3 py-3 whitespace-nowrap text-muted">{shortDate(d.createdAt)}</td>
                   <td className="px-3 py-3"><StatusBadge status={d.status} /></td>
                   <td className="px-3 py-3 text-muted">{d.invoice ? d.issues.length || "None" : "—"}</td>
                   <td className="px-3 py-3 text-muted">
