@@ -57,7 +57,7 @@ export type Doc = {
   size: number;
   pages: number;
   status: DocStatus;
-  extractor: "claude" | "heuristic" | null;
+  extractor: "claude" | "gemini" | "heuristic" | null;
   error: string | null;
   invoice: Invoice | null;
   issues: Issue[];

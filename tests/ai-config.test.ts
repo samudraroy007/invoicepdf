@@ -1,0 +1,102 @@
+// AI extractor selection and the Gemini request/response contract (Gemini API stubbed; no network).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, test } from "node:test";
+import { activeExtractor, aiConfig, extractInvoice } from "../lib/extract.ts";
+import { emptyInvoice } from "../lib/schema.ts";
+
+const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
+const start = process.cwd();
+const saved = { ...process.env };
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  process.chdir(start);
+  process.env = { ...saved };
+  globalThis.fetch = realFetch;
+});
+
+/** Run in a throwaway project folder holding only these env files, in development mode. */
+function project(files: Record<string, string>) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-config-"));
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+  process.chdir(dir);
+  Object.assign(process.env, { NODE_ENV: "development" });
+  delete process.env.EXTRACTOR;
+}
+
+test("development ignores inherited AI variables and reads only the project's env files", () => {
+  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", ANTHROPIC_MODEL: "auto", GEMINI_API_KEY: "inherited" });
+  project({});
+  assert.equal(aiConfig().anthropicKey, undefined);
+  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
+  assert.equal(aiConfig().geminiKey, undefined);
+  assert.equal(activeExtractor(), "heuristic");
+
+  project({ ".env": "ANTHROPIC_MODEL=from-env\n", ".env.local": "ANTHROPIC_API_KEY=project-key\n" });
+  assert.equal(aiConfig().anthropicKey, "project-key");
+  assert.equal(aiConfig().anthropicModel, "from-env");
+  assert.equal(activeExtractor(), "claude");
+});
+
+test("Gemini is used only when there is no Anthropic key", () => {
+  project({ ".env.local": "ANTHROPIC_API_KEY=\nGEMINI_API_KEY=g-key\n" });
+  assert.equal(activeExtractor(), "gemini");
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\n" });
+  assert.equal(activeExtractor(), "claude");
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  process.env.EXTRACTOR = "heuristic";
+  assert.equal(activeExtractor(), "heuristic");
+});
+
+test("production uses the host environment", () => {
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "ai-config-")));
+  fs.writeFileSync(".env.local", "ANTHROPIC_API_KEY=ignored\n");
+  Object.assign(process.env, { NODE_ENV: "production", ANTHROPIC_API_KEY: "host-key" });
+  delete process.env.ANTHROPIC_MODEL;
+  assert.equal(aiConfig().anthropicKey, "host-key");
+  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
+});
+
+test("Gemini request sends the PDF with the invoice schema, unstored, and parses the reply", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  const reply = { ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-2026-0142", total: 802.13 };
+  type Body = {
+    model: string; store: boolean; input: { data: string; mime_type: string }[];
+    response_format: { mime_type: string; schema: { $schema?: string; properties: { total: { type: unknown } } } };
+  };
+  let sent: { url: string; headers: Record<string, string>; body: Body } | null = null;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    sent = { url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) };
+    return Response.json({
+      status: "completed",
+      steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify(reply) }] }],
+      usage: { total_input_tokens: 1000, total_output_tokens: 200 },
+    });
+  }) as typeof fetch;
+
+  const { invoice, extractor } = await extractInvoice(SAMPLE);
+  assert.equal(extractor, "gemini");
+  assert.equal(invoice.invoiceNumber, "INV-2026-0142");
+  assert.equal(invoice.total, 802.13);
+
+  assert.equal(sent!.url, "https://generativelanguage.googleapis.com/v1beta/interactions");
+  assert.equal(sent!.headers["x-goog-api-key"], "g-key");
+  assert.equal(sent!.body.model, "gemini-4-hydrogen");
+  assert.equal(sent!.body.store, false);
+  assert.equal(sent!.body.input[0].mime_type, "application/pdf");
+  assert.equal(Buffer.from(sent!.body.input[0].data, "base64").equals(SAMPLE), true);
+  assert.equal(sent!.body.response_format.mime_type, "application/json");
+  assert.equal(sent!.body.response_format.schema.$schema, undefined);
+  assert.deepEqual(sent!.body.response_format.schema.properties.total.type, ["number", "null"]);
+});
+
+test("Gemini bad-key errors surface as 401; malformed replies fail validation", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=bad\n" });
+  globalThis.fetch = (async () => Response.json({ error: { message: "API key not valid. Please pass a valid API key." } }, { status: 400 })) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error & { status?: number }) => e.status === 401);
+
+  globalThis.fetch = (async () => Response.json({ steps: [{ type: "model_output", content: [{ type: "text", text: '{"total":"lots"}' }] }] })) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
+});

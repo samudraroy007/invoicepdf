@@ -1,12 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
+import { parseEnv } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { extractText, getDocumentProxy } from "unpdf";
+import * as z from "zod/v4";
 import { emptyInvoice, InvoiceSchema, type Invoice, type LineItem } from "./schema.ts";
 
-export type Extractor = "claude" | "heuristic";
+export type Extractor = "claude" | "gemini" | "heuristic";
 
-export const activeExtractor = (): Extractor =>
-  process.env.EXTRACTOR === "heuristic" || !process.env.ANTHROPIC_API_KEY ? "heuristic" : "claude";
+const ENV_FILES = [".env", ".env.development", ".env.local", ".env.development.local"]; // Next.js order, last wins
+
+/**
+ * The project's own AI settings. Next.js lets a variable already set in the shell beat .env.local, so in
+ * development a key, model or proxy exported by another tool would silently be used. Read only the project's env
+ * files then; in production the host's environment is the configuration.
+ */
+export function aiConfig() {
+  let env: Record<string, string | undefined> = process.env;
+  if (process.env.NODE_ENV !== "production") {
+    env = {};
+    for (const f of ENV_FILES) {
+      try { Object.assign(env, parseEnv(fs.readFileSync(path.join(process.cwd(), f), "utf8"))); } catch { /* file absent */ }
+    }
+  }
+  const val = (k: string) => env[k]?.trim() || undefined;
+  return {
+    anthropicKey: val("ANTHROPIC_API_KEY"), anthropicModel: val("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
+    geminiKey: val("GEMINI_API_KEY"), geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
+  };
+}
+
+/** Anthropic when its key is set, otherwise Gemini, otherwise regex heuristics. EXTRACTOR=heuristic forces the last. */
+export function activeExtractor(): Extractor {
+  if (process.env.EXTRACTOR === "heuristic") return "heuristic";
+  const c = aiConfig();
+  return c.anthropicKey ? "claude" : c.geminiKey ? "gemini" : "heuristic";
+}
 
 export const MAX_MB = Number(process.env.MAX_UPLOAD_MB ?? 20);
 export const MAX_PAGES = Number(process.env.MAX_PAGES ?? 50);
@@ -27,7 +57,8 @@ export async function inspectPdf(buf: Buffer): Promise<{ pages: number } | { err
 
 export async function extractInvoice(buf: Buffer): Promise<{ invoice: Invoice; extractor: Extractor }> {
   const extractor = activeExtractor();
-  return { invoice: extractor === "claude" ? await withClaude(buf) : await withHeuristics(buf), extractor };
+  const run = { claude: withClaude, gemini: withGemini, heuristic: withHeuristics }[extractor];
+  return { invoice: await run(buf), extractor };
 }
 
 // ---------- Claude (handles digital and scanned PDFs natively, no separate OCR step) ----------
@@ -42,12 +73,13 @@ Rules:
 - One lineItems entry per printed line item, with sourcePage.
 - List any field you are not confident about in uncertainFields.`;
 
-let client: Anthropic | null = null;
-
 async function withClaude(buf: Buffer): Promise<Invoice> {
-  client ??= new Anthropic({ maxRetries: 3 }); // SDK retries 429/5xx with exponential backoff
+  const { anthropicKey: apiKey, anthropicModel: model } = aiConfig();
+  // An explicit apiKey stops the SDK falling back to ANTHROPIC_AUTH_TOKEN or a saved login profile;
+  // a fixed baseURL ignores an inherited ANTHROPIC_BASE_URL proxy.
+  const client = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 3 }); // retries 429/5xx with backoff
   const res = await client.beta.messages.create({
-    model: process.env.ANTHROPIC_MODEL ?? "claude-opus-5-5",
+    model,
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -63,11 +95,75 @@ async function withClaude(buf: Buffer): Promise<Invoice> {
       },
     ],
   });
+  const u = res.usage;
+  // Token counts only, never document contents.
+  console.info(`[extract] model=${res.model} input_tokens=${u.input_tokens} output_tokens=${u.output_tokens} stop=${res.stop_reason}`);
   if (res.stop_reason === "refusal") throw new Error("The AI provider declined to process this document.");
   if (res.stop_reason === "max_tokens") throw new Error("Invoice too long to extract in one pass.");
   const block = res.content.find((b) => b.type === "text");
   if (!block || block.type !== "text") throw new Error("Empty response from AI provider.");
   return InvoiceSchema.parse(JSON.parse(block.text));
+}
+
+// ---------- Gemini (Interactions API over plain fetch; for testing before launch) ----------
+
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const INVOICE_JSON_SCHEMA = z.toJSONSchema(InvoiceSchema); // nullable fields come out as ["string","null"], which Gemini accepts
+delete INVOICE_JSON_SCHEMA.$schema;
+
+type GeminiInteraction = {
+  status?: string;
+  steps?: { type: string; content?: { type: string; text?: string }[] }[];
+  usage?: { total_input_tokens?: number; total_output_tokens?: number };
+  error?: { message?: string };
+};
+
+async function withGemini(buf: Buffer): Promise<Invoice> {
+  const { geminiKey, geminiModel: model } = aiConfig();
+  const body = JSON.stringify({
+    model,
+    store: false, // don't keep invoices on Google's side
+    system_instruction: SYSTEM,
+    input: [
+      { type: "document", data: buf.toString("base64"), mime_type: "application/pdf" },
+      { type: "text", text: "Extract this invoice." },
+    ],
+    response_format: { type: "text", mime_type: "application/json", schema: INVOICE_JSON_SCHEMA },
+  });
+
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 2000 * 3 ** attempt)); // 6s, 18s
+    try {
+      res = await fetch(GEMINI_URL, {
+        method: "POST",
+        headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json", "Api-Revision": "2026-05-20" },
+        body,
+        signal: AbortSignal.timeout(5 * 60_000),
+      });
+    } catch {
+      throw new Error("Couldn't reach the AI provider. Check the server's internet connection, then Reprocess.");
+    }
+    if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
+  }
+
+  const data = (await res!.json().catch(() => null)) as GeminiInteraction | null;
+  if (!res!.ok) {
+    const message = data?.error?.message ?? `Gemini API error ${res!.status}`;
+    // Google reports a bad key as 400/403; report it as 401 so the pipeline shows the key message.
+    throw Object.assign(new Error(message), { status: /api[ _-]?key/i.test(message) ? 401 : res!.status });
+  }
+  const u = data?.usage;
+  // Token counts only, never document contents.
+  console.info(`[extract] model=${model} input_tokens=${u?.total_input_tokens} output_tokens=${u?.total_output_tokens} status=${data?.status}`);
+  if (data?.status && data.status !== "completed") throw new Error(`AI provider did not finish (status: ${data.status}). Reprocess to try again.`);
+  const text = (data?.steps ?? [])
+    .filter((s) => s.type === "model_output")
+    .flatMap((s) => s.content ?? [])
+    .map((c) => (c.type === "text" ? (c.text ?? "") : ""))
+    .join("");
+  if (!text) throw new Error("Empty response from AI provider.");
+  return InvoiceSchema.parse(JSON.parse(text));
 }
 
 // ---------- Heuristic fallback: regexes over the PDF text layer. No AI, digital PDFs only. ----------

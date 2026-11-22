@@ -7,7 +7,8 @@ import { activeExtractor } from "@/lib/extract";
 export const metadata: Metadata = { title: { default: `Dashboard · ${BRAND.name}`, template: `%s · ${BRAND.name}` } };
 
 export default function AppLayout({ children }: LayoutProps<"/app">) {
-  const ai = activeExtractor() === "claude";
+  const extractor = activeExtractor();
+  const ai = extractor !== "heuristic";
   return (
     <div className="min-h-screen bg-canvas md:p-4">
       <div className="mx-auto flex min-h-screen max-w-[1440px] overflow-hidden bg-panel md:min-h-[calc(100vh-32px)] md:rounded-2xl md:border md:border-line md:shadow-sm">
@@ -19,11 +20,11 @@ export default function AppLayout({ children }: LayoutProps<"/app">) {
               <input name="q" placeholder="Search supplier, invoice #, file…" aria-label="Search documents" className="input rounded-xl bg-side pl-9" />
             </form>
             <span
-              title={ai ? "Extraction by Claude (reads digital and scanned PDFs)" : "No ANTHROPIC_API_KEY set: regex extraction from the PDF text layer only"}
+              title={ai ? `Extraction by ${extractor === "claude" ? "Claude" : "Gemini (testing)"}: reads digital and scanned PDFs` : "No AI key set: regex extraction from the PDF text layer only"}
               className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${ai ? "bg-violet-soft text-violet" : "bg-orange-soft text-orange"}`}
             >
               {ai ? <Sparkles className="size-3.5" aria-hidden /> : <TextSearch className="size-3.5" aria-hidden />}
-              {ai ? "AI extraction" : "Heuristic mode"}
+              {extractor === "gemini" ? "AI extraction (Gemini)" : ai ? "AI extraction" : "Heuristic mode"}
             </span>
           </header>
           <main className="flex-1 px-4 pt-6 pb-24 md:px-8 md:pb-8">{children}</main>

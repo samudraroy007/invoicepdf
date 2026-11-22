@@ -26,7 +26,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
           </h1>
           <p className="mt-1 text-sm text-muted">
             {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)}
-            {doc.extractor && ` · extracted by ${doc.extractor === "claude" ? "Claude (AI)" : "heuristic rules (no AI)"}`}
+            {doc.extractor && ` · extracted by ${{ claude: "Claude (AI)", gemini: "Gemini (AI, testing)", heuristic: "heuristic rules (no AI)" }[doc.extractor]}`}
           </p>
         </div>
         {!busy && <div className="ml-auto"><ReprocessButton id={doc.id} /></div>}

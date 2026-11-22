@@ -50,7 +50,7 @@ export async function processDocument(id: string) {
 
 function friendly(e: Error) {
   const s = (e as { status?: number }).status;
-  if (s === 401) return "AI provider rejected the API key. Check ANTHROPIC_API_KEY.";
+  if (s === 401) return "AI provider rejected the API key. Check the key in .env.local (or the host's environment).";
   if (s === 429) return "AI provider rate limit reached. Wait a minute, then Reprocess.";
   if (s && s >= 500) return "AI provider is temporarily unavailable. Reprocess in a few minutes.";
   if (e instanceof Anthropic.APIConnectionError) return "Couldn't reach the AI provider. Check the server's internet connection, then Reprocess.";
