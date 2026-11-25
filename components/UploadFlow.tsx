@@ -5,7 +5,9 @@ import { Sparkles } from "lucide-react";
 import { money, shortDate } from "@/lib/format";
 import type { Doc } from "@/lib/schema";
 import { Dropzone } from "./Dropzone";
-import { ExportButton } from "./ExportButton";
+import type { Uploaded } from "@/lib/upload";
+import { exportCheck } from "@/lib/review";
+import { ExportButton, ExportReminder } from "./ExportButton";
 
 type Row = { supplier: string | null; number: string | null; date: string | null; description: string | null; qty: number | null; price: number | null; total: number | null; currency: string | null };
 
@@ -38,7 +40,7 @@ const toRows = (docs: Doc[]): Row[] =>
       : [{ ...base, description: "(no line items)", qty: null, price: null, total: i.total }];
   });
 
-export function UploadFlow({ maxMb }: { maxMb?: number }) {
+export function UploadFlow({ maxMb, maxFiles, uploaded }: { maxMb: number; maxFiles: number; uploaded: Uploaded[] }) {
   const [ids, setIds] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [polled, setPolled] = useState(false);
@@ -65,7 +67,7 @@ export function UploadFlow({ maxMb }: { maxMb?: number }) {
 
   return (
     <div className="space-y-0">
-      <Dropzone maxMb={maxMb} onUploaded={(next) => (setDocs([]), setPolled(false), setIds(next))} />
+      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} onUploaded={(next) => (setPolled(false), setIds((prev) => [...prev, ...next]))} />
 
       {/* connector between the two boxes */}
       <div className="flex flex-col items-center py-4" aria-live="polite">
@@ -74,6 +76,7 @@ export function UploadFlow({ maxMb }: { maxMb?: number }) {
           <div className="my-2 flex items-center gap-2 rounded-full bg-violet-soft px-4 py-2 text-sm font-medium text-violet shadow-sm">
             <Sparkles className="size-4 animate-spin [animation-duration:3s]" />
             <span key={word} className="animate-[fade_0.4s_ease-out]">{WORDS[word]}…</span>
+            {polled && <span className="text-xs font-normal tabular-nums">{ids.length - docs.filter((d) => d.status === "queued" || d.status === "processing").length} of {ids.length} done</span>}
           </div>
         ) : done ? (
           <div className="my-2 rounded-full bg-green-soft px-4 py-2 text-sm font-medium text-green">
@@ -92,11 +95,18 @@ export function UploadFlow({ maxMb }: { maxMb?: number }) {
           {done && extracted.length > 0 && (
             <div className="ml-auto flex gap-2">
               <Link href={extracted.length === 1 ? `/app/documents/${extracted[0]}` : "/app/documents"} className="btn">Review</Link>
-              <ExportButton format="xlsx" ids={extracted} primary />
-              <ExportButton format="csv" ids={extracted} />
+              <ExportButton format="xlsx" ids={extracted} primary check={exportCheck(docs)} />
+              <ExportButton format="csv" ids={extracted} check={exportCheck(docs)} />
             </div>
           )}
         </div>
+        {done && extracted.length > 0 && <ExportReminder check={exportCheck(docs)} className="border-b border-line px-4 py-2" />}
+        {done && docs.filter((d) => d.issues.some((i) => i.kind === "duplicate")).map((d) => (
+          <p key={`dup-${d.id}`} className="flex flex-wrap items-center gap-2 border-b border-line bg-orange-soft px-4 py-2 text-sm text-orange">
+            <span className="min-w-0 flex-1">{d.fileName}: {d.issues.find((i) => i.kind === "duplicate")!.message}</span>
+            <Link href={`/app/documents/${d.id}`} className="btn px-2 py-1 text-xs">Review</Link>
+          </p>
+        ))}
         {failed.map((d) => (
           <p key={d.id} className="border-b border-line bg-red-soft px-4 py-2 text-sm text-red">✕ {d.fileName}: {d.error}</p>
         ))}

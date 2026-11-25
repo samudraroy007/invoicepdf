@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import type { DocStatus } from "@/lib/schema";
 
 const STYLE: Record<DocStatus, [string, string]> = {
+  on_hold: ["Check file", "bg-orange-soft text-orange"],
   queued: ["Queued", "bg-side text-muted"],
   processing: ["Processing", "bg-violet-soft text-violet"],
   needs_review: ["Needs review", "bg-orange-soft text-orange"],

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { BRAND } from "@/lib/brand";
 
 export function BrandMark({ className = "size-7" }: { className?: string }) {
@@ -41,6 +41,18 @@ export function StatCard({ label, value, hint, tone = "" }: { label: string; val
       <div className="text-sm text-muted">{label}</div>
       <div className={`mt-1 text-2xl font-semibold tracking-tight tabular-nums ${tone}`}>{value}</div>
       {hint && <div className="text-xs text-muted">{hint}</div>}
+    </div>
+  );
+}
+
+/** Centered "nothing here yet" block with an optional next action. */
+export function EmptyState({ icon: Icon, title, children, action }: { icon: ComponentType<{ className?: string }>; title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+      <span className="grid size-11 place-items-center rounded-xl bg-violet-soft text-violet"><Icon className="size-5" /></span>
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children && <div className="max-w-md text-sm leading-relaxed text-muted text-pretty">{children}</div>}
+      {action && <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div>}
     </div>
   );
 }

@@ -1,19 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, Info, MapPin } from "lucide-react";
-import type { CountrySource } from "@/lib/region";
 import {
-  BILLING_INTERVAL, FEATURES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, countryName, pricingCountries,
-  type PlanId, type RegionalPricing,
+  BILLING_INTERVAL, FEATURES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
 } from "@/lib/pricing";
-
-const CURRENCY_NAME = { USD: "US dollars", INR: "Indian rupees", GBP: "British pounds" } as const;
-const SOURCE_TEXT: Record<CountrySource, string> = {
-  chosen: "you chose this region",
-  location: "based on your approximate location",
-  language: "based on your browser language",
-  default: "we couldn't detect your country, so standard prices are shown",
-};
 
 export const pages = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "page" : "pages"}`;
 
@@ -27,24 +17,13 @@ export function BillingNotice({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Which region's prices are shown, why, and a no-JavaScript picker to change it. */
-export function RegionPicker({ pricing, source, action }: { pricing: RegionalPricing; source: CountrySource; action: string }) {
-  const name = countryName(pricing.country);
-  const selected = source === "chosen" && !pricing.country ? "other" : (pricing.country ?? "");
+/** Subtle, read-only note saying which region's prices are shown. There is intentionally no way to change it. */
+export function RegionNote({ label }: { label: string }) {
   return (
-    <form action={action} className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted">
-      <MapPin className="size-4" aria-hidden />
-      <span>
-        {name ? <>Prices for <span className="font-medium text-ink">{name}</span></> : "Standard prices"} in {CURRENCY_NAME[pricing.currency]} ({SOURCE_TEXT[source]}).
-      </span>
-      <label className="sr-only" htmlFor="country">Show prices for</label>
-      <select id="country" name="country" defaultValue={selected} className="input w-auto py-1">
-        <option value="" disabled>Choose a country</option>
-        {pricingCountries().map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-        <option value="other">Other country</option>
-      </select>
-      <button className="btn py-1">Update</button>
-    </form>
+    <p className="text-center text-xs text-pretty text-muted">
+      <MapPin className="mr-1 inline size-3.5 align-[-3px]" aria-hidden />
+      {label}
+    </p>
   );
 }
 

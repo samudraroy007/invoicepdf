@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import { ChevronDown } from "lucide-react";
-import { BillingNotice, ComparisonTable, PlanCards, RegionPicker, pages } from "@/components/Pricing";
+import { BillingNotice, ComparisonTable, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { BRAND } from "@/lib/brand";
-import { LOCAL_PRICES, PLAN_IDS, PLANS, countryName, regionalPricing } from "@/lib/pricing";
-import { detectCountry } from "@/lib/region";
+import { getDisplayPricing } from "@/lib/display-pricing";
+import { LOCAL_PRICES, PLAN_IDS, PLANS, countryName } from "@/lib/pricing";
 
 export const metadata: Metadata = { title: "Pricing", description: `${BRAND.name} plans and regional monthly pricing.` };
 
@@ -17,15 +16,14 @@ const FAQ = [
   { q: "What counts towards my monthly limit?", a: `Pages, not files: a three-page invoice uses three pages. Proposed monthly allowances are ${limits}. These limits are early estimates and may change before launch.` },
   { q: "What happens if I reach my limit?", a: "That hasn't been decided yet. During the preview nothing is limited or charged." },
   { q: "Why do prices differ by country?", a: "We price by region so the product is affordable for accounting teams in lower-cost markets. The plans and features are the same everywhere; only the price differs." },
-  { q: "How is my region chosen?", a: "For display, we estimate your country from your approximate location or browser language, and you can pick another country above. This is only a guide: when billing launches, your billing country will be confirmed at checkout and that decides your price." },
+  { q: "How is my region chosen?", a: "Automatically, from the approximate location of your internet connection. If that isn't available, we estimate it from your browser's region setting, and otherwise show standard international pricing. Prices shown here are a guide: when billing launches, your billing country will be verified at checkout and that decides your price." },
+  { q: "Can I choose a different country?", a: "No. Regional prices are based on where you are, not on a country you pick. If the region shown looks wrong, your billing country will still be verified at checkout when billing launches." },
   { q: "Which currencies are shown?", a: `Prices are shown in local currency for ${localCountries}, and in US dollars everywhere else. The currency you are actually charged in will be confirmed when billing launches.` },
   { q: "Do prices include tax?", a: "Not decided yet. How taxes such as GST or VAT apply will be shown at checkout when billing launches." },
 ];
 
-export default async function PricingPage({ searchParams }: PageProps<"/pricing">) {
-  const sp = await searchParams;
-  const { country, source } = detectCountry(await headers(), typeof sp.country === "string" ? sp.country : null);
-  const pricing = regionalPricing(country);
+export default async function PricingPage() {
+  const { pricing, label } = await getDisplayPricing();
 
   return (
     <div className="mx-auto max-w-6xl space-y-16 px-4 py-16 sm:px-6 lg:py-20">
@@ -35,9 +33,11 @@ export default async function PricingPage({ searchParams }: PageProps<"/pricing"
           <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Monthly plans, priced for your region</h1>
           <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan includes the full product. Plans differ only in how many pages you can process each month.</p>
         </div>
-        <RegionPicker pricing={pricing} source={source} action="/pricing" />
         <div className="mx-auto max-w-3xl"><BillingNotice /></div>
-        <PlanCards pricing={pricing} />
+        <div className="space-y-3">
+          <RegionNote label={label} />
+          <PlanCards pricing={pricing} />
+        </div>
       </section>
 
       <section aria-labelledby="compare" className="space-y-6">

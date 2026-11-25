@@ -1,9 +1,12 @@
 // Single source of truth for plans, regional prices and limits. Components read from here; never hard-code a price.
 //
-// Display only: the country used here comes from the visitor's IP/locale and is not trusted for billing. When
-// payments are added, the billing country must be verified server-side and the price chosen there, not in the browser.
-// Nothing here depends on a payment provider: each price has a stable `priceKey` that a server-side table can later map
-// to a provider's plan ID (e.g. a Razorpay plan per priceKey).
+// Display: pages get prices via getDisplayPricing() (lib/display-pricing.ts), which resolves the country server-side
+// from request headers. Visitors cannot choose a country.
+//
+// Future checkout (not built): the client may only say which plan it wants, validated against PLAN_IDS. The server must
+// resolve and verify the billing country itself (IP alone is not proof), call regionalPricing() with that country, and
+// map the resulting `priceKey` to the payment provider's plan ID from a server-side table. Never accept a country, tier,
+// price, priceKey or provider plan ID sent by the browser. Nothing here depends on a payment provider.
 
 export const PLAN_IDS = ["starter", "pro", "business"] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
@@ -92,12 +95,6 @@ export function planChange(current: PlanId | null, target: PlanId): "current" | 
   if (!current) return "choose";
   if (current === target) return "current";
   return PLAN_IDS.indexOf(target) > PLAN_IDS.indexOf(current) ? "upgrade" : "downgrade";
-}
-
-/** Countries offered in the "show prices for" picker: every configured country, by name. */
-export function pricingCountries() {
-  const names = new Intl.DisplayNames(["en"], { type: "region" });
-  return [...TIER_BY_COUNTRY.keys()].map((code) => ({ code, name: names.of(code) ?? code })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export const countryName = (code: string | null) => (code ? (new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code) : null);

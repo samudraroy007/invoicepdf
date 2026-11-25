@@ -1,6 +1,9 @@
 import { connection } from "next/server";
-import { FileSpreadsheet } from "lucide-react";
-import { ExportButton } from "@/components/ExportButton";
+import Link from "next/link";
+import { FileSpreadsheet, History } from "lucide-react";
+import { EmptyState } from "@/components/ui";
+import { ExportButton, ExportReminder } from "@/components/ExportButton";
+import { exportCheck } from "@/lib/review";
 import { read } from "@/lib/db";
 
 export const metadata = { title: "Exports" };
@@ -10,6 +13,8 @@ export default async function ExportsPage() {
   const { exports, documents } = read();
   const ready = documents.filter((d) => d.invoice);
   const unreviewed = ready.filter((d) => d.status === "needs_review").length;
+  const check = exportCheck(ready);
+  const held = documents.filter((d) => d.status === "on_hold").length;
 
   return (
     <div className="space-y-5">
@@ -25,24 +30,29 @@ export default async function ExportsPage() {
           <div className="text-sm text-muted">
             {ready.length} extracted invoice{ready.length === 1 ? "" : "s"}
             {unreviewed > 0 && <span className="text-orange"> · {unreviewed} still need review</span>}
+            {held > 0 && <span className="text-orange"> · {held} waiting for a quality decision (not included)</span>}
           </div>
         </div>
         <div className="ml-auto flex gap-2">
           {ready.length > 0 ? (
             <>
-              <ExportButton format="xlsx" primary />
-              <ExportButton format="csv" />
+              <ExportButton format="xlsx" primary check={check} />
+              <ExportButton format="csv" check={check} />
             </>
           ) : (
-            <span className="text-sm text-muted">Upload invoices first.</span>
+            <Link href="/app/upload" className="btn">Upload invoices</Link>
           )}
         </div>
       </div>
 
+      {ready.length > 0 && <ExportReminder check={check} className="-mt-2 px-1" />}
+
       <section className="card">
         <h2 className="border-b border-line p-4 font-semibold">History</h2>
         {exports.length === 0 ? (
-          <p className="p-8 text-center text-sm text-muted">No exports yet.</p>
+          <EmptyState icon={History} title="No exports yet" action={<Link href="/app/documents" className="btn">Go to documents</Link>}>
+            Each time you download Excel or CSV from the Documents page or an invoice review, it&apos;s listed here so you can download it again later.
+          </EmptyState>
         ) : (
           <ul className="divide-y divide-line">
             {exports.map((e) => {
@@ -53,7 +63,7 @@ export default async function ExportsPage() {
                   <span>{e.docIds.length} invoice{e.docIds.length === 1 ? "" : "s"}</span>
                   <span className="text-muted">{new Date(e.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</span>
                   {ids.length > 0 ? (
-                    <span className="ml-auto"><ExportButton format={e.format} ids={ids} label="Download again" title="Regenerates from current (possibly corrected) data" /></span>
+                    <span className="ml-auto"><ExportButton format={e.format} ids={ids} label="Download again" title="Regenerates from current (possibly corrected) data" check={exportCheck(documents.filter((d) => ids.includes(d.id)))} /></span>
                   ) : (
                     <span className="ml-auto text-xs text-muted">Documents deleted</span>
                   )}

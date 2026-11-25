@@ -4,14 +4,15 @@ import { Search, Sparkles, TextSearch } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { activeExtractor } from "@/lib/extract";
 
-export const metadata: Metadata = { title: { default: `Dashboard · ${BRAND.name}`, template: `%s · ${BRAND.name}` } };
+// Private workspace: keep it out of search results.
+export const metadata: Metadata = { title: { default: `Dashboard · ${BRAND.name}`, template: `%s · ${BRAND.name}` }, robots: { index: false, follow: false } };
 
 export default function AppLayout({ children }: LayoutProps<"/app">) {
   const extractor = activeExtractor();
   const ai = extractor !== "heuristic";
   return (
     <div className="min-h-screen bg-canvas md:p-4">
-      <div className="mx-auto flex min-h-screen max-w-[1440px] overflow-hidden bg-panel md:min-h-[calc(100vh-32px)] md:rounded-2xl md:border md:border-line md:shadow-sm">
+      <div className="mx-auto flex min-h-screen max-w-[1440px] overflow-clip bg-panel md:min-h-[calc(100vh-32px)] md:rounded-2xl md:border md:border-line md:shadow-sm">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex items-center gap-3 border-b border-line px-4 py-3 md:px-6">

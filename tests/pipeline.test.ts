@@ -63,3 +63,12 @@ test("jobs interrupted for over 15 minutes become retryable failures", () => {
   assert.match(get(stuck.id)!.error!, /Reprocess/);
   assert.equal(get(fresh.id)!.status, "processing");
 });
+
+test("a missing stored PDF fails with a plain message, never a server path", async () => {
+  const d = add({}, null); // no file on disk
+  await processDocument(d.id);
+  const r = get(d.id)!;
+  assert.equal(r.status, "failed");
+  assert.equal(r.error, "The stored PDF couldn't be read. Delete this document and upload the file again.");
+  assert.doesNotMatch(r.error!, /ENOENT|uploads|[\/]/);
+});

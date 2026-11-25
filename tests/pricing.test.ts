@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COUNTRY_TIERS, LOCAL_PRICES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, planChange, regionalPricing, tierFor } from "../lib/pricing.ts";
-import { detectCountry } from "../lib/region.ts";
+import fs from "node:fs";
+import { detectCountry, regionLabel, resolveDisplayPricing } from "../lib/region.ts";
 import type { Doc } from "../lib/schema.ts";
 import { pagesThisMonth } from "../lib/usage.ts";
 
@@ -57,15 +58,67 @@ test("plans: proposed limits, recommended plan and upgrade/downgrade labels", ()
   assert.equal(planChange("pro", "pro"), "current");
 });
 
-test("country detection: chosen, then IP header, then browser language region, else none", () => {
-  const h = (init: Record<string, string>) => new Headers(init);
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "IN" }), "gb"), { country: "GB", source: "chosen" });
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "IN" }), "other"), { country: null, source: "chosen" });
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "IN", "accept-language": "en-US" })), { country: "IN", source: "location" });
-  assert.deepEqual(detectCountry(h({ "cf-ipcountry": "XX", "accept-language": "en-GB,en;q=0.9" })), { country: "GB", source: "language" });
+const h = (init: Record<string, string>) => new Headers(init);
+
+test("detection: Vercel IP country first, then Cloudflare", () => {
+  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "IN", "cf-ipcountry": "GB", "accept-language": "en-US" })), { country: "IN", source: "ip" });
+  assert.deepEqual(detectCountry(h({ "CF-IPCountry": "pk", "accept-language": "en-GB" })), { country: "PK", source: "ip" });
+  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "XX", "cf-ipcountry": "BR" })), { country: "BR", source: "ip" });
+  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "garbage", "cf-ipcountry": "MX" })), { country: "MX", source: "ip" });
+});
+
+test("detection: browser language only when no IP country is available, then Tier 1", () => {
+  assert.deepEqual(detectCountry(h({ "accept-language": "en-GB,en;q=0.9" })), { country: "GB", source: "language" });
+  assert.deepEqual(detectCountry(h({ "cf-ipcountry": "XX", "accept-language": "hi-IN" })), { country: "IN", source: "language" });
   assert.deepEqual(detectCountry(h({ "accept-language": "zh-Hant-TW" })), { country: "TW", source: "language" });
   assert.deepEqual(detectCountry(h({ "accept-language": "en, fr" })), { country: null, source: "default" });
-  assert.deepEqual(detectCountry(h({}), "<script>"), { country: null, source: "default" });
+  assert.deepEqual(detectCountry(h({})), { country: null, source: "default" });
+  // Tor exit: no location, and a browser-language guess must not unlock cheaper prices.
+  assert.deepEqual(detectCountry(h({ "cf-ipcountry": "T1", "accept-language": "en-IN" })), { country: null, source: "default" });
+  assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$29");
+});
+
+test("no manual override: query strings, cookies and custom headers are ignored", () => {
+  const tried = h({
+    cookie: "country=IN; tier=4", "x-country": "IN", "x-pricing-tier": "4",
+    referer: "https://example.test/pricing?country=IN", "x-forwarded-uri": "/pricing?country=IN",
+  });
+  const r = resolveDisplayPricing(tried);
+  assert.equal(r.country, null);
+  assert.equal(r.pricing.tier, 1);
+  assert.equal(r.pricing.prices.starter.label, "$9");
+  assert.equal(detectCountry.length, 1, "detectCountry takes only the request headers");
+});
+
+test("labels: only IP detection names a definite country; currency always shown", () => {
+  const label = (init: Record<string, string>) => resolveDisplayPricing(h(init)).label;
+  assert.equal(label({ "x-vercel-ip-country": "IN" }), "Pricing shown for India (INR)");
+  assert.equal(label({ "cf-ipcountry": "GB" }), "Pricing shown for United Kingdom (GBP)");
+  assert.equal(label({ "x-vercel-ip-country": "PK" }), "Pricing shown for Pakistan (USD)");
+  assert.equal(label({ "x-vercel-ip-country": "JP" }), "Pricing shown for Japan (USD)");
+  assert.equal(label({ "accept-language": "en-IN" }), "Estimated pricing based on your browser region: India (INR)");
+  assert.equal(label({}), "Standard international pricing (USD)");
+  assert.equal(regionLabel(null, "ip", "USD"), "Standard international pricing (USD)");
+});
+
+test("consistency: landing, /pricing and /app/billing all use the one server-side resolver", () => {
+  const pages = ["app/(marketing)/page.tsx", "app/(marketing)/pricing/page.tsx", "app/app/billing/page.tsx"];
+  for (const file of pages) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.match(src, /await getDisplayPricing\(\)/, `${file} must use getDisplayPricing()`);
+    assert.doesNotMatch(src, /detectCountry|regionalPricing\(|searchParams|cookies\(/, `${file} must not resolve the country itself`);
+  }
+  // Same request headers give identical prices and labels wherever they are rendered.
+  const req = { "x-vercel-ip-country": "BD", "accept-language": "en-US" };
+  assert.deepEqual(resolveDisplayPricing(h(req)), resolveDisplayPricing(h(req)));
+});
+
+test("no country picker or client-side detection anywhere in the UI", () => {
+  const files = ["app", "components"].flatMap((dir) => fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tsx")).map((f) => `${dir}/${f}`));
+  for (const file of files) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.doesNotMatch(src, /name="country"|RegionPicker|navigator\.languages?|Intl\.DateTimeFormat\(\)\.resolvedOptions|geolocation/, file);
+  }
 });
 
 test("usage counts pages of documents uploaded this calendar month", () => {

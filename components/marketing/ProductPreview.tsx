@@ -31,7 +31,7 @@ export function ProductPreview() {
           <span className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-violet px-2.5 py-1 text-xs font-medium text-white"><Download className="size-3.5" aria-hidden /> Excel</span>
         </div>
         <div className="flex items-start gap-2 rounded-lg bg-orange-soft px-3 py-2 text-xs text-orange">
-          <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden /> Customer name: low confidence, please verify
+          <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden /> Customer name: marked as uncertain, check it against the PDF
         </div>
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {FIELDS.map(([k, v, flag]) => (

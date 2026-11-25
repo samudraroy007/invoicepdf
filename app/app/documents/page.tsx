@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { Search } from "lucide-react";
+import { CloudUpload, FileText, SearchX, Search } from "lucide-react";
 import { AutoRefresh } from "@/components/bits";
+import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
-import { Dropzone } from "@/components/Dropzone";
+import { EmptyState, PageHeader } from "@/components/ui";
 import { listDocuments } from "@/lib/db";
+import { issueKind } from "@/lib/review";
 
 const TABS = [
   { key: "", label: "All" },
@@ -11,7 +13,9 @@ const TABS = [
   { key: "ready", label: "Ready" },
   { key: "processing", label: "In progress" },
   { key: "failed", label: "Failed" },
+  { key: "duplicates", label: "Duplicates" },
 ];
+const PAGE_SIZE = 25;
 
 export const metadata = { title: "Documents" };
 
@@ -23,7 +27,10 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   const all = listDocuments();
   let docs = all.filter((d) => {
-    if (status === "processing" ? !["queued", "processing"].includes(d.status) : status && d.status !== status) return false;
+    // Files held for quality warnings wait on the user, so they're listed under "Needs review".
+    const group: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };
+    if (status === "duplicates") { if (!d.issues.some((i) => issueKind(i) === "duplicate")) return false; }
+    else if (status && !(group[status] ?? [status]).includes(d.status)) return false;
     if (!q) return true;
     const i = d.invoice;
     return [d.fileName, i?.supplierName, i?.invoiceNumber, i?.customerName].some((v) => v?.toLowerCase().includes(q));
@@ -31,6 +38,11 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   if (sort === "date") docs = docs.toSorted((a, b) => (b.invoice?.invoiceDate ?? "").localeCompare(a.invoice?.invoiceDate ?? ""));
   if (sort === "total") docs = docs.toSorted((a, b) => (b.invoice?.total ?? -Infinity) - (a.invoice?.total ?? -Infinity));
 
+  const pages = Math.max(1, Math.ceil(docs.length / PAGE_SIZE));
+  const page = Math.min(pages, Math.max(1, Number(sp.page) || 1));
+  const shown = docs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  // Changing tab or search resets to page 1 (page is only kept when explicitly passed).
   const href = (p: Record<string, string>) => {
     const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(sort !== "uploaded" && { sort }), ...p });
     [...s].forEach(([k, v]) => !v && s.delete(k));
@@ -40,19 +52,31 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   return (
     <div className="space-y-5">
       <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} />
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Documents</h1>
-          <p className="mt-1 text-sm text-muted">{all.length} uploaded</p>
-        </div>
-        <div className="ml-auto w-full sm:w-96"><Dropzone compact /></div>
-      </div>
+      <PageHeader
+        title="Documents"
+        description={all.length ? `${all.length} uploaded` : "Invoices you upload appear here."}
+        actions={<Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload invoices</Link>}
+      />
 
-      <nav className="flex gap-1 overflow-x-auto border-b border-line" aria-label="Filter by status">
+      {all.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={FileText}
+            title="No documents yet"
+            action={<Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload your first invoice</Link>}
+          >
+            Upload supplier invoice PDFs to extract their details and line items. You can review and correct the data here before exporting it.
+          </EmptyState>
+        </div>
+      ) : (
+        <>
+
+      <nav className="flex flex-wrap gap-x-1 border-b border-line" aria-label="Filter by status">
         {TABS.map((t) => (
           <Link
             key={t.key}
             href={href({ status: t.key })}
+            aria-current={status === t.key ? "page" : undefined}
             className={`border-b-2 px-3 py-2 text-sm whitespace-nowrap ${status === t.key ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink"}`}
           >
             {t.label}
@@ -66,15 +90,34 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
           <input name="q" defaultValue={q} placeholder="Search supplier, invoice #, file" aria-label="Search" className="input pl-9" />
         </div>
-        <select name="sort" defaultValue={sort} aria-label="Sort" className="input w-auto">
+        <AutoSubmitSelect name="sort" defaultValue={sort} aria-label="Sort by" className="input w-auto">
           <option value="uploaded">Newest upload</option>
           <option value="date">Invoice date</option>
           <option value="total">Total (high to low)</option>
-        </select>
-        <button className="btn">Apply</button>
+        </AutoSubmitSelect>
+        <button className="btn">Search</button>
       </form>
 
-      <DocumentsTable docs={docs} />
+      <DocumentsTable
+        docs={shown}
+        empty={
+          <EmptyState icon={SearchX} title="No documents match" action={<Link href="/app/documents" className="btn">Clear search and filters</Link>}>
+            {q ? <>Nothing matches &ldquo;{q}&rdquo;{status ? " in this tab" : ""}. </> : status === "duplicates" ? "No possible duplicates found. " : "No documents have this status. "}
+            Try another search or tab.
+          </EmptyState>
+        }
+      />
+      {pages > 1 && (
+        <nav className="flex items-center justify-between gap-3 text-sm" aria-label="Pagination">
+          <span className="text-muted">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, docs.length)} of {docs.length}</span>
+          <span className="flex gap-2">
+            {page > 1 ? <Link href={href({ page: String(page - 1) })} className="btn" rel="prev">Previous</Link> : <span className="btn opacity-50" aria-disabled="true">Previous</span>}
+            {page < pages ? <Link href={href({ page: String(page + 1) })} className="btn" rel="next">Next</Link> : <span className="btn opacity-50" aria-disabled="true">Next</span>}
+          </span>
+        </nav>
+      )}
+        </>
+      )}
     </div>
   );
 }

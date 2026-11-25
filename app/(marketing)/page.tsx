@@ -1,4 +1,3 @@
-import { headers } from "next/headers";
 import Link from "next/link";
 import {
   AlertTriangle, ArrowRight, Briefcase, Building2, Calculator, Check, ChevronDown, CloudUpload, FileSpreadsheet,
@@ -7,9 +6,8 @@ import {
 import { ProductPreview } from "@/components/marketing/ProductPreview";
 import { BRAND } from "@/lib/brand";
 import { MAX_MB, MAX_PAGES } from "@/lib/extract";
-import { BillingNotice, PlanCards, RegionPicker } from "@/components/Pricing";
-import { regionalPricing } from "@/lib/pricing";
-import { detectCountry } from "@/lib/region";
+import { BillingNotice, PlanCards, RegionNote } from "@/components/Pricing";
+import { getDisplayPricing } from "@/lib/display-pricing";
 
 function SectionHeading({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
   return (
@@ -32,7 +30,7 @@ const FEATURES = [
   { icon: Layers, title: "Batch processing", text: "Upload dozens of invoices at once and keep working while they are processed in the background." },
   { icon: Table2, title: "Invoice data extraction", text: "Supplier and customer details, invoice and due dates, PO number, currency, subtotal, tax and totals." },
   { icon: ListChecks, title: "Line-item extraction", text: "Description, SKU, quantity, unit, unit price, tax and line total for each row, with its source page." },
-  { icon: AlertTriangle, title: "Validation and error flags", text: "Arithmetic checks, missing required fields, invalid dates and duplicate invoice numbers are flagged, never silently changed." },
+  { icon: AlertTriangle, title: "Validation and error flags", text: "Arithmetic checks, missing required fields, invalid dates and possible duplicate invoices are flagged, never silently changed." },
   { icon: FileSpreadsheet, title: "Excel and CSV exports", text: "Typed cells for dates and amounts in Excel. A formula-safe CSV for your accounting software." },
   { icon: History, title: "Processing history", text: "Every document and export is kept, so you can re-download, correct or reprocess later." },
 ];
@@ -48,13 +46,12 @@ const FAQ = [
   { q: "Can I upload multiple invoices?", a: "Yes. Select or drag in many PDFs at once. Each file is validated and processed independently, so one bad file doesn't block the rest." },
   { q: "What information is extracted?", a: "Supplier and customer names, addresses and tax IDs, invoice number, invoice and due dates, PO number, payment terms, currency, subtotal, discount, tax, total, amount paid, amount due, and each line item with quantity, unit price, tax and line total." },
   { q: "Can I export to Excel?", a: "Yes. The Excel workbook has three sheets: Invoice Summary, Line Items and Extraction Issues. You can also export a flat CSV with one row per line item for accounting imports." },
-  { q: "Are scanned PDFs supported?", a: "Yes, with AI extraction, which reads both digital and scanned PDFs. Scan quality affects results, so low-confidence fields are flagged for you to check." },
+  { q: "Are scanned PDFs supported?", a: "Yes, with AI extraction, which reads both digital and scanned PDFs. Scan quality affects results: each file is checked first, poor scans and handwriting are flagged before extraction, and fields the extractor marks as uncertain are highlighted for you to check." },
   { q: "How are uploaded documents handled?", a: "Uploaded PDFs are stored privately and used only to extract your invoice data. With AI extraction enabled, the PDF is sent to our AI provider for processing. You can delete a document and its PDF at any time." },
 ];
 
 export default async function LandingPage() {
-  const { country, source } = detectCountry(await headers());
-  const pricing = regionalPricing(country);
+  const { pricing, label } = await getDisplayPricing();
   return (
     <>
       {/* Hero */}
@@ -66,10 +63,10 @@ export default async function LandingPage() {
               <FileSpreadsheet className="size-3.5 text-violet" aria-hidden /> Invoice PDF to Excel and CSV
             </p>
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-[3.4rem] lg:leading-[1.08]">
-              Supplier invoices to clean spreadsheets, without retyping.
+              Turn invoices into accounting-ready data.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted text-pretty">
-              {BRAND.name} extracts invoice details and line items from PDF invoices, flags anything that doesn&apos;t add up, and gives you an Excel or CSV file ready for your books.
+              Process multiple invoices, extract financial details, review important values and export clean Excel or CSV files, without manual data entry.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/app/upload" className="btn-primary px-4 py-2.5 text-base">Convert invoices <ArrowRight className="size-4" aria-hidden /></Link>
@@ -156,11 +153,11 @@ export default async function LandingPage() {
       {/* Pricing */}
       <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 lg:py-24">
         <SectionHeading eyebrow="Pricing" title="Simple monthly plans" text="Every plan includes the full product. Plans differ only in how many pages you can process each month." />
-        <div className="mt-8 space-y-4">
-          <RegionPicker pricing={pricing} source={source} action="/pricing" />
-          <div className="mx-auto max-w-3xl"><BillingNotice /></div>
+        <div className="mx-auto mt-8 max-w-3xl"><BillingNotice /></div>
+        <div className="mt-10 space-y-3">
+          <RegionNote label={label} />
+          <PlanCards pricing={pricing} />
         </div>
-        <div className="mt-10"><PlanCards pricing={pricing} /></div>
         <p className="mt-8 text-center"><Link href="/pricing" className="btn">Compare plans and pricing FAQs <ArrowRight className="size-4" aria-hidden /></Link></p>
       </section>
 

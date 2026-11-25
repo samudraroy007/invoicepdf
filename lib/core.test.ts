@@ -29,8 +29,28 @@ test("flags total mismatch, missing fields, bad line math, bad dates, duplicates
   for (const f of ["currency", "total", "lineItems.0.lineTotal", "dueDate", "invoiceNumber"]) assert.ok(fields.includes(f), f);
 });
 
+test("duplicates: definite vs possible, never on unrelated invoices", () => {
+  const dup = (p: Partial<Invoice>, o: Parameters<typeof validateInvoice>[1]) =>
+    validateInvoice(inv({ total: 100, ...p }), o).filter((i) => i.kind === "duplicate");
+  // Same supplier + number + total (punctuation/case ignored) → definite, an error, names the file.
+  const [d] = dup({}, [{ supplierName: "acme.", invoiceNumber: "A 1", total: 100, fileName: "copy.pdf", id: "other-id" }]);
+  assert.equal(d.severity, "error");
+  assert.equal(d.relatedId, "other-id"); // the review screen links to the matching document
+  assert.match(d.message, /^Duplicate: .*"copy\.pdf"/);
+  // Same supplier + number, different total → possible.
+  assert.equal(dup({}, [{ supplierName: "Acme", invoiceNumber: "A-1", total: 90 }])[0].severity, "warning");
+  // Same supplier + date + total, different number → possible.
+  assert.match(dup({}, [{ supplierName: "Acme", invoiceNumber: "B-7", invoiceDate: "2026-01-05", total: 100 }])[0].message, /^Possible duplicate: same supplier, date/);
+  // Different supplier, or same supplier on another date → nothing.
+  assert.equal(dup({}, [{ supplierName: "Other", invoiceNumber: "A-1", total: 100 }]).length, 0);
+  assert.equal(dup({}, [{ supplierName: "Acme", invoiceNumber: "B-7", invoiceDate: "2026-02-05", total: 100 }]).length, 0);
+  // Non-Latin supplier names must not all normalise to the same empty key.
+  assert.equal(dup({ supplierName: "टाटा", invoiceNumber: "1" }, [{ supplierName: "インフォ", invoiceNumber: "1", total: 100 }]).length, 0);
+});
+
 test("zero is not missing; one-cent rounding is tolerated", () => {
-  const issues = validateInvoice(inv({ subtotal: 10.005, taxAmount: 0, total: 10.0 }));
+  // 1 cent of drift (10.01 vs 10.00) is tolerated. (10.005 would now be flagged as a possible separator misread.)
+  const issues = validateInvoice(inv({ subtotal: 10.01, taxAmount: 0, total: 10.0 }));
   assert.deepEqual(issues, []);
 });
 
@@ -46,7 +66,7 @@ test("normalizeDate handles common formats and rejects garbage", () => {
 test("heuristic parser reads the sample invoice", async () => {
   if (!fs.existsSync("samples/sample-invoice.pdf")) assert.fail("run npm run sample first");
   const buf = fs.readFileSync("samples/sample-invoice.pdf");
-  assert.deepEqual(await inspectPdf(buf), { pages: 1 });
+  assert.deepEqual(await inspectPdf(buf), { pages: 1, quality: { kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null } });
   const { extractText, getDocumentProxy } = await import("unpdf");
   const { text } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: true });
   const i = parseInvoiceText(text);

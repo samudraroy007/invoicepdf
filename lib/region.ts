@@ -1,26 +1,43 @@
-// Guesses the visitor's country to pick which prices to *display*. Never use this for billing: headers and
-// Accept-Language are easy to spoof. The billing country must be verified server-side at checkout.
+// Works out which regional prices to *display*, from the request headers on the server. There is deliberately no
+// way for the visitor to choose a country. This is still not proof of billing country: headers can be spoofed off
+// Vercel/Cloudflare and Accept-Language is set by the browser. Checkout must verify the billing country server-side.
+import { countryName, regionalPricing, type Currency, type RegionalPricing } from "./pricing.ts";
 
-export type CountrySource = "chosen" | "location" | "language" | "default";
+/** ip: set by the hosting edge from the connection's IP. language: estimated from Accept-Language. default: neither. */
+export type CountrySource = "ip" | "language" | "default";
 
-/** Hosting-provider headers carrying the IP-derived country (Vercel, Cloudflare). */
+/** Edge headers carrying the IP-derived country, in priority order. Header names are case-insensitive. */
 const IP_HEADERS = ["x-vercel-ip-country", "cf-ipcountry"];
-const isCode = (v: string | null | undefined): v is string => !!v && /^[A-Z]{2}$/i.test(v) && !/^(XX|T1)$/i.test(v); // XX unknown, T1 Tor
+const CODE = /^[A-Z]{2}$/i;
 
-/**
- * Order: the visitor's own choice (?country=), then IP country from the host, then the region in the browser's
- * preferred language (e.g. "en-IN"). "other" means the visitor chose a country we don't list.
- */
-export function detectCountry(h: Headers, chosen?: string | null): { country: string | null; source: CountrySource } {
-  if (chosen === "other") return { country: null, source: "chosen" };
-  if (isCode(chosen)) return { country: chosen.toUpperCase(), source: "chosen" };
+export function detectCountry(h: Headers): { country: string | null; source: CountrySource } {
   for (const name of IP_HEADERS) {
-    const v = h.get(name);
-    if (isCode(v)) return { country: v.toUpperCase(), source: "location" };
+    const v = h.get(name)?.trim();
+    if (v && /^T1$/i.test(v)) return { country: null, source: "default" }; // Tor: no usable location, and no language guess
+    if (!v || !CODE.test(v) || /^XX$/i.test(v)) continue; // absent, malformed or "XX" (unknown): try the next source
+    return { country: v.toUpperCase(), source: "ip" };
   }
+  // Fallback only when no IP country is available (e.g. local development or another host).
   for (const part of (h.get("accept-language") ?? "").split(",")) {
-    const region = part.split(";")[0].trim().split("-").find((s, i) => i > 0 && /^[A-Z]{2}$/i.test(s));
+    const region = part.split(";")[0].trim().split("-").find((s, i) => i > 0 && CODE.test(s));
     if (region) return { country: region.toUpperCase(), source: "language" };
   }
   return { country: null, source: "default" };
+}
+
+/** Subtle, non-editable note shown next to the plans. Only IP detection is worded as a definite country. */
+export function regionLabel(country: string | null, source: CountrySource, currency: Currency) {
+  const name = countryName(country);
+  if (source === "ip" && name) return `Pricing shown for ${name} (${currency})`;
+  if (source === "language" && name) return `Estimated pricing based on your browser region: ${name} (${currency})`;
+  return `Standard international pricing (${currency})`;
+}
+
+export type DisplayPricing = { country: string | null; source: CountrySource; pricing: RegionalPricing; label: string };
+
+/** Everything a page needs to show regional prices. Every pricing surface goes through this one function. */
+export function resolveDisplayPricing(h: Headers): DisplayPricing {
+  const { country, source } = detectCountry(h);
+  const pricing = regionalPricing(country);
+  return { country, source, pricing, label: regionLabel(pricing.country, source, pricing.currency) };
 }

@@ -75,7 +75,8 @@ Pre-existing nit: `friendly()` in `lib/pipeline.ts` falls back to the raw error 
 
 - `lib/pricing.ts` is the single source of truth for plans, page limits (proposed), features, country tiers, USD tier prices and local-currency prices (INR for India, GBP for the UK). It has no payment-provider code.
 - Each distinct price has a stable `priceKey`, e.g. `pro-t4-usd-month` or `pro-in-inr-month` (3 plans × (4 tiers + 2 local) = 18 keys). At checkout, the server maps `priceKey` to a Razorpay `plan_id` from a server-side table, one Razorpay plan per key.
-- `lib/region.ts` guesses the country from `?country=`, the host's IP-country header (`x-vercel-ip-country` / `cf-ipcountry`) or the Accept-Language region, **for display only**. At checkout the server must determine the billing country itself (for example from the billing address and the payment method's issuing country, checked against IP), compute the `priceKey` from that, and never accept a price, tier or country sent by the browser.
+- Display country is resolved automatically on the server by `lib/region.ts`, and pages get it only through `getDisplayPricing()` (`lib/display-pricing.ts`), so the landing page, `/pricing` and `/app/billing` always agree. Order: `x-vercel-ip-country`, then `cf-ipcountry` (`XX` = unknown, skip; `T1` = Tor, standard pricing), then the Accept-Language region only when no IP country exists, then standard international (Tier 1) pricing. Visitors cannot choose a country: no picker, URL parameter, cookie or client-side detection, and nothing is persisted.
+- Checkout (not built) must not reuse the display result. The client sends only the plan it wants (validated against `PLAN_IDS`). The server resolves and verifies the billing country itself. IP alone is not proof: combine it with the billing address and the payment method's issuing country, and decide how to handle mismatches. It then calls `regionalPricing(verifiedCountry)` and maps the `priceKey` to the provider's plan ID from a server-side table. Never accept a country, tier, price, `priceKey` or provider plan ID from the browser.
 - Usage shown on `/app/billing` is pages in documents uploaded this calendar month, from the local store. Limits are not enforced.
 
 ## Credentials to obtain (not needed until Stage 3)
@@ -88,3 +89,61 @@ Exact env var names are fixed when code first reads them, then added to `.env.ex
 - Existing: `ANTHROPIC_API_KEY`.
 
 Set them in `.env.local` locally and in Vercel project env vars. Never commit them.
+
+## Proposal: bank statements, then reconciliation (not built)
+
+Nothing below is implemented. No schema or infrastructure changes were made for it.
+
+### What the current pipeline already gives us
+- `inspectPdf` + `lib/quality.ts` (page count, text layer, scan/handwriting quality gate, hold-before-extract) is
+  document-type agnostic and is reused as is.
+- `processDocument` (claim → extract → validate → `needs_review`/`ready`), the review record and corrections
+  (`lib/review.ts`: `diffInvoices`, never overwrite corrections), export pre-checks and the Excel/CSV writers are
+  generic patterns; only the record shape is invoice-specific.
+- Extractor selection (`activeExtractor`: claude / gemini / heuristic) and the zod-schema → JSON-schema trick in
+  `withGemini` work for any schema.
+
+### Recommended shape
+1. **Add a `kind` to `Doc`**: `"invoice" | "bank_statement"`, defaulting to `"invoice"` when absent so every
+   stored document keeps working without a migration. Chosen by the user at upload (a separate upload mode),
+   not guessed by AI: a wrong guess silently produces the wrong record type.
+2. **Keep records distinct**: `doc.invoice` stays as is; add `doc.statement: Statement | null`.
+   `Statement = { bankName, accountName, accountNumberLast4, currency, periodStart, periodEnd, openingBalance,
+   closingBalance, transactions: Txn[], uncertainFields }` and
+   `Txn = { date, description, reference, debit, credit, balance, sourcePage }`. Store only the last 4 digits of
+   the account number.
+3. **Per-kind modules, same pipeline**: `extractStatement(buf)` next to `extractInvoice`, with its own prompt
+   and schema; `validateStatement` next to `validateInvoice`. `processDocument` switches on `doc.kind`.
+4. **Deterministic first**: digital statements are mostly tables. Try a heuristic row parser on the text layer
+   (date + description + amount + running balance columns) and accept it only when the running balance
+   reconciles row by row. Fall back to AI only for scans or when the balance check fails. The balance chain
+   (`opening + credits − debits = closing`, and each row's balance) is the statement equivalent of the invoice
+   arithmetic checks and is a far stronger correctness signal.
+5. **Review UI**: a transaction table editor reusing the line-item editor pattern; issues use the same
+   `Issue { field: "transactions.12.debit", kind, page }` shape so the existing issue list and PDF jump work.
+6. **Exports**: a separate "Transactions" sheet/CSV. Don't mix transactions into invoice line-item rows.
+
+### Before reconciliation is possible
+1. Bank statement extraction with balance-chain validation (above), reviewed by a person.
+2. A **client/entity boundary**: reconciliation only makes sense within one client's books. Today all documents
+   share one workspace; this needs the Stage 3+ accounts/workspaces work, not a new hack.
+3. Invoice **direction** (payable vs receivable) relative to that client, so a debit matches a supplier invoice
+   and a credit matches a sales invoice.
+4. A persisted **match record**, separate from both documents:
+   `Match = { id, invoiceDocId, statementDocId, txnIndex, amount, status: "suggested" | "confirmed" | "rejected", by, at }`.
+   Several matches per invoice give partial payments; transactions with no confirmed match are "unmatched".
+5. A deterministic matcher first (amount within a cent, date window after invoice date, invoice number or
+   supplier name in the transaction description), producing *suggestions* only. A person confirms each match;
+   nothing is auto-confirmed.
+
+### Duplicate detection: current state and next step
+Today (`validateInvoice`): same supplier + invoice number + total → "Duplicate" (error, so the export
+pre-check warns about it unless the invoice was marked reviewed); same supplier + number with a different total, or same supplier + date + total with a different
+number → "Possible duplicate" (warning). Supplier names and numbers are compared ignoring case, spacing and
+punctuation. At upload, same file name + size is flagged before upload. Nothing is ever deleted or rejected.
+Next step, cheap and worth it: store a SHA-256 of the PDF at upload and flag byte-identical files *before*
+extraction, which also saves an AI call on re-uploads with a new file name.
+
+### Web Reports (separate product)
+Keep it out of this app's navigation and pipeline. If it ships, the only things worth sharing are the account
+system and the Excel/CSV writer conventions, once accounts exist.

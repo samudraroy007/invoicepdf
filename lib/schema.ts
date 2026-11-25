@@ -1,4 +1,5 @@
 import * as z from "zod/v4";
+import type { Quality } from "./quality-messages.ts";
 
 // null = not present on the document. 0 = the document says zero. Never conflate.
 const money = z.number().nullable();
@@ -47,9 +48,18 @@ export const InvoiceSchema = z.object({
 export type LineItem = z.infer<typeof LineItemSchema>;
 export type Invoice = z.infer<typeof InvoiceSchema>;
 
-export type Issue = { field: string; message: string; severity: "error" | "warning"; page?: number | null };
+/** missing: not found · uncertain: extractor flagged it · mismatch: numbers don't reconcile · invalid: malformed value
+ * ambiguous: characters that OCR often confuses · duplicate · quality: document-level scan/handwriting concern */
+export type IssueKind = "missing" | "uncertain" | "mismatch" | "invalid" | "ambiguous" | "duplicate" | "quality";
+/** relatedId: the other document a duplicate flag matches. */
+export type Issue = { field: string; message: string; severity: "error" | "warning"; page?: number | null; kind?: IssueKind; relatedId?: string };
 
-export type DocStatus = "queued" | "processing" | "needs_review" | "ready" | "failed";
+/** on_hold: stored but not extracted, waiting for the user to accept quality warnings. */
+export type DocStatus = "on_hold" | "queued" | "processing" | "needs_review" | "ready" | "failed";
+
+export type Correction = { field: string; from: unknown; to: unknown; at: string };
+/** Simple review record: when the invoice was marked reviewed and which values the user changed since extraction. */
+export type ReviewRecord = { reviewedAt: string | null; corrections: Correction[] };
 
 export type Doc = {
   id: string;
@@ -61,6 +71,9 @@ export type Doc = {
   error: string | null;
   invoice: Invoice | null;
   issues: Issue[];
+  /** Pre-extraction quality assessment (absent on documents uploaded before it existed). */
+  quality?: Quality | null;
+  review?: ReviewRecord;
   createdAt: string;
   updatedAt: string;
 };

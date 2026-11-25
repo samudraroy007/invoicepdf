@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CreditCard, Gauge, Receipt, Settings2 } from "lucide-react";
-import { BillingNotice, PlanCards, RegionPicker, pages } from "@/components/Pricing";
+import { BillingNotice, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { PageHeader } from "@/components/ui";
 import { listDocuments } from "@/lib/db";
 import { MOCK_SUBSCRIPTION } from "@/lib/placeholders";
-import { PLAN_IDS, PLANS, planChange, regionalPricing, type PlanId } from "@/lib/pricing";
-import { detectCountry } from "@/lib/region";
+import { getDisplayPricing } from "@/lib/display-pricing";
+import { PLAN_IDS, PLANS, planChange, type PlanId } from "@/lib/pricing";
 import { pagesThisMonth } from "@/lib/usage";
 
 export const metadata: Metadata = { title: "Plan and billing" };
@@ -27,10 +26,8 @@ function Card({ icon: Icon, title, children, aside }: { icon: typeof CreditCard;
   );
 }
 
-export default async function BillingPage({ searchParams }: PageProps<"/app/billing">) {
-  const sp = await searchParams;
-  const { country, source } = detectCountry(await headers(), typeof sp.country === "string" ? sp.country : null);
-  const pricing = regionalPricing(country);
+export default async function BillingPage() {
+  const { pricing, label } = await getDisplayPricing();
   const current: PlanId | null = MOCK_SUBSCRIPTION.planId;
   const used = pagesThisMonth(listDocuments());
   const month = new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -79,7 +76,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/app/bill
           <h2 id="change-plan" className="text-lg font-semibold">Change plan</h2>
           <Link href="/pricing" className="ml-auto text-sm text-violet hover:underline">Compare plans</Link>
         </div>
-        <RegionPicker pricing={pricing} source={source} action="/app/billing" />
+        <RegionNote label={label} />
         <PlanCards
           pricing={pricing}
           action={(id) => {

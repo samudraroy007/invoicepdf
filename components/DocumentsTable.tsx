@@ -1,57 +1,85 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { RotateCw, Trash2 } from "lucide-react";
 import { fileSize, money, shortDate } from "@/lib/format";
 import type { Doc } from "@/lib/schema";
 import { StatusBadge } from "./bits";
-import { ExportButton } from "./ExportButton";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { exportCheck, issueKind } from "@/lib/review";
 
-export function DocumentsTable({ docs }: { docs: Doc[] }) {
+function DupTag({ doc, className = "" }: { doc: Doc; className?: string }) {
+  const i = doc.issues.find((x) => issueKind(x) === "duplicate");
+  if (!i) return null;
+  return (
+    <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${i.severity === "error" ? "bg-red-soft text-red" : "bg-orange-soft text-orange"} ${className}`} title={i.message}>
+      {i.severity === "error" ? "Duplicate" : "Possible duplicate"}
+    </span>
+  );
+}
+import { ExportButton, ExportReminder } from "./ExportButton";
+
+export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<"delete" | "reprocess" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const sel = selected.filter((id) => docs.some((d) => d.id === id)); // drop ids filtered out of view
   const exportable = docs.filter((d) => sel.includes(d.id) && d.invoice).map((d) => d.id);
   const allOn = docs.length > 0 && sel.length === docs.length;
 
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  async function run(fn: () => Promise<unknown>) {
+  const extractedSel = docs.filter((d) => sel.includes(d.id) && d.invoice).length;
+  const correctedSel = docs.filter((d) => sel.includes(d.id) && d.review?.corrections.length).length;
+  const check = exportCheck(docs.filter((d) => exportable.includes(d.id)));
+  const count = `${sel.length} document${sel.length === 1 ? "" : "s"}`;
+
+  async function run(fn: () => Promise<string | null>) {
     setBusy(true);
-    try { await fn(); } finally { setBusy(false); router.refresh(); }
+    setError(null);
+    try { setError(await fn()); } catch { setError("Couldn't reach the server. Check your connection and try again."); }
+    finally { setBusy(false); setAsking(null); router.refresh(); }
   }
-  const remove = () => {
-    if (!confirm(`Delete ${sel.length} document(s) and their PDFs? This cannot be undone.`)) return;
+  const remove = () =>
     run(async () => {
-      await fetch("/api/documents", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: sel }) });
+      const res = await fetch("/api/documents", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: sel }) });
+      if (!res.ok) return "Delete failed. Try again.";
       setSelected([]);
+      return null;
     });
-  };
-  const reprocess = () => {
-    const extracted = docs.filter((d) => sel.includes(d.id) && d.invoice).length;
-    if (extracted && !confirm(`Re-run extraction on ${sel.length} document(s)? Manual corrections on ${extracted} of them will be replaced.`)) return;
+  const reprocess = () =>
     run(async () => {
-      const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess" }) })));
+      const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess", discardCorrections: true }) }))); // the dialog warned about them
       const skipped = res.filter((r) => !r.ok).length;
-      if (skipped) alert(`${skipped} document(s) were skipped because they are already processing or no longer exist.`);
+      return skipped ? `${skipped} document${skipped === 1 ? " was" : "s were"} skipped: already processing, waiting for a decision on quality warnings, or no longer there.` : null;
     });
-  };
 
   return (
     <div className="card">
       <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
         <span className="px-1 text-sm text-muted">{sel.length ? `${sel.length} selected` : "Select documents for bulk actions"}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} />
-          <ExportButton format="csv" ids={exportable} disabled={!exportable.length} />
-          <button className="btn" disabled={!sel.length || busy} onClick={reprocess}><RotateCw className="size-4" /> Reprocess</button>
-          <button className="btn text-red" disabled={!sel.length || busy} onClick={remove}><Trash2 className="size-4" /> Delete</button>
+          <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} check={check} />
+          <ExportButton format="csv" ids={exportable} disabled={!exportable.length} check={check} />
+          <button className="btn" disabled={!sel.length || busy} onClick={() => setAsking("reprocess")}><RotateCw className="size-4" aria-hidden /> Reprocess</button>
+          <button className="btn text-red" disabled={!sel.length || busy} onClick={() => setAsking("delete")}><Trash2 className="size-4" aria-hidden /> Delete</button>
         </div>
       </div>
+      {sel.length > 0 && <ExportReminder check={check} className="border-b border-line px-4 py-2" />}
+      {error && <p role="alert" className="border-b border-line bg-red-soft px-4 py-2 text-sm text-red">{error}</p>}
+      <ConfirmDialog open={asking === "delete"} title={`Delete ${count}?`} confirmLabel="Delete" danger busy={busy} onConfirm={remove} onCancel={() => setAsking(null)}>
+        The selected documents, their PDFs and any corrections will be permanently deleted. This can&apos;t be undone. Files you already exported are not affected.
+      </ConfirmDialog>
+      <ConfirmDialog open={asking === "reprocess"} title={`Reprocess ${count}?`} confirmLabel="Reprocess" busy={busy} onConfirm={reprocess} onCancel={() => setAsking(null)}>
+        Extraction will run again on the selected documents.
+        {extractedSel > 0 && " Their extracted values will be replaced by the new results."}
+        {correctedSel > 0 && <strong className="block pt-2 text-ink">{correctedSel === 1 ? "1 of them has" : `${correctedSel} of them have`} corrections you saved. They will be replaced.</strong>}
+      </ConfirmDialog>
       {docs.length === 0 ? (
-        <p className="p-10 text-center text-sm text-muted">No documents match.</p>
+        empty ?? <p className="p-10 text-center text-sm text-muted">No documents match.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -76,15 +104,21 @@ export function DocumentsTable({ docs }: { docs: Doc[] }) {
                   <td className="px-4 py-3">
                     <input type="checkbox" aria-label={`Select ${d.fileName}`} checked={sel.includes(d.id)} onChange={() => toggle(d.id)} className="accent-violet" />
                   </td>
-                  <td className="px-3 py-3 font-medium">
+                  <td className="min-w-40 px-3 py-3 font-medium">
                     <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : "Extracting…")}</Link>
                     {d.error && <div className="max-w-xs truncate text-xs font-normal text-red" title={d.error}>{d.error}</div>}
+                    {/* Below xl only this column is visible without scrolling, so status and duplicate flags repeat here. */}
+                    <div className="max-w-48 truncate text-xs font-normal text-muted xl:hidden">{d.fileName}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1 font-normal xl:hidden"><StatusBadge status={d.status} /><DupTag doc={d} /></div>
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{d.invoice?.invoiceNumber ?? "—"}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{shortDate(d.invoice?.invoiceDate)}</td>
                   <td className="px-3 py-3 whitespace-nowrap text-muted">{shortDate(d.createdAt)}</td>
                   <td className="px-3 py-3"><StatusBadge status={d.status} /></td>
-                  <td className="px-3 py-3 text-muted">{d.invoice ? d.issues.length || "None" : "—"}</td>
+                  <td className="px-3 py-3 text-muted">
+                    {d.invoice ? d.issues.length || "None" : "—"}
+                    <DupTag doc={d} className="ml-1.5" />
+                  </td>
                   <td className="px-3 py-3 text-muted">
                     <div className="max-w-44 truncate">{d.fileName}</div>
                     <div className="text-xs">{d.pages} pg · {fileSize(d.size)}</div>

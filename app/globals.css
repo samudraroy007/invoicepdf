@@ -31,13 +31,13 @@
   @apply rounded-xl border border-line bg-panel;
 }
 @utility btn {
-  @apply inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium sm:min-h-0 text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
 }
 @utility btn-primary {
   @apply btn border-violet bg-violet text-white hover:bg-violet/90;
 }
 @utility input {
-  @apply w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-sm outline-none focus:border-violet focus:ring-2 focus:ring-violet/20;
+  @apply w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-base outline-none sm:text-sm focus:border-violet focus:ring-2 focus:ring-violet/20;
 }
 
 /* upload progress connector: dashes flowing downward */

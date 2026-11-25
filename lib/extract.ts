@@ -5,6 +5,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { extractText, getDocumentProxy } from "unpdf";
 import * as z from "zod/v4";
+import { assessQuality } from "./quality.ts";
+import type { Quality } from "./quality-messages.ts";
 import { emptyInvoice, InvoiceSchema, type Invoice, type LineItem } from "./schema.ts";
 
 export type Extractor = "claude" | "gemini" | "heuristic";
@@ -40,15 +42,22 @@ export function activeExtractor(): Extractor {
 
 export const MAX_MB = Number(process.env.MAX_UPLOAD_MB ?? 20);
 export const MAX_PAGES = Number(process.env.MAX_PAGES ?? 50);
+export const MAX_FILES = Number(process.env.MAX_FILES_PER_UPLOAD ?? 50);
 
-/** Checks real file contents, not the client-supplied MIME type. Returns page count or an error message. */
-export async function inspectPdf(buf: Buffer): Promise<{ pages: number } | { error: string }> {
+/**
+ * Checks real file contents, not the client-supplied MIME type, then screens document quality.
+ * Returns page count and quality assessment, or a reason to reject the file.
+ */
+export async function inspectPdf(buf: Buffer): Promise<{ pages: number; quality: Quality } | { error: string }> {
+  if (buf.length === 0) return { error: "File is empty" };
   if (buf.length > MAX_MB * 1024 * 1024) return { error: `File is larger than ${MAX_MB} MB` };
   if (!buf.subarray(0, 1024).toString("latin1").includes("%PDF-")) return { error: "Not a PDF file" };
   try {
     const pdf = await getDocumentProxy(new Uint8Array(buf));
+    if (pdf.numPages === 0) return { error: "PDF has no pages" };
     if (pdf.numPages > MAX_PAGES) return { error: `PDF has ${pdf.numPages} pages; limit is ${MAX_PAGES}` };
-    return { pages: pdf.numPages };
+    const assessed = await assessQuality(pdf, activeExtractor() === "heuristic");
+    return "error" in assessed ? assessed : { pages: pdf.numPages, quality: assessed.quality };
   } catch (e) {
     const name = (e as Error).name;
     return { error: name === "PasswordException" ? "PDF is password-protected" : "PDF is corrupt or unreadable" };
@@ -71,7 +80,8 @@ Rules:
 - currency: ISO 4217 code only when evidenced (code, unambiguous symbol, or country context). "$" alone is ambiguous: list currency in uncertainFields.
 - Numbers as plain numbers without thousands separators, keeping the printed decimal precision.
 - One lineItems entry per printed line item, with sourcePage.
-- List any field you are not confident about in uncertainFields.`;
+- List any field you are not confident about in uncertainFields.
+- If any value you extracted is handwritten, also add "handwriting" to uncertainFields, and list each handwritten field.`;
 
 async function withClaude(buf: Buffer): Promise<Invoice> {
   const { anthropicKey: apiKey, anthropicModel: model } = aiConfig();
@@ -187,6 +197,12 @@ export function normalizeDate(raw: string | null): string | null {
   return null;
 }
 
+/** "03/04/2026" could be 3 April or March 4: both parts are valid months and they differ. */
+export function isAmbiguousDate(raw: string | null) {
+  const m = raw?.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}/);
+  return !!m && +m[1] <= 12 && +m[2] <= 12 && m[1] !== m[2];
+}
+
 function iso(y: number, mo: number, d: number) {
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
   return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -203,8 +219,10 @@ export function parseInvoiceText(text: string): Invoice {
   inv.supplierName = lines[0] ?? null;
   inv.supplierTaxId = find(/(?:tax id|vat (?:no|number)|ein|abn|gstin)\s*[:#]?\s*([\w-]+)/i);
   inv.invoiceNumber = find(/invoice\s*(?:no\.?|number|#)\s*[:#]?\s*([A-Z0-9][\w\-/]*)/i);
-  inv.invoiceDate = normalizeDate(find(/invoice date\s*:?\s*([^\n]+)/i) ?? find(/\bdate\s*:?\s*([^\n]+)/i));
-  inv.dueDate = normalizeDate(find(/due date\s*:?\s*([^\n]+)/i));
+  const rawDate = find(/invoice date\s*:?\s*([^\n]+)/i) ?? find(/\bdate\s*:?\s*([^\n]+)/i);
+  const rawDue = find(/due date\s*:?\s*([^\n]+)/i);
+  inv.invoiceDate = normalizeDate(rawDate);
+  inv.dueDate = normalizeDate(rawDue);
   inv.poNumber = find(/(?:po|purchase order)\s*(?:no\.?|number|#)?\s*:\s*([\w-]+)/i);
   inv.paymentTerms = find(/(?:payment )?terms\s*:\s*([^.\n]+)/i);
   inv.customerName = find(/bill(?:ed)? to\s*:?\s*([^\n]+)/i);
@@ -213,7 +231,8 @@ export function parseInvoiceText(text: string): Invoice {
   const totals = [...text.matchAll(new RegExp(String.raw`(?<!sub-?)(?:grand total|total due|amount due|total)\s*:?\s*` + AMT, "gi"))];
   inv.total = num(totals.at(-1)?.[1]);
 
-  const code = text.match(/\b(USD|EUR|GBP|CAD|AUD|INR|JPY|CHF|NZD|SGD)\b/)?.[1];
+  const codes = new Set([...text.matchAll(/\b(USD|EUR|GBP|CAD|AUD|INR|JPY|CHF|NZD|SGD)\b/g)].map((m) => m[1]));
+  const code = codes.size === 1 ? [...codes][0] : undefined; // several different codes: don't guess
   inv.currency = code ?? (text.includes("€") ? "EUR" : text.includes("£") ? "GBP" : text.includes("$") ? "USD" : null);
 
   // "Description  qty  unit price  amount" rows
@@ -230,6 +249,8 @@ export function parseInvoiceText(text: string): Invoice {
   // Regex guesses at these are unreliable; always ask for review.
   inv.uncertainFields = ["supplierName", "customerName"];
   if (!code) inv.uncertainFields.push("currency");
+  if (isAmbiguousDate(rawDate)) inv.uncertainFields.push("invoiceDate");
+  if (isAmbiguousDate(rawDue)) inv.uncertainFields.push("dueDate");
   return inv;
 }
 

@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, Download, FileSpreadsheet, FileText, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, FileSpreadsheet, FileText, SearchCheck, Sheet, XCircle } from "lucide-react";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
+import { ExportButton } from "@/components/ExportButton";
+import { exportCheck } from "@/lib/review";
 import { MonthlyChart } from "@/components/MonthlyChart";
 import { PageHeader, StatCard } from "@/components/ui";
 import { listDocuments, read } from "@/lib/db";
 import { money, shortDate } from "@/lib/format";
+import { pagesThisMonth } from "@/lib/usage";
 
 export const metadata: Metadata = { title: "Overview" };
 
@@ -33,13 +36,18 @@ export default async function Dashboard() {
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 6);
 
+  if (docs.length === 0) return <Welcome />;
+
   return (
     <div className="space-y-6">
       <AutoRefresh active={busy} />
       <PageHeader
         title="Overview"
         description="Upload supplier invoices, review what was extracted, export to Excel."
-        actions={<Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload invoices</Link>}
+        actions={<>
+          <Link href="/app/cleaner" className="btn"><Sheet className="size-4" aria-hidden /> Clean a spreadsheet</Link>
+          <Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload invoices</Link>
+        </>}
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -48,16 +56,12 @@ export default async function Dashboard() {
         <StatCard label="Needs review" value={count("needs_review")} hint="flagged fields" tone="text-orange" />
         <StatCard label="Failed" value={count("failed")} hint="can be reprocessed" tone={count("failed") ? "text-red" : ""} />
       </div>
+      <p className="-mt-3 text-xs text-muted">
+        {pagesThisMonth(docs).toLocaleString("en-US")} pages uploaded this month · no monthly limit during the preview ·{" "}
+        <Link href="/app/billing" className="text-violet hover:underline">Plan and usage</Link>
+      </p>
 
-      {docs.length === 0 ? (
-        <section className="card flex flex-col items-center gap-3 px-6 py-14 text-center">
-          <span className="grid size-12 place-items-center rounded-xl bg-violet-soft text-violet"><CloudUpload className="size-6" aria-hidden /></span>
-          <h2 className="text-lg font-semibold">Upload your first invoices</h2>
-          <p className="max-w-md text-sm text-muted">Drop one or many supplier invoice PDFs. Extracted data appears here for review, ready to export to Excel or CSV.</p>
-          <Link href="/app/upload" className="btn-primary mt-1">Upload invoices <ArrowRight className="size-4" aria-hidden /></Link>
-        </section>
-      ) : (
-        <>
+      <>
           <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
             <MonthlyChart docs={docs} />
             <section className="card">
@@ -83,7 +87,7 @@ export default async function Dashboard() {
               <h2 className="font-semibold">Recent documents</h2>
               <div className="ml-auto flex gap-2">
                 {docs.some((d) => d.invoice) && (
-                  <a href="/api/export?format=xlsx" className="btn"><Download className="size-4" aria-hidden /> Export all</a>
+                  <ExportButton format="xlsx" label="Export all" check={exportCheck(docs)} />
                 )}
                 <Link href="/app/documents" className="btn">View all <ArrowRight className="size-4" aria-hidden /></Link>
               </div>
@@ -117,8 +121,45 @@ export default async function Dashboard() {
               </table>
             </div>
           </section>
-        </>
-      )}
+      </>
+    </div>
+  );
+}
+
+const STEPS = [
+  { icon: CloudUpload, title: "Upload invoice PDFs", text: "Drop one invoice or a whole batch. Each file is checked before processing." },
+  { icon: SearchCheck, title: "Review extracted information", text: "Check supplier, dates, totals and line items. Anything that doesn't add up is flagged." },
+  { icon: FileSpreadsheet, title: "Export to Excel or CSV", text: "Download a workbook or a CSV ready for your books or accounting software." },
+];
+
+/** First visit: what the product does, the three steps, and one obvious first action. */
+function Welcome() {
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 py-4 sm:py-10">
+      <div className="text-center">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Turn supplier invoices into spreadsheet rows</h1>
+        <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-muted text-pretty sm:text-base">
+          Upload invoice PDFs and InvoicePDF extracts the invoice details and line items for you to check and export.
+        </p>
+        <Link href="/app/upload" className="btn-primary mt-6 px-4 py-2.5 text-base">
+          <CloudUpload className="size-4" aria-hidden /> Upload your first invoice
+        </Link>
+        <p className="mt-3 text-sm text-muted">
+          Have a CSV or Excel file to tidy instead?{" "}
+          <Link href="/app/cleaner" className="text-violet hover:underline">Open the Spreadsheet Cleaner</Link>
+        </p>
+      </div>
+      <ol className="grid gap-3 sm:grid-cols-3">
+        {STEPS.map((s, i) => (
+          <li key={s.title} className="card p-4">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <span className="grid size-6 place-items-center rounded-full bg-violet-soft text-xs font-semibold text-violet">{i + 1}</span>
+              {s.title}
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-muted">{s.text}</p>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

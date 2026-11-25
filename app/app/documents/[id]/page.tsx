@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ExternalLink, Info, LoaderCircle } from "lucide-react";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { InvoiceEditor } from "@/components/InvoiceEditor";
-import { ReprocessButton } from "@/components/ReprocessButton";
+import { DocumentActions } from "@/components/DocumentActions";
+import { QualityHold } from "@/components/QualityHold";
+import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
 import { isId, listDocuments } from "@/lib/db";
-import { fileSize } from "@/lib/format";
+import { fileSize, shortDate } from "@/lib/format";
 
 export const metadata = { title: "Review invoice" };
 
@@ -14,6 +16,9 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
   const doc = isId(id) ? listDocuments().find((d) => d.id === id) : undefined;
   if (!doc) notFound();
   const busy = doc.status === "queued" || doc.status === "processing";
+  const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;
+  const notes = (doc.quality?.warnings ?? []).filter((w) => w.level === "note");
+  const accepted = doc.quality?.acknowledgedAt && blocking(doc.quality).length > 0;
 
   return (
     <div className="space-y-5">
@@ -21,32 +26,56 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0">
           <Link href="/app/documents" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ChevronLeft className="size-4" /> Documents</Link>
-          <h1 className="mt-1 flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight">
-            <span className="truncate">{doc.invoice?.supplierName ?? doc.fileName}</span> <StatusBadge status={doc.status} />
+          <h1 className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xl font-semibold tracking-tight">
+            <span className="min-w-0 break-words">{doc.invoice?.supplierName ?? doc.fileName}</span> <StatusBadge status={doc.status} />
           </h1>
-          <p className="mt-1 text-sm text-muted">
-            {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)}
+          <p className="mt-1 text-sm break-words text-muted">
+            {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)} · uploaded {shortDate(doc.createdAt)}
             {doc.extractor && ` · extracted by ${{ claude: "Claude (AI)", gemini: "Gemini (AI, testing)", heuristic: "heuristic rules (no AI)" }[doc.extractor]}`}
           </p>
         </div>
-        {!busy && <div className="ml-auto"><ReprocessButton id={doc.id} /></div>}
+        <div className="ml-auto"><DocumentActions id={doc.id} fileName={doc.fileName} hasData={!!doc.invoice} processing={busy || !!hold} corrections={doc.review?.corrections.length ?? 0} /></div>
       </div>
 
       {doc.status === "failed" && (
-        <div className="rounded-xl bg-red-soft p-4 text-sm text-red">
-          <strong>Extraction failed.</strong> {doc.error}
+        <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red">
+          <strong>Extraction failed.</strong> {doc.error} You can reprocess it, or delete it and upload a better copy.
         </div>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <div className="card overflow-hidden xl:sticky xl:top-5 xl:self-start">
-          <iframe src={`/api/documents/${doc.id}/file`} title={`PDF preview of ${doc.fileName}`} className="h-[70vh] w-full bg-side" />
+      {hold && <QualityHold id={doc.id} fileName={doc.fileName} title={hold.title} reasons={hold.reasons} />}
+      {(accepted || notes.length > 0) && !hold && (
+        <div className="flex gap-2 rounded-xl bg-side p-3 text-sm text-muted">
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <div>
+            {accepted && <p className="text-orange">You continued despite quality warnings on this file. Check every value against the original PDF.</p>}
+            {notes.map((n) => <p key={n.code}>{n.message}{n.pages.length ? ` (${pageList(n.pages)})` : ""}.</p>)}
+          </div>
         </div>
-        {doc.invoice && !busy ? (
+      )}
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        {/* On phones the extracted data comes first; the PDF follows. */}
+        <div className="card order-last overflow-hidden xl:sticky xl:top-5 xl:order-none xl:self-start">
+          <div className="flex items-center border-b border-line px-3 py-2 text-sm">
+            <span className="font-medium">Original PDF</span>
+            <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noopener" className="ml-auto inline-flex items-center gap-1 text-violet hover:underline">Open in new tab <ExternalLink className="size-3.5" aria-hidden /></a>
+          </div>
+          <iframe id="pdf-preview" src={`/api/documents/${doc.id}/file`} title={`PDF preview of ${doc.fileName}`} className="h-[60vh] w-full bg-side xl:h-[75vh]" />
+        </div>
+        {hold ? null : doc.invoice && !busy ? (
           <InvoiceEditor key={doc.updatedAt} doc={doc} />
         ) : (
-          <div className="card grid place-items-center p-10 text-sm text-muted">
-            {busy ? "Extracting data… this page updates automatically." : "No extracted data yet."}
+          <div className="card flex flex-col items-center justify-center gap-2 p-10 text-center text-sm text-muted" role="status">
+            {busy ? (
+              <>
+                <LoaderCircle className="size-6 animate-spin text-violet" aria-hidden />
+                <span className="font-medium text-ink">Extracting data…</span>
+                <span>This page updates automatically. Editing is available once extraction finishes.</span>
+              </>
+            ) : (
+              <span>No extracted data. Reprocess this document to try again.</span>
+            )}
           </div>
         )}
       </div>

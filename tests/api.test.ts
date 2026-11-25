@@ -68,6 +68,10 @@ test("second upload of the same invoice is flagged as a possible duplicate", asy
   await uploaded();
   const second = await uploaded();
   assert.ok(second.issues.some((i) => i.field === "invoiceNumber" && /duplicate/i.test(i.message)));
+  // The earlier copy is flagged too, pointing back at the new one; nothing is deleted.
+  const first = read().documents.find((d) => d.id !== second.id)!;
+  assert.equal(first.issues.find((i) => i.kind === "duplicate")?.relatedId, second.id);
+  assert.equal(read().documents.length, 2);
 });
 
 test("GET lists documents and GET by id returns 404 for bad or unknown ids", async () => {
@@ -155,4 +159,26 @@ test("PATCH refuses edits and review while the document is being processed", asy
   assert.equal((await doc.PATCH(json("PATCH", { invoice: d.invoice }), ctx(d.id))).status, 409);
   assert.equal((await doc.PATCH(json("PATCH", { action: "review" }), ctx(d.id))).status, 409);
   assert.equal(read().documents[0].status, "queued");
+});
+
+/** Minimal valid PDF with zero pages (synthetic). */
+function zeroPagePdf() {
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>"];
+  let p = "%PDF-1.4\n";
+  const off = objs.map((b, i) => { const at = Buffer.byteLength(p); p += `${i + 1} 0 obj\n${b}\nendobj\n`; return at; });
+  const x = Buffer.byteLength(p);
+  p += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return Buffer.from(p);
+}
+
+test("a mixed batch keeps the good files and explains each rejected one, in order", async () => {
+  const res = await upload(
+    ["good.pdf", SAMPLE], ["empty.pdf", Buffer.alloc(0)], ["no-pages.pdf", zeroPagePdf()],
+    ["broken.pdf", Buffer.from("%PDF-1.4 not really")], ["notes.pdf", Buffer.from("hello")],
+  );
+  assert.equal(res.status, 201);
+  const { results } = await res.json();
+  assert.ok(results[0].id);
+  assert.deepEqual(results.slice(1).map((r: { error: string }) => r.error), ["File is empty", "PDF has no pages", "PDF is corrupt or unreadable", "Not a PDF file"]);
+  assert.deepEqual(read().documents.map((d) => d.fileName), ["good.pdf"]);
 });

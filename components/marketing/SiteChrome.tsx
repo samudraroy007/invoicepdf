@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Menu } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { BrandMark, Logo } from "../ui";
+import { MobileMenu } from "./MobileMenu";
 
 const LINKS = [
   { href: "/#features", label: "Features" },
@@ -23,10 +24,11 @@ export function SiteNav() {
           <Link href="/signup" className="btn-primary">Get started</Link>
         </div>
         {/* details/summary: works without JavaScript */}
-        <details className="group relative ml-auto md:hidden">
+        <MobileMenu summary={
           <summary className="grid size-9 cursor-pointer list-none place-items-center rounded-lg border border-line [&::-webkit-details-marker]:hidden" aria-label="Menu">
             <Menu className="size-5" aria-hidden />
           </summary>
+        }>
           <div className="absolute right-0 mt-2 w-56 rounded-xl border border-line bg-panel p-2 shadow-lg">
             {LINKS.map((l) => <Link key={l.href} href={l.href} className="block rounded-lg px-3 py-2 text-sm hover:bg-side">{l.label}</Link>)}
             <div className="mt-2 grid gap-2 border-t border-line pt-2">
@@ -34,7 +36,7 @@ export function SiteNav() {
               <Link href="/signup" className="btn-primary justify-center">Get started</Link>
             </div>
           </div>
-        </details>
+        </MobileMenu>
       </div>
     </header>
   );
