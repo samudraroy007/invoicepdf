@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "@/components/ui";
+import { authConfigured } from "@/lib/supabase/config";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -11,7 +12,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <main className="flex flex-1 items-start justify-center px-4 pt-6 pb-16 sm:pt-12">
         <div className="w-full max-w-sm">
           {children}
-          <p className="mt-6 text-center text-xs text-muted">Preview: accounts are not live yet. Nothing you enter here is sent or stored.</p>
+          {!authConfigured() && <p className="mt-6 text-center text-xs text-muted">Accounts aren&apos;t set up on this server (Supabase settings missing), so these forms can&apos;t sign anyone in.</p>}
         </div>
       </main>
     </div>

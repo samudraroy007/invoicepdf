@@ -1,0 +1,47 @@
+"use server";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import * as auth from "@/lib/auth";
+import { authConfigured } from "@/lib/supabase/config";
+import { supabaseServer } from "@/lib/supabase/server";
+
+/** Where email links point. Set NEXT_PUBLIC_SITE_URL in production; Supabase also checks it against its redirect allow-list. */
+async function site() {
+  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
+  const h = await headers();
+  return `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
+}
+
+const NOT_CONFIGURED: auth.AuthState = { error: "Accounts aren't set up on this server yet (Supabase settings are missing). Nothing was sent." };
+
+/** Runs a flow, then follows its redirect. redirect() must be called outside try/catch, so it happens here. */
+async function run(flow: (sb: Awaited<ReturnType<typeof supabaseServer>>) => Promise<auth.AuthState>): Promise<auth.AuthState> {
+  if (!authConfigured()) return NOT_CONFIGURED;
+  const state = await flow(await supabaseServer());
+  if (state?.redirect) redirect(state.redirect);
+  return state;
+}
+
+export async function signUp(_: auth.AuthState, form: FormData) { const s = await site(); return run((sb) => auth.signUp(sb, form, s)); }
+export async function logIn(_: auth.AuthState, form: FormData) { return run((sb) => auth.logIn(sb, form)); }
+export async function resendVerification(_: auth.AuthState, form: FormData) { const s = await site(); return run((sb) => auth.resendVerification(sb, form, s)); }
+export async function requestPasswordReset(_: auth.AuthState, form: FormData) { const s = await site(); return run((sb) => auth.requestPasswordReset(sb, form, s)); }
+export async function setNewPassword(_: auth.AuthState, form: FormData) { return run((sb) => auth.setNewPassword(sb, form)); }
+
+export async function logOut() {
+  if (authConfigured()) await (await supabaseServer()).auth.signOut();
+  redirect("/login?signed_out=1");
+}
+
+/** Saves the display name. The row is chosen by the verified session user, never by anything the browser sends; RLS enforces it again. */
+export async function updateProfile(_: auth.AuthState, form: FormData): Promise<auth.AuthState> {
+  if (!authConfigured()) return NOT_CONFIGURED;
+  const p = auth.parse(auth.schemas.profile, form);
+  if ("state" in p) return p.state;
+  const sb = await supabaseServer();
+  const { data } = await sb.auth.getUser();
+  if (!data.user) return { error: "Your session has ended. Log in again." };
+  const { data: rows, error } = await sb.from("profiles").update({ full_name: p.data.name }).eq("user_id", data.user.id).select("user_id");
+  if (error || !rows?.length) return { error: "Couldn't save your profile. Try again." };
+  return { message: "Profile saved." };
+}

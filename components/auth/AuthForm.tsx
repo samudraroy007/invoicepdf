@@ -1,7 +1,7 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
-import { Eye, EyeOff, Info, LoaderCircle } from "lucide-react";
+import { useActionState, useState, useTransition, type ReactNode } from "react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import type { AuthState } from "@/lib/auth";
 
 export type AuthField = { name: string; label: string; type: "text" | "email" | "password"; autoComplete: string; minLength?: number; hint?: string; aside?: ReactNode };
 
@@ -15,15 +15,18 @@ function check(f: AuthField, v: string): string | null {
 }
 
 /**
- * Frontend-only form: nothing is sent anywhere yet. Fields are validated in the browser; on a valid submit it
- * either moves to the next screen of the flow or explains that accounts are not connected.
+ * Fields are checked in the browser first, then the server action runs the real Supabase call and its outcome is
+ * shown: an error, a confirmation, or a redirect. The server validates everything again.
  */
-export function AuthForm({ fields, submitLabel, next, notice }: { fields: AuthField[]; submitLabel: string; next?: string; notice?: string }) {
-  const router = useRouter();
+export function AuthForm({ fields, submitLabel, action, hidden }: {
+  fields: AuthField[]; submitLabel: string; action: (s: AuthState, f: FormData) => Promise<AuthState>; hidden?: Record<string, string>;
+}) {
+  const [state, run, running] = useActionState(action, null);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [shown, setShown] = useState(false);
   const [reveal, setReveal] = useState(false);
-  const [pending, start] = useTransition();
+  const [starting, start] = useTransition();
+  const pending = running || starting;
+  const shownErrors = { ...state?.fields, ...Object.fromEntries(Object.entries(errors).filter(([, v]) => v)) };
 
   // Re-check a field once it already shows an error, so the message clears as soon as it's fixed.
   const recheck = (f: AuthField, v: string) => errors[f.name] && setErrors((e) => ({ ...e, [f.name]: check(f, v) ?? "" }));
@@ -37,15 +40,14 @@ export function AuthForm({ fields, submitLabel, next, notice }: { fields: AuthFi
         const data = new FormData(e.currentTarget);
         const found = Object.fromEntries(fields.map((f) => [f.name, check(f, String(data.get(f.name) ?? "")) ?? ""]));
         setErrors(found);
-        setShown(false);
         const first = fields.find((f) => found[f.name]);
         if (first) return document.getElementById(first.name)?.focus();
-        if (next) start(() => router.push(next));
-        else setShown(true);
+        start(() => run(data));
       }}
     >
+      {Object.entries(hidden ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
       {fields.map((f) => {
-        const err = errors[f.name];
+        const err = shownErrors[f.name];
         const describedBy = [f.hint && !err && `${f.name}-hint`, err && `${f.name}-error`].filter(Boolean).join(" ") || undefined;
         return (
           <div key={f.name}>
@@ -75,9 +77,14 @@ export function AuthForm({ fields, submitLabel, next, notice }: { fields: AuthFi
       <button className="btn-primary w-full justify-center py-2" disabled={pending}>
         {pending && <LoaderCircle className="size-4 animate-spin" aria-hidden />} {submitLabel}
       </button>
-      {shown && notice && (
-        <p role="status" className="flex items-start gap-2 rounded-lg bg-violet-soft px-3 py-2 text-sm text-violet">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />{notice}
+      {state?.error && (
+        <p role="alert" className="flex items-start gap-2 rounded-lg bg-red-soft px-3 py-2 text-sm text-red">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />{state.error}
+        </p>
+      )}
+      {state?.message && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-green-soft px-3 py-2 text-sm text-green">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />{state.message}
         </p>
       )}
     </form>

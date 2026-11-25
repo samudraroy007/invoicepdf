@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { AuthForm } from "@/components/auth/AuthForm";
+import { signUp } from "../actions";
 
 export const metadata: Metadata = { title: "Create account" };
 
@@ -14,7 +15,7 @@ export default function SignupPage() {
     >
       <AuthForm
         submitLabel="Create account"
-        next="/verify-email"
+        action={signUp}
         fields={[
           { name: "name", label: "Full name", type: "text", autoComplete: "name" },
           { name: "email", label: "Work email", type: "email", autoComplete: "email" },

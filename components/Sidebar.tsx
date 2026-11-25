@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CloudUpload, CreditCard, FileSpreadsheet, FileText, LayoutGrid, Settings, Sheet } from "lucide-react";
+import { CloudUpload, CreditCard, FileSpreadsheet, FileText, LayoutGrid, LogOut, Settings, Sheet } from "lucide-react";
+import { logOut } from "@/app/(auth)/actions";
 import { Logo } from "./ui";
 
 const NAV = [
@@ -14,7 +15,7 @@ const NAV = [
   { href: "/app/settings", label: "Settings", short: "Settings", icon: Settings },
 ];
 
-export function Sidebar() {
+export function Sidebar({ account }: { account: { email: string; name: string } | null }) {
   const path = usePathname();
   const active = (href: string) => (href === "/app" ? path === "/app" : path.startsWith(href));
   return (
@@ -35,7 +36,18 @@ export function Sidebar() {
             </Link>
           ))}
         </nav>
-        <p className="mt-auto rounded-lg border border-line bg-panel p-3 text-xs leading-relaxed text-muted">
+        {account && (
+          <div className="mt-auto flex items-center gap-2 border-t border-line pt-4">
+            <span className="min-w-0 flex-1 text-sm leading-tight">
+              {account.name && <span className="block truncate font-medium">{account.name}</span>}
+              <span className="block truncate text-xs text-muted">{account.email}</span>
+            </span>
+            <form action={logOut}>
+              <button className="grid size-8 place-items-center rounded-lg text-muted hover:bg-panel hover:text-ink" aria-label="Log out" title="Log out"><LogOut className="size-4" aria-hidden /></button>
+            </form>
+          </div>
+        )}
+        <p className={`${account ? "mt-4" : "mt-auto"} rounded-lg border border-line bg-panel p-3 text-xs leading-relaxed text-muted`}>
           Extraction is never 100% accurate. Flagged fields are highlighted for review before export.
         </p>
       </aside>

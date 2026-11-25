@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { AuthForm } from "@/components/auth/AuthForm";
+import { requestPasswordReset } from "../actions";
 
 export const metadata: Metadata = { title: "Reset password" };
 
@@ -14,7 +15,7 @@ export default function ForgotPasswordPage() {
     >
       <AuthForm
         submitLabel="Send reset link"
-        notice="Password reset isn't connected yet, so no email was sent."
+        action={requestPasswordReset}
         fields={[{ name: "email", label: "Email", type: "email", autoComplete: "email" }]}
       />
     </AuthCard>

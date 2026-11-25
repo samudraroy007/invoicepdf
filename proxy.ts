@@ -1,0 +1,40 @@
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import { gate } from "@/lib/auth";
+import { authConfigured, SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase/config";
+
+/** Refreshes the Supabase session cookie on every app/API/auth request and keeps signed-out visitors out of /app and /api. */
+export async function proxy(req: NextRequest) {
+  const { pathname, search } = req.nextUrl;
+  let res = NextResponse.next({ request: req });
+  let signedIn = false;
+
+  if (authConfigured()) {
+    const sb = createServerClient(SUPABASE_URL, SUPABASE_KEY, {
+      cookies: {
+        getAll: () => req.cookies.getAll(),
+        setAll: (list, headers) => {
+          list.forEach(({ name, value }) => req.cookies.set(name, value));
+          res = NextResponse.next({ request: req });
+          list.forEach(({ name, value, options }) => res.cookies.set(name, value, options));
+          Object.entries(headers).forEach(([k, v]) => res.headers.set(k, v));
+        },
+      },
+    });
+    // getClaims verifies the token's signature (and refreshes an expired one) rather than trusting the cookie.
+    const { data } = await sb.auth.getClaims();
+    signedIn = Boolean(data?.claims?.sub);
+  }
+
+  const g = gate(pathname, search, signedIn, authConfigured(), process.env.NODE_ENV === "production");
+  if (g.kind === "next") return res;
+  const out = g.kind === "deny"
+    ? NextResponse.json({ error: g.status === 401 ? "Log in to use this." : "Accounts are not configured on this server." }, { status: g.status })
+    : NextResponse.redirect(new URL(g.kind === "app" ? "/app" : `/login?next=${encodeURIComponent(g.next)}`, req.url));
+  res.cookies.getAll().forEach((c) => out.cookies.set(c)); // keep a refreshed session
+  return out;
+}
+
+export const config = {
+  matcher: ["/app/:path*", "/api/:path*", "/auth/:path*", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"],
+};

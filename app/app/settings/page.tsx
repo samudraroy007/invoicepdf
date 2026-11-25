@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CreditCard, Database, KeyRound, SlidersHorizontal, UserRound } from "lucide-react";
+import { CheckCircle2, CreditCard, Database, KeyRound, LogOut, SlidersHorizontal, UserRound } from "lucide-react";
+import { logOut } from "@/app/(auth)/actions";
+import { ProfileForm } from "@/components/ProfileForm";
 import { PageHeader, PreviewNote } from "@/components/ui";
-import { MOCK_PROFILE, MOCK_SUBSCRIPTION } from "@/lib/placeholders";
+import { MOCK_SUBSCRIPTION } from "@/lib/placeholders";
 import { PLANS } from "@/lib/pricing";
+import { authConfigured } from "@/lib/supabase/config";
+import { supabaseServer } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -29,20 +33,39 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   </label>
 );
 
-export default function SettingsPage() {
+/** The signed-in user's profile row. RLS returns only their own row; the filter just makes the intent explicit. */
+async function account() {
+  if (!authConfigured()) return null;
+  const sb = await supabaseServer();
+  const { data } = await sb.auth.getUser();
+  if (!data.user) return null;
+  const { data: profile, error } = await sb.from("profiles").select("full_name, email, created_at").eq("user_id", data.user.id).maybeSingle();
+  return { email: data.user.email ?? "", profile, error: Boolean(error) };
+}
+
+export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
+  const me = await account();
+  const passwordUpdated = (await searchParams).password === "updated";
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader title="Settings" description="Manage your profile, preferences and plan." />
-      <PreviewNote>Accounts are not connected yet, so profile, preferences and security settings can&apos;t be saved. They are shown disabled until accounts launch.</PreviewNote>
+      <PageHeader title="Settings" description="Manage your profile, preferences and plan."
+        actions={me && <form action={logOut}><button className="btn"><LogOut className="size-4" aria-hidden /> Log out</button></form>} />
+      {passwordUpdated && <p role="status" className="flex items-center gap-2 rounded-lg bg-green-soft px-3 py-2 text-sm text-green"><CheckCircle2 className="size-4" aria-hidden /> Your password was changed.</p>}
+      <PreviewNote>{me ? "Preferences can't be saved yet; they are shown disabled until that's available." : "Accounts are not connected on this server, so profile, preferences and security settings can't be saved. They are shown disabled."}</PreviewNote>
 
-      <Section icon={UserRound} title="Profile" description="Your name and contact details." later>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Full name"><input className="input" name="name" autoComplete="name" defaultValue={MOCK_PROFILE.name} /></Field>
-          <Field label="Company"><input className="input" name="company" autoComplete="organization" defaultValue={MOCK_PROFILE.company} /></Field>
-        </div>
-        <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" defaultValue={MOCK_PROFILE.email} /></Field>
-        <div className="flex justify-end"><button type="button" className="btn-primary">Save profile</button></div>
-      </Section>
+      {me ? (
+        <Section icon={UserRound} title="Profile" description={me.profile ? `Account created ${new Date(me.profile.created_at).toLocaleDateString("en-US", { dateStyle: "medium" })}.` : "Your name and email."}>
+          {me.profile
+            ? <ProfileForm name={me.profile.full_name ?? ""} email={me.email} />
+            : <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-sm text-red">Your profile couldn&apos;t be loaded{me.error ? "" : " (it doesn't exist yet)"}. Check that the database migrations are applied.</p>}
+        </Section>
+      ) : (
+        <Section icon={UserRound} title="Profile" description="Your name and contact details." later>
+          <Field label="Full name"><input className="input" name="name" autoComplete="name" /></Field>
+          <Field label="Email"><input className="input" type="email" name="email" autoComplete="email" /></Field>
+          <div className="flex justify-end"><button type="button" className="btn-primary">Save profile</button></div>
+        </Section>
+      )}
 
       <Section icon={SlidersHorizontal} title="Preferences" description="Defaults for exports and how values are shown." later>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -67,6 +90,12 @@ export default function SettingsPage() {
         <div className="flex justify-end"><button type="button" className="btn-primary">Save preferences</button></div>
       </Section>
 
+      {me ? (
+        <Section icon={KeyRound} title="Security" description="Password and sign-in.">
+          <p className="text-sm text-muted">To change your password, we email a secure link to {me.email}.</p>
+          <div className="flex justify-end"><Link href="/forgot-password" className="btn-primary">Change password</Link></div>
+        </Section>
+      ) : (
       <Section icon={KeyRound} title="Security" description="Password and sign-in." later>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Current password"><input className="input" type="password" name="current" autoComplete="current-password" /></Field>
@@ -74,6 +103,7 @@ export default function SettingsPage() {
         </div>
         <div className="flex justify-end"><button type="button" className="btn-primary">Change password</button></div>
       </Section>
+      )}
 
       <Section icon={Database} title="Your data" description="Documents and exports stored by this workspace.">
         <p className="text-sm text-muted">
