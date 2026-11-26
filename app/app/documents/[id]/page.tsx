@@ -6,14 +6,15 @@ import { InvoiceEditor } from "@/components/InvoiceEditor";
 import { DocumentActions } from "@/components/DocumentActions";
 import { QualityHold } from "@/components/QualityHold";
 import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
-import { isId, listDocuments } from "@/lib/db";
+import { getDocument } from "@/lib/db";
+import { pageOwner } from "@/lib/owner";
 import { fileSize, shortDate } from "@/lib/format";
 
 export const metadata = { title: "Review invoice" };
 
 export default async function DocumentPage({ params }: PageProps<"/app/documents/[id]">) {
   const { id } = await params;
-  const doc = isId(id) ? listDocuments().find((d) => d.id === id) : undefined;
+  const doc = getDocument(await pageOwner(), id);
   if (!doc) notFound();
   const busy = doc.status === "queued" || doc.status === "processing";
   const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;

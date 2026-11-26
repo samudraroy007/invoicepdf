@@ -54,8 +54,17 @@ export function deletePdf(id: string) {
 
 const STALE_MS = 15 * 60 * 1000;
 
-/** Documents newest first; jobs orphaned by a server restart become retryable failures. */
-export function listDocuments(): Doc[] {
+/** The owner's documents newest first; jobs orphaned by a server restart become retryable failures. */
+export function listDocuments(userId: string): Doc[] {
+  return allDocuments().filter((d) => d.userId === userId);
+}
+
+/** One of the owner's documents. Someone else's id, a legacy unowned id or an unknown id all give undefined. */
+export const getDocument = (userId: string, id: string) => (isId(id) ? listDocuments(userId).find((d) => d.id === id) : undefined);
+
+export const listExports = (userId: string): ExportRecord[] => load().exports.filter((e) => e.userId === userId);
+
+function allDocuments(): Doc[] {
   const now = Date.now();
   const db = load();
   const stale = db.documents.filter(

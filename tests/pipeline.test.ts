@@ -11,7 +11,7 @@ const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
 
 function add(p: Partial<Doc> = {}, pdf: Buffer | null = SAMPLE): Doc {
   const at = new Date().toISOString();
-  const d: Doc = { id: randomUUID(), fileName: "a.pdf", size: 1, pages: 1, status: "queued", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at, ...p };
+  const d: Doc = { id: randomUUID(), userId: "u1", fileName: "a.pdf", size: 1, pages: 1, status: "queued", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at, ...p };
   if (pdf) savePdf(d.id, pdf);
   mutate((db) => void db.documents.push(d));
   return d;
@@ -58,7 +58,7 @@ test("jobs interrupted for over 15 minutes become retryable failures", () => {
   const old = new Date(Date.now() - 16 * 60 * 1000).toISOString();
   const stuck = add({ status: "processing", updatedAt: old }, null);
   const fresh = add({ status: "processing" }, null);
-  listDocuments();
+  listDocuments("u1");
   assert.equal(get(stuck.id)!.status, "failed");
   assert.match(get(stuck.id)!.error!, /Reprocess/);
   assert.equal(get(fresh.id)!.status, "processing");

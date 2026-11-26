@@ -5,6 +5,7 @@ import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { listDocuments } from "@/lib/db";
+import { pageOwner } from "@/lib/owner";
 import { issueKind } from "@/lib/review";
 
 const TABS = [
@@ -25,7 +26,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const status = typeof sp.status === "string" ? sp.status : "";
   const sort = sp.sort === "date" || sp.sort === "total" ? sp.sort : "uploaded";
 
-  const all = listDocuments();
+  const all = listDocuments(await pageOwner());
   let docs = all.filter((d) => {
     // Files held for quality warnings wait on the user, so they're listed under "Needs review".
     const group: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };

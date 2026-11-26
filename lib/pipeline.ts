@@ -17,7 +17,8 @@ function qualityIssues(doc: Doc): Issue[] {
 }
 
 export function revalidate(doc: Doc, all: Doc[]) {
-  const others = all.filter((d) => d.id !== doc.id && d.invoice).map((d) => ({ ...d.invoice!, fileName: d.fileName, id: d.id }));
+  // Duplicates are looked for only among the same owner's documents.
+  const others = all.filter((d) => d.id !== doc.id && d.userId === doc.userId && d.invoice).map((d) => ({ ...d.invoice!, fileName: d.fileName, id: d.id }));
   doc.issues = doc.invoice ? [...qualityIssues(doc), ...validateInvoice(doc.invoice, others)] : [];
 }
 
@@ -28,11 +29,13 @@ export const nothingRead = (i: Invoice) =>
 /**
  * Re-checks every document against the others, so duplicate flags appear on both copies and disappear when one
  * is removed or changed. An unreviewed "ready" invoice that gains a flag goes back to "needs_review".
+ * Only the given owner's documents are read or changed.
  */
-export function revalidateAll(all: Doc[]) {
-  for (const d of all) {
+export function revalidateAll(all: Doc[], userId: string) {
+  const mine = all.filter((d) => d.userId === userId);
+  for (const d of mine) {
     if (!d.invoice) continue;
-    revalidate(d, all);
+    revalidate(d, mine);
     if (d.status === "needs_review" && !d.issues.length) d.status = "ready";
     else if (d.status === "ready" && d.issues.length && !d.review?.reviewedAt) d.status = "needs_review";
   }
@@ -59,7 +62,7 @@ export async function processDocument(id: string) {
       // New extraction replaces any corrected values, so the review starts over.
       Object.assign(d, { invoice, extractor, review: { reviewedAt: null, corrections: [] }, updatedAt: now() });
       d.status = "needs_review";
-      revalidateAll(db.documents); // also flags the earlier copy this one duplicates
+      revalidateAll(db.documents, d.userId); // also flags the earlier copy this one duplicates
     });
   } catch (e) {
     console.error(`[pipeline] doc ${id} failed:`, (e as Error).message); // message only, never document contents

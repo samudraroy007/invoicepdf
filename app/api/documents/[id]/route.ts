@@ -1,15 +1,17 @@
 import { after, NextResponse } from "next/server";
-import { isId, mutate, read } from "@/lib/db";
+import { getDocument, isId, mutate } from "@/lib/db";
+import { ownerId, unauthorized } from "@/lib/owner";
 import { processMany, revalidateAll } from "@/lib/pipeline";
 import { diffInvoices, MAX_CORRECTIONS } from "@/lib/review";
-import { InvoiceSchema } from "@/lib/schema";
+import { InvoiceSchema, type Doc } from "@/lib/schema";
 
 type Ctx = { params: Promise<{ id: string }> };
 const notFound = () => NextResponse.json({ error: "Not found" }, { status: 404 });
 
 export async function GET(_: Request, { params }: Ctx) {
-  const { id } = await params;
-  const doc = isId(id) && read().documents.find((d) => d.id === id);
+  const owner = await ownerId();
+  if (!owner) return unauthorized();
+  const doc = getDocument(owner, (await params).id);
   return doc ? NextResponse.json(doc) : notFound();
 }
 
@@ -20,14 +22,17 @@ export async function GET(_: Request, { params }: Ctx) {
  * { action: "reprocess", discardCorrections? } refused while saved corrections exist unless discardCorrections is true
  */
 export async function PATCH(req: Request, { params }: Ctx) {
+  const owner = await ownerId();
+  if (!owner) return unauthorized();
   const { id } = await params;
   if (!isId(id)) return notFound();
+  const mine = (db: { documents: Doc[] }) => db.documents.find((x) => x.id === id && x.userId === owner);
   const body = await req.json().catch(() => ({}));
 
   if (body.action === "reprocess" || body.action === "continue") {
     const at = new Date().toISOString();
     const result = mutate((db) => {
-      const d = db.documents.find((x) => x.id === id);
+      const d = mine(db);
       if (!d || d.status === "processing" || d.status === "queued") return "busy";
       if (body.action === "continue" && d.status !== "on_hold") return "busy";
       if (body.action === "reprocess" && d.status === "on_hold") return "held"; // only an explicit "continue" accepts the warnings
@@ -48,7 +53,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (parsed && !parsed.success) return NextResponse.json({ error: "Invalid invoice data", details: parsed.error.issues }, { status: 400 });
 
   const doc = mutate((db) => {
-    const d = db.documents.find((x) => x.id === id);
+    const d = mine(db);
     if (!d || !d.invoice) return null;
     if (d.status === "queued" || d.status === "processing") return "busy" as const; // extraction would overwrite the edit
     const at = new Date().toISOString();
@@ -59,7 +64,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       if (changes.length) review.reviewedAt = null; // changed since the review: it needs reviewing again
       d.invoice = parsed.data;
       d.status = "needs_review";
-      revalidateAll(db.documents); // a changed number or total can create or clear a duplicate on another document
+      revalidateAll(db.documents, owner); // a changed number or total can create or clear a duplicate on another document
     }
     if (body.action === "review") {
       d.status = "ready";

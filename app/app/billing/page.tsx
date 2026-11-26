@@ -5,6 +5,7 @@ import { CreditCard, Gauge, Receipt, Settings2 } from "lucide-react";
 import { BillingNotice, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { PageHeader } from "@/components/ui";
 import { listDocuments } from "@/lib/db";
+import { pageOwner } from "@/lib/owner";
 import { MOCK_SUBSCRIPTION } from "@/lib/placeholders";
 import { getDisplayPricing } from "@/lib/display-pricing";
 import { PLAN_IDS, PLANS, planChange, type PlanId } from "@/lib/pricing";
@@ -29,7 +30,7 @@ function Card({ icon: Icon, title, children, aside }: { icon: typeof CreditCard;
 export default async function BillingPage() {
   const { pricing, label } = await getDisplayPricing();
   const current: PlanId | null = MOCK_SUBSCRIPTION.planId;
-  const used = pagesThisMonth(listDocuments());
+  const used = pagesThisMonth(listDocuments(await pageOwner()));
   const month = new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
   return (

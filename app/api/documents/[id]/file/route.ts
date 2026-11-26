@@ -1,9 +1,12 @@
 import fs from "node:fs";
-import { isId, pdfPath, read } from "@/lib/db";
+import { getDocument, pdfPath } from "@/lib/db";
+import { ownerId, unauthorized } from "@/lib/owner";
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  const owner = await ownerId();
+  if (!owner) return unauthorized();
   const { id } = await params;
-  const doc = isId(id) && read().documents.find((d) => d.id === id);
+  const doc = getDocument(owner, id); // ownership is checked before the file path is touched
   if (!doc || !fs.existsSync(pdfPath(id))) return new Response("Not found", { status: 404 });
   return new Response(fs.readFileSync(pdfPath(id)), {
     headers: {

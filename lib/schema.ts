@@ -63,6 +63,9 @@ export type ReviewRecord = { reviewedAt: string | null; corrections: Correction[
 
 export type Doc = {
   id: string;
+  /** Owner: the Supabase user id from the verified session (LOCAL_OWNER without accounts). Documents stored before
+   * ownership existed have none at runtime and are visible to nobody until `npm run assign-owner` assigns them. */
+  userId: string;
   fileName: string;
   size: number;
   pages: number;
@@ -78,7 +81,7 @@ export type Doc = {
   updatedAt: string;
 };
 
-export type ExportRecord = { id: string; at: string; format: "xlsx" | "csv"; docIds: string[] };
+export type ExportRecord = { id: string; userId: string; at: string; format: "xlsx" | "csv"; docIds: string[] };
 
 export const emptyInvoice = (): Invoice => ({
   supplierName: null, supplierAddress: null, supplierTaxId: null,

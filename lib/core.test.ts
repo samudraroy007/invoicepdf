@@ -87,7 +87,7 @@ test("inspectPdf rejects non-PDF content", async () => {
 });
 
 const doc = (invoice: Invoice): Doc => ({
-  id: "00000000-0000-0000-0000-000000000000", fileName: "a.pdf", size: 1, pages: 1, status: "ready", extractor: "heuristic",
+  id: "00000000-0000-0000-0000-000000000000", userId: "u1", fileName: "a.pdf", size: 1, pages: 1, status: "ready", extractor: "heuristic",
   error: null, invoice, issues: [{ field: "total", message: "check", severity: "warning" }], createdAt: "", updatedAt: "",
 });
 

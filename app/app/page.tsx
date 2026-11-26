@@ -7,7 +7,8 @@ import { ExportButton } from "@/components/ExportButton";
 import { exportCheck } from "@/lib/review";
 import { MonthlyChart } from "@/components/MonthlyChart";
 import { PageHeader, StatCard } from "@/components/ui";
-import { listDocuments, read } from "@/lib/db";
+import { listDocuments, listExports } from "@/lib/db";
+import { pageOwner } from "@/lib/owner";
 import { money, shortDate } from "@/lib/format";
 import { pagesThisMonth } from "@/lib/usage";
 
@@ -17,8 +18,9 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
 
 export default async function Dashboard() {
   await connection();
-  const docs = listDocuments();
-  const { exports } = read();
+  const owner = await pageOwner();
+  const docs = listDocuments(owner);
+  const exports = listExports(owner);
   const count = (...s: string[]) => docs.filter((d) => s.includes(d.status)).length;
   const busy = count("queued", "processing") > 0;
 

@@ -4,13 +4,14 @@ import { FileCheck2, Layers, ScanLine } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import { UploadFlow } from "@/components/UploadFlow";
 import { listDocuments } from "@/lib/db";
+import { pageOwner } from "@/lib/owner";
 import { MAX_FILES, MAX_MB, MAX_PAGES } from "@/lib/extract";
 
 export const metadata: Metadata = { title: "Upload invoices" };
 
 export default async function UploadPage() {
   await connection(); // reads stored documents per request (duplicate check)
-  const uploaded = listDocuments().map(({ fileName, size, createdAt }) => ({ fileName, size, createdAt }));
+  const uploaded = listDocuments(await pageOwner()).map(({ fileName, size, createdAt }) => ({ fileName, size, createdAt }));
   const tips = [
     { icon: FileCheck2, title: "PDF files only", text: `Up to ${MAX_MB} MB and ${MAX_PAGES} pages per file. Password-protected or damaged PDFs can't be read.` },
     { icon: Layers, title: "Batch upload", text: `Up to ${MAX_FILES} files at a time. Each file is checked and processed on its own, so one bad file doesn't stop the rest.` },

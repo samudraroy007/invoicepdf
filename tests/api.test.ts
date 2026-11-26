@@ -76,7 +76,7 @@ test("second upload of the same invoice is flagged as a possible duplicate", asy
 
 test("GET lists documents and GET by id returns 404 for bad or unknown ids", async () => {
   const d = await uploaded();
-  assert.deepEqual((await docs.GET().json()).map((x: Doc) => x.id), [d.id]);
+  assert.deepEqual((await (await docs.GET()).json()).map((x: Doc) => x.id), [d.id]);
   assert.equal((await (await doc.GET(new Request(URL_), ctx(d.id))).json()).id, d.id);
   assert.equal((await doc.GET(new Request(URL_), ctx("../../etc/passwd"))).status, 404);
   assert.equal((await doc.GET(new Request(URL_), ctx("00000000-0000-0000-0000-000000000000"))).status, 404);
