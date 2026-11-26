@@ -27,9 +27,20 @@ export function parse<T extends z.ZodType>(schema: T, form: FormData): { data: z
   return { state: { fields } };
 }
 
-/** Only same-site paths: "//evil.com" or "https://…" would turn the login redirect into an open redirect. */
-export const safeNext = (next: unknown, fallback = "/app") =>
-  typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : fallback;
+/**
+ * Only same-site paths: "//evil.com", "/\evil.com" or "https://…" would turn a redirect into an open redirect. Resolved
+ * with the URL parser rather than prefix checks, because it drops tabs/newlines ("/\t/evil.com" means "//evil.com").
+ */
+export function safeNext(next: unknown, fallback = "/app"): string {
+  if (typeof next !== "string" || !next.startsWith("/")) return fallback;
+  const base = "http://same-site.invalid";
+  try {
+    const u = new URL(next, base);
+    return u.origin === base ? u.pathname + u.search + u.hash : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 const SENT = "If that address can receive email from us, a link is on its way. It can take a minute; check spam too.";
 
@@ -103,6 +114,17 @@ export async function confirmLink(sb: Auth, params: URLSearchParams): Promise<bo
     return !(await sb.auth.verifyOtp({ token_hash: tokenHash, type: type as (typeof OTP_TYPES)[number] })).error;
   if (code) return !(await sb.auth.exchangeCodeForSession(code)).error;
   return false;
+}
+
+/**
+ * OAuth return (/auth/callback): swaps the PKCE code for a session and says where to send the browser. A provider
+ * error (e.g. the user cancelled at Google) arrives without a code and lands on the same login notice.
+ */
+export async function oauthCallback(sb: Auth, params: URLSearchParams): Promise<string> {
+  const next = safeNext(params.get("next"));
+  const code = params.get("code");
+  if (code && !(await sb.auth.exchangeCodeForSession(code)).error) return next;
+  return `/login?error=oauth${next === "/app" ? "" : `&next=${encodeURIComponent(next)}`}`;
 }
 
 // ── Which requests need an account ─────────────────────────────

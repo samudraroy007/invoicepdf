@@ -94,6 +94,24 @@ test("email links: token_hash or PKCE code become a session; anything else is re
   assert.equal(await auth.confirmLink(expired.sb, new URLSearchParams("token_hash=abc&type=recovery")), false);
 });
 
+test("OAuth callback: code becomes a session and goes to a safe next; failures go back to login", async () => {
+  const ok = fakeAuth();
+  assert.equal(await auth.oauthCallback(ok.sb, new URLSearchParams("code=xyz")), "/app");
+  assert.deepEqual(ok.calls, [["exchangeCodeForSession", "xyz"]]);
+  assert.equal(await auth.oauthCallback(ok.sb, new URLSearchParams("code=xyz&next=/app/documents?x=1")), "/app/documents?x=1");
+  for (const evil of ["//evil.example", "https://evil.example", "/	evil.example", "/%09/evil.example"].map(encodeURIComponent))
+    assert.ok(!/evil/.test(new URL(await auth.oauthCallback(ok.sb, new URLSearchParams(`code=xyz&next=${evil}`)), "http://x.test").host), evil);
+  assert.equal(await auth.oauthCallback(ok.sb, new URLSearchParams("code=xyz&next=//evil.example")), "/app");
+
+  const none = fakeAuth();
+  assert.equal(await auth.oauthCallback(none.sb, new URLSearchParams("")), "/login?error=oauth");
+  assert.equal(await auth.oauthCallback(none.sb, new URLSearchParams("error=access_denied&error_description=denied&next=/app/exports")), "/login?error=oauth&next=%2Fapp%2Fexports");
+  assert.equal(none.calls.length, 0, "no code, no exchange");
+
+  const bad = fakeAuth({ exchangeCodeForSession: { error: { code: "bad_code_verifier", message: "invalid", status: 400 } } });
+  assert.equal(await auth.oauthCallback(bad.sb, new URLSearchParams("code=xyz&next=/app/settings")), "/login?error=oauth&next=%2Fapp%2Fsettings");
+});
+
 test("route gate: /app and /api need a session; auth pages bounce signed-in users", () => {
   const g = (path: string, signedIn: boolean, configured = true, prod = true) => auth.gate(path, "?q=1", signedIn, configured, prod);
   assert.deepEqual(g("/app/documents", false), { kind: "login", next: "/app/documents?q=1" });

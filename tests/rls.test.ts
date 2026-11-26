@@ -1,6 +1,7 @@
 // Runs the real migrations on PGlite (in-process Postgres) with small stand-ins for what Supabase provides:
-// the anon/authenticated roles and their default grants, auth.users, auth.uid() and the storage tables.
-// This checks the SQL and the RLS policies; it is not a test against a real Supabase project.
+// the anon/authenticated roles, auth.users, auth.uid() and the storage tables. Roles get NO default table
+// privileges (like a current Supabase project), so every privilege tested here must come from a migration.
+// This checks the SQL, the GRANTs and the RLS policies; it is not a test against a real Supabase project.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { before, test } from "node:test";
@@ -12,8 +13,7 @@ const B = "00000000-0000-4000-8000-00000000000b";
 
 const SUPABASE_STANDIN = `
   create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
-  grant usage on schema public to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  grant usage on schema public to anon, authenticated;
   alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
   create schema auth;
   create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}');
@@ -80,7 +80,144 @@ test("RLS: documents are isolated per user and read-only to the browser roles", 
   await denied(as(A, "delete from public.documents"));
 });
 
+const READABLE = ["profiles", "documents", "extraction_jobs", "invoices", "invoice_line_items", "bank_statements", "bank_transactions", "subscriptions", "usage_records", "audit_logs"];
+
+test("privileges: authenticated can only SELECT the readable tables; anon has nothing; billing_events is service-only", async () => {
+  const has = async (role: string, table: string, priv: string) =>
+    (await db.query<{ ok: boolean }>("select has_table_privilege($1, $2, $3) as ok", [role, `public.${table}`, priv])).rows[0].ok;
+  for (const t of READABLE) {
+    assert.equal(await has("authenticated", t, "SELECT"), true, `authenticated SELECT ${t}`);
+    for (const p of ["INSERT", "UPDATE", "DELETE", "TRUNCATE"]) assert.equal(await has("authenticated", t, p), false, `authenticated ${p} ${t}`);
+  }
+  for (const t of [...READABLE, "billing_events"])
+    for (const p of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"]) {
+      assert.equal(await has("anon", t, p), false, `anon ${p} ${t}`);
+      if (t === "billing_events") assert.equal(await has("authenticated", t, p), false, `authenticated ${p} ${t}`);
+    }
+  const col = async (c: string) => (await db.query<{ ok: boolean }>("select has_column_privilege('authenticated', 'public.profiles', $1, 'UPDATE') as ok", [c])).rows[0].ok;
+  assert.deepEqual([await col("full_name"), await col("email"), await col("user_id")], [true, false, false]);
+});
+
+test("RLS: every readable table is isolated per user", async () => {
+  for (const u of [A, B]) {
+    const doc = "(select id from public.documents where user_id = $1::uuid)";
+    await db.query(`insert into public.extraction_jobs (user_id, document_id, kind) values ($1::uuid, ${doc}, 'invoice')`, [u]);
+    await db.query(`insert into public.invoices (user_id, document_id) values ($1::uuid, ${doc})`, [u]);
+    await db.query("insert into public.invoice_line_items (user_id, invoice_id, position) select user_id, id, 0 from public.invoices where user_id = $1::uuid", [u]);
+    await db.query(`insert into public.bank_statements (user_id, document_id) values ($1::uuid, ${doc})`, [u]);
+    await db.query("insert into public.bank_transactions (user_id, statement_id, position) select user_id, id, 0 from public.bank_statements where user_id = $1::uuid", [u]);
+    await db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1::uuid, 'pro', 'active', 'sub_' || $1::text, 'plan_x', 100)", [u]);
+    await db.query("insert into public.usage_records (user_id, kind, pages, period_start) values ($1::uuid, 'invoice', 1, '2026-11-01')", [u]);
+    await db.query("insert into public.audit_logs (user_id, actor, action) values ($1::uuid, 'user', 'test')", [u]);
+  }
+  for (const t of READABLE)
+    for (const u of [A, B]) {
+      const { rows } = await as<{ user_id: string }>(u, `select user_id from public.${t}`);
+      assert.ok(rows.length > 0 && rows.every((r) => r.user_id === u), `${t}: ${u} sees only own rows`);
+    }
+  await denied(as(null, "select 1 from public.documents"));
+  await denied(as(A, "select 1 from public.billing_events"));
+});
+
 test("trigger functions can't be called directly by browser roles", async () => {
   await denied(as(A, "select public.handle_new_user()"));
   await denied(as(A, "select public.claim_extraction_job('w', 'invoice')"));
+});
+
+// ---------- service_role (server-side backend): exact privileges, schema additions ----------
+
+const C = "00000000-0000-4000-8000-00000000000c";
+const D1 = "00000000-0000-4000-8000-0000000000d1";
+const ALL_PRIVS = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
+  documents: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  extraction_jobs: ["SELECT", "INSERT", "UPDATE"],
+  invoices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  invoice_line_items: ["SELECT", "INSERT", "DELETE"],
+  usage_records: ["SELECT", "INSERT"],
+  audit_logs: ["INSERT"],
+};
+
+/** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */
+const svc = <T>(sql: string, params: unknown[] = []) =>
+  db.transaction(async (tx) => {
+    await tx.exec("set local role service_role");
+    return tx.query<T>(sql, params);
+  });
+
+test("service_role: exact table privileges; every other public table stays closed", async () => {
+  const tables = (await db.query<{ tablename: string }>("select tablename from pg_tables where schemaname = 'public' order by 1")).rows.map((r) => r.tablename);
+  assert.ok(tables.length >= 11 && Object.keys(SERVICE_ROLE_MATRIX).every((t) => tables.includes(t)));
+  for (const t of tables) {
+    const granted: string[] = [];
+    for (const p of ALL_PRIVS)
+      if ((await db.query<{ ok: boolean }>("select has_table_privilege('service_role', $1, $2) as ok", [`public.${t}`, p])).rows[0].ok) granted.push(p);
+    assert.deepEqual(granted, SERVICE_ROLE_MATRIX[t] ?? [], `service_role privileges on ${t}`);
+  }
+  for (const t of ["profiles", "subscriptions", "billing_events", "bank_statements", "bank_transactions"]) await denied(svc(`select 1 from public.${t}`));
+  assert.equal((await db.query<{ ok: boolean }>("select has_schema_privilege('service_role', 'public', 'USAGE') as ok")).rows[0].ok, true);
+});
+
+test("service_role: no default table privileges exist, and anon is untouched", async () => {
+  assert.equal((await db.query("select 1 from pg_default_acl where defaclobjtype = 'r'")).rows.length, 0);
+  for (const t of ["documents", "invoices", "audit_logs", "usage_records"])
+    assert.equal((await db.query<{ ok: boolean }>("select has_table_privilege('anon', $1, 'SELECT') as ok", [`public.${t}`])).rows[0].ok, false);
+});
+
+test("documents: on_hold and gemini are accepted, unknown values and bad JSON are rejected", async () => {
+  await db.query("insert into auth.users (id, email) values ($1, 'c@example.com')", [C]);
+  const ins = (id: string, status: string, extractor: string | null, quality: string | null = null) =>
+    svc("insert into public.documents (id, user_id, kind, file_name, storage_path, size_bytes, pages, status, extractor, quality) values ($1::uuid, $2::uuid, 'invoice', 'c.pdf', $2::text || '/' || $1::text, 1, 1, $3, $4, $5::jsonb)", [id, C, status, extractor, quality]);
+  await ins(D1, "on_hold", "gemini", '{"warnings":[],"acknowledgedAt":null}');
+  const { rows } = await db.query<{ status: string; extractor: string; quality: { warnings: unknown[] } }>("select status, extractor, quality from public.documents where id = $1", [D1]);
+  assert.deepEqual([rows[0].status, rows[0].extractor, rows[0].quality.warnings], ["on_hold", "gemini", []]);
+  await assert.rejects(ins("00000000-0000-4000-8000-0000000000d2", "archived", null), /documents_status_check/);
+  await assert.rejects(ins("00000000-0000-4000-8000-0000000000d3", "queued", "gpt"), /documents_extractor_check/);
+  for (const s of ["queued", "processing", "needs_review", "ready", "failed"]) await ins(crypto.randomUUID(), s, null);
+  for (const e of ["claude", "heuristic"]) await ins(crypto.randomUUID(), "queued", e);
+});
+
+test("documents.version starts at 1 and increments on every update", async () => {
+  const v = async () => Number((await db.query<{ version: string }>("select version from public.documents where id = $1", [D1])).rows[0].version);
+  assert.equal(await v(), 1);
+  await svc("update public.documents set error = 'x' where id = $1", [D1]);
+  assert.equal(await v(), 2);
+  await svc("update public.documents set status = 'queued' where id = $1", [D1]);
+  assert.equal(await v(), 3);
+  await denied(as(A, "select public.bump_document_version()"));
+});
+
+test("invoices: corrections must be an array of at most 500; reviewed_at is stored", async () => {
+  const put = (corrections: string) => svc("insert into public.invoices (user_id, document_id, corrections) values ($1::uuid, $2::uuid, $3::jsonb)", [C, D1, corrections]);
+  await assert.rejects(put("{}"), /invoices_corrections_array_max_500/);
+  await assert.rejects(put('"text"'), /invoices_corrections_array_max_500/);
+  await assert.rejects(put("null"), /not-null|invoices_corrections_array_max_500/);
+  await assert.rejects(put(JSON.stringify(Array.from({ length: 501 }, (_, i) => ({ field: "f", n: i })))), /invoices_corrections_array_max_500/);
+  await put(JSON.stringify(Array.from({ length: 500 }, (_, i) => ({ field: "f", n: i }))));
+  await svc("update public.invoices set corrections = '[]', reviewed_at = now() where document_id = $1", [D1]);
+  const { rows } = await db.query<{ corrections: unknown[]; reviewed_at: Date | null }>("select corrections, reviewed_at from public.invoices where document_id = $1", [D1]);
+  assert.deepEqual([rows[0].corrections, rows[0].reviewed_at !== null], [[], true]);
+  await svc("delete from public.invoice_line_items");
+  await db.query("update public.invoices set corrections = default where document_id = $1", [D1]);
+});
+
+test("service_role: job queue, idempotent usage, append-only audit log, cascading delete", async () => {
+  await svc("insert into public.extraction_jobs (user_id, document_id, kind) values ($1::uuid, $2::uuid, 'invoice')", [C, D1]);
+  await svc("insert into public.invoice_line_items (user_id, invoice_id, position) select user_id, id, 0 from public.invoices where document_id = $1", [D1]);
+  const claimed = await svc<{ status: string; attempts: number }>("select status, attempts from public.claim_extraction_job('w', 'invoice')");
+  assert.deepEqual([claimed.rows[0].status, claimed.rows[0].attempts], ["running", 1]);
+
+  const job = (await db.query<{ id: string }>("select id from public.extraction_jobs where document_id = $1", [D1])).rows[0].id;
+  const usage = () => svc("insert into public.usage_records (user_id, document_id, job_id, kind, pages, period_start) values ($1::uuid, $2::uuid, $3::uuid, 'invoice', 1, '2026-11-01') on conflict (job_id) do nothing", [C, D1, job]);
+  assert.equal((await usage()).affectedRows, 1);
+  assert.equal((await usage()).affectedRows, 0);
+
+  await svc("insert into public.audit_logs (user_id, actor, action) values ($1::uuid, 'system', 'test')", [C]);
+  await denied(svc("update public.audit_logs set action = 'x'"));
+  await denied(svc("delete from public.audit_logs"));
+  await denied(svc("select * from public.audit_logs"));
+
+  await svc("delete from public.documents where id = $1", [D1]); // children go via ON DELETE CASCADE, which needs no grant on them
+  for (const t of ["extraction_jobs", "invoices", "invoice_line_items"])
+    assert.equal((await db.query<{ n: number }>(`select count(*)::int as n from public.${t} where user_id = $1`, [C])).rows[0].n, 0, t);
 });

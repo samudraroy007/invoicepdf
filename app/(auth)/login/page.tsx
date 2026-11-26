@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthCard } from "@/components/auth/AuthCard";
 import { AuthForm } from "@/components/auth/AuthForm";
+import { GoogleButton } from "@/components/auth/GoogleButton";
 import { logIn } from "../actions";
 import { safeNext } from "@/lib/auth";
 import { authConfigured } from "@/lib/supabase/config";
@@ -11,6 +12,7 @@ export const metadata: Metadata = { title: "Log in" };
 
 const NOTICE: Record<string, string> = {
   link: "That link is invalid or has expired. Log in, or request a new verification or reset email.",
+  oauth: "Google sign-in didn't complete. It may have been cancelled or timed out. Try again, or log in with email.",
   signed_out: "You're logged out.",
 };
 
@@ -24,6 +26,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       footer={<>New here? <Link href="/signup" className="font-medium text-violet hover:underline">Create an account</Link></>}
     >
       {notice && <p role="status" className={`mb-4 rounded-lg px-3 py-2 text-sm ${q.error ? "bg-red-soft text-red" : "bg-side text-muted"}`}>{notice}</p>}
+      {authConfigured() && <GoogleButton next={safeNext(q.next)} />}
       <AuthForm
         submitLabel="Log in"
         action={logIn}
