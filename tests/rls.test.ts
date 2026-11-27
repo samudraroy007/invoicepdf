@@ -3,28 +3,13 @@
 // privileges (like a current Supabase project), so every privilege tested here must come from a migration.
 // This checks the SQL, the GRANTs and the RLS policies; it is not a test against a real Supabase project.
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { migrate } from "./pglite.ts";
 
 const db = new PGlite();
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
-
-const SUPABASE_STANDIN = `
-  create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
-  grant usage on schema public to anon, authenticated;
-  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-  create schema auth;
-  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}');
-  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  grant usage on schema auth to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;
-  create schema storage;
-  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
-  create table storage.objects (bucket_id text, name text);
-  alter table storage.objects enable row level security;
-  create function storage.foldername(name text) returns text[] language sql as $$ select string_to_array(name, '/') $$;
-`;
 
 /** Runs SQL as a signed-in user (or anon), the way PostgREST does: role + JWT subject for this transaction. */
 async function as<T>(user: string | null, sql: string, params: unknown[] = []) {
@@ -37,8 +22,7 @@ async function as<T>(user: string | null, sql: string, params: unknown[] = []) {
 const denied = async (p: Promise<unknown>) => assert.rejects(p, /permission denied/);
 
 before(async () => {
-  await db.exec(SUPABASE_STANDIN);
-  for (const f of fs.readdirSync("supabase/migrations").sort()) await db.exec(fs.readFileSync(`supabase/migrations/${f}`, "utf8"));
+  await migrate(db);
   await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'a@example.com', '{"full_name":"  Ana Ray "}'), ($2, 'b@example.com', '{}')`, [A, B]);
 });
 
@@ -80,7 +64,7 @@ test("RLS: documents are isolated per user and read-only to the browser roles", 
   await denied(as(A, "delete from public.documents"));
 });
 
-const READABLE = ["profiles", "documents", "extraction_jobs", "invoices", "invoice_line_items", "bank_statements", "bank_transactions", "subscriptions", "usage_records", "audit_logs"];
+const READABLE = ["profiles", "documents", "extraction_jobs", "invoices", "invoice_line_items", "bank_statements", "bank_transactions", "subscriptions", "usage_records", "audit_logs", "exports"];
 
 test("privileges: authenticated can only SELECT the readable tables; anon has nothing; billing_events is service-only", async () => {
   const has = async (role: string, table: string, priv: string) =>
@@ -109,6 +93,7 @@ test("RLS: every readable table is isolated per user", async () => {
     await db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1::uuid, 'pro', 'active', 'sub_' || $1::text, 'plan_x', 100)", [u]);
     await db.query("insert into public.usage_records (user_id, kind, pages, period_start) values ($1::uuid, 'invoice', 1, '2026-11-01')", [u]);
     await db.query("insert into public.audit_logs (user_id, actor, action) values ($1::uuid, 'user', 'test')", [u]);
+    await db.query(`insert into public.exports (user_id, format, document_ids) values ($1::uuid, 'csv', array[${doc}])`, [u]);
   }
   for (const t of READABLE)
     for (const u of [A, B]) {
@@ -136,6 +121,7 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   invoice_line_items: ["SELECT", "INSERT", "DELETE"],
   usage_records: ["SELECT", "INSERT"],
   audit_logs: ["INSERT"],
+  exports: ["SELECT", "INSERT", "DELETE"], // delete: per-user history trim
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */

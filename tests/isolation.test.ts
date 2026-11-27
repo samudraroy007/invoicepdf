@@ -8,7 +8,9 @@ import * as docs from "../app/api/documents/route.ts";
 import * as doc from "../app/api/documents/[id]/route.ts";
 import * as file from "../app/api/documents/[id]/file/route.ts";
 import * as exp from "../app/api/export/route.ts";
-import { getDocument, listDocuments, listExports, mutate, pdfPath, read, savePdf } from "../lib/db.ts";
+import { pdfPath, savePdf } from "../lib/db.ts";
+import { repo } from "../lib/repo/index.ts";
+import { mutateStore, readStore } from "./store.ts";
 import type { Doc } from "../lib/schema.ts";
 import { pagesThisMonth } from "../lib/usage.ts";
 import { runAfter } from "./next-server-stub.mjs";
@@ -19,7 +21,7 @@ const URL_ = "http://test.local";
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const json = (method: string, body: unknown) =>
   new Request(URL_, { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } });
-const stored = (id: string) => read().documents.find((d) => d.id === id)!;
+const stored = (id: string) => readStore().documents.find((d) => d.id === id)!;
 
 /** Upload the sample as `user` and run its background job. */
 async function uploadAs(user: string): Promise<Doc> {
@@ -32,8 +34,8 @@ async function uploadAs(user: string): Promise<Doc> {
 }
 
 beforeEach(() => {
-  for (const d of read().documents) fs.rmSync(pdfPath(d.id), { force: true });
-  mutate((db) => Object.assign(db, { documents: [], exports: [] }));
+  for (const d of readStore().documents) fs.rmSync(pdfPath(d.id), { force: true });
+  mutateStore((db) => Object.assign(db, { documents: [], exports: [] }));
   signInAs(USER_A);
 });
 
@@ -53,7 +55,7 @@ test("listing: each user sees only their own documents", async () => {
   assert.deepEqual((await (await docs.GET()).json()).map((d: Doc) => d.id), [a.id]);
   signInAs(USER_B);
   assert.deepEqual((await (await docs.GET()).json()).map((d: Doc) => d.id), [b.id]);
-  assert.deepEqual(listDocuments(USER_A).map((d) => d.id), [a.id]);
+  assert.deepEqual((await repo.listDocuments(USER_A)).map((d) => d.id), [a.id]);
 });
 
 test("details and PDF: another user's id gives the same 404 as an unknown id", async () => {
@@ -61,7 +63,7 @@ test("details and PDF: another user's id gives the same 404 as an unknown id", a
   signInAs(USER_B);
   assert.equal((await doc.GET(new Request(URL_), ctx(a.id))).status, 404);
   assert.equal((await file.GET(new Request(URL_), ctx(a.id))).status, 404);
-  assert.equal(getDocument(USER_B, a.id), undefined);
+  assert.equal(await repo.getDocument(USER_B, a.id), undefined);
   signInAs(USER_A);
   assert.equal((await doc.GET(new Request(URL_), ctx(a.id))).status, 200);
   assert.equal((await file.GET(new Request(URL_), ctx(a.id))).status, 200);
@@ -102,8 +104,8 @@ test("export: only the user's own documents, by id or 'everything'; history is p
   assert.equal((await exp.GET(new Request(`${URL_}/api/export?format=csv&ids=${a.id}`))).status, 400);
   assert.equal((await exp.GET(new Request(`${URL_}/api/export?format=csv&ids=${a.id},${b.id}`))).status, 200);
   assert.equal((await exp.GET(new Request(`${URL_}/api/export?format=xlsx`))).status, 200);
-  assert.deepEqual(listExports(USER_B).map((e) => e.docIds), [[b.id], [b.id]]);
-  assert.deepEqual(listExports(USER_A), []);
+  assert.deepEqual((await repo.listExports(USER_B)).map((e) => e.docIds), [[b.id], [b.id]]);
+  assert.deepEqual(await repo.listExports(USER_A), []);
 });
 
 test("delete: another user's ids are ignored and their PDF stays", async () => {
@@ -131,9 +133,9 @@ test("dashboard counts and usage are per user", async () => {
   await uploadAs(USER_A);
   await uploadAs(USER_A);
   await uploadAs(USER_B);
-  assert.equal(listDocuments(USER_A).length, 2);
-  assert.equal(pagesThisMonth(listDocuments(USER_A)), 2 * pagesThisMonth(listDocuments(USER_B)));
-  assert.equal(pagesThisMonth(listDocuments(randomUUID())), 0);
+  assert.equal((await repo.listDocuments(USER_A)).length, 2);
+  assert.equal(pagesThisMonth(await repo.listDocuments(USER_A)), 2 * pagesThisMonth(await repo.listDocuments(USER_B)));
+  assert.equal(pagesThisMonth(await repo.listDocuments(randomUUID())), 0);
 });
 
 test("signed out: every document API answers 401 and changes nothing", async () => {
@@ -152,18 +154,18 @@ test("signed out: every document API answers 401 and changes nothing", async () 
     await exp.GET(new Request(`${URL_}/api/export?format=csv`)),
   ];
   assert.deepEqual(responses.map((r) => r.status), Array(responses.length).fill(401));
-  assert.deepEqual(read().documents, [a]);
-  assert.deepEqual(read().exports, []);
+  assert.deepEqual(readStore().documents, [a]);
+  assert.deepEqual(readStore().exports, []);
 });
 
 test("legacy documents without an owner are hidden from everyone and kept intact", async () => {
   const { invoice } = await uploadAs(USER_A);
-  mutate((db) => void (db.documents = []));
+  mutateStore((db) => void (db.documents = []));
   const id = randomUUID();
   const at = new Date().toISOString();
   savePdf(id, SAMPLE);
   const legacy = { id, fileName: "old.pdf", size: SAMPLE.length, pages: 1, status: "ready", extractor: "heuristic", error: null, invoice, issues: [], createdAt: at, updatedAt: at };
-  mutate((db) => void db.documents.push(legacy as unknown as Doc)); // stored before ownership existed: no userId
+  mutateStore((db) => void db.documents.push(legacy as unknown as Doc)); // stored before ownership existed: no userId
   const mine = await uploadAs(USER_A); // the same invoice: must not be matched against the unowned copy
 
   for (const user of [USER_A, USER_B]) {

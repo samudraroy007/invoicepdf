@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --import ./tests/setup.mjs --test lib/*.test.ts tests/*.test.ts",
+    "test": "node --import ./tests/setup.mjs --test --test-concurrency=2 lib/*.test.ts tests/*.test.ts",
     "backup": "node scripts/backup-data.mjs",
     "assign-owner": "node scripts/assign-owner.mjs",
     "sample": "node scripts/make-sample-invoice.mjs"

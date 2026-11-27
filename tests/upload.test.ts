@@ -38,6 +38,12 @@ test("server results map back to the files in the order they were sent", () => {
   assert.equal(out.get("k3")!.status, "rejected");
 });
 
+test("a server storage failure is retryable, not a rejection", () => {
+  const out = applyResults(["k1", "k2"], [{ error: "Storage is temporarily unavailable. Try again shortly.", retry: true }, { id: "id-2" }]);
+  assert.deepEqual(out.get("k1"), { status: "failed", message: "Storage is temporarily unavailable. Try again shortly." });
+  assert.equal(out.get("k2")!.status, "uploaded");
+});
+
 test("a file held for quality warnings keeps its reasons; other files in the batch are unaffected", () => {
   const out = applyResults(["a", "b"], [
     { id: "id-a", hold: { title: "low quality", reasons: ["Low resolution: about 90 DPI (page 1)"] }, notes: ["Scanned pages"] },

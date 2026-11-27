@@ -1,0 +1,260 @@
+// Gemini -> OpenRouter fallback. Every provider reply is a stub; tests/setup.mjs blocks real network access.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, mock, test } from "node:test";
+import { pdfPath, savePdf } from "../lib/db.ts";
+import { activeExtractor, aiConfig, extractInvoice } from "../lib/extract.ts";
+import { processDocument } from "../lib/pipeline.ts";
+import { emptyInvoice, type Doc } from "../lib/schema.ts";
+import { mutateStore, readStore } from "./store.ts";
+import { buildPdf } from "./synthetic-pdf.ts";
+
+const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
+const start = process.cwd();
+const saved = { ...process.env };
+const realFetch = globalThis.fetch;
+const GEMINI = "generativelanguage.googleapis.com";
+const OPENROUTER = "openrouter.ai";
+const KEY = "or-secret-key-123";
+afterEach(() => {
+  process.chdir(start);
+  process.env = { ...saved };
+  globalThis.fetch = realFetch;
+  mock.restoreAll();
+});
+
+function project(env: string) {
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "or-")));
+  fs.writeFileSync(".env.local", env);
+  Object.assign(process.env, { NODE_ENV: "development" });
+  delete process.env.EXTRACTOR;
+}
+const BOTH = `GEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=${KEY}\n`;
+
+const invoice = { ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-2026-0142", total: 802.13 };
+const geminiOk = () => Response.json({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify(invoice) }] }] });
+const orOk = (content: string = JSON.stringify(invoice)) => Response.json({ choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 7 } });
+
+/** Routes fetch by host, records the hosts called, and lets each test pick the reply per provider. */
+function providers(gemini: () => Response | Promise<Response>, openrouter: (init: RequestInit) => Response | Promise<Response> = () => orOk()) {
+  const calls: { host: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const host = new URL(url).host;
+    calls.push({ host, init });
+    return host === GEMINI ? gemini() : openrouter(init);
+  }) as typeof fetch;
+  return calls;
+}
+const hosts = (calls: { host: string }[]) => calls.map((c) => c.host);
+
+test("Gemini success never calls OpenRouter", async () => {
+  project(BOTH);
+  const calls = providers(geminiOk);
+  const r = await extractInvoice(SAMPLE);
+  assert.equal(r.extractor, "gemini");
+  assert.deepEqual(hosts(calls), [GEMINI]);
+});
+
+for (const status of [503, 429, 500, 502, 504]) {
+  test(`Gemini ${status} falls back to OpenRouter, once, with no Gemini retry wait`, async () => {
+    project(BOTH);
+    const calls = providers(() => Response.json({ error: { message: "busy" } }, { status }));
+    const r = await extractInvoice(SAMPLE);
+    assert.equal(r.extractor, "openrouter");
+    assert.equal(r.invoice.invoiceNumber, "INV-2026-0142");
+    assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER]);
+  });
+}
+
+test("Gemini network failure falls back to OpenRouter", async () => {
+  project(BOTH);
+  const calls = providers(() => { throw new TypeError("fetch failed"); });
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER]);
+});
+
+test("Gemini bad key, permission and invalid-input errors do not fall back", async () => {
+  project(BOTH);
+  for (const [status, message] of [[400, "API key not valid."], [403, "Billing is not enabled"], [400, "The document has no pages"]] as const) {
+    const calls = providers(() => Response.json({ error: { message } }, { status }));
+    await assert.rejects(extractInvoice(SAMPLE), (e: Error & { status?: number }) => e.status === (/api key/i.test(message) ? 401 : status));
+    assert.deepEqual(hosts(calls), [GEMINI]);
+  }
+});
+
+test("a Gemini reply that fails schema validation does not fall back", async () => {
+  project(BOTH);
+  const calls = providers(() => Response.json({ steps: [{ type: "model_output", content: [{ type: "text", text: '{"total":"lots"}' }] }] }));
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
+  assert.deepEqual(hosts(calls), [GEMINI]);
+});
+
+test("OpenRouter request: chat completions, bearer key, the PDF's full text with page markers, schema, limits", async () => {
+  project(`OPENROUTER_API_KEY=${KEY}\n`);
+  const calls = providers(geminiOk);
+  await extractInvoice(SAMPLE);
+  const { init } = calls[0];
+  assert.equal((init.headers as Record<string, string>).Authorization, `Bearer ${KEY}`);
+  const body = JSON.parse(init.body as string);
+  assert.equal(body.model, "nvidia/nemotron-3.5-super-vl:free");
+  assert.equal(body.max_tokens, 8000);
+  assert.equal(body.response_format.type, "json_schema");
+  assert.equal(body.response_format.json_schema.schema.$schema, undefined);
+  assert.match(body.messages[1].content, /--- Page 1 ---/);
+  assert.match(body.messages[1].content, /INV-2026-0142/);
+  assert.ok(init.signal, "has a timeout");
+});
+
+test("OpenRouter tolerates a code-fenced reply, and its output is validated like any other", async () => {
+  project(`OPENROUTER_API_KEY=${KEY}\n`);
+  providers(geminiOk, () => orOk("```json\n" + JSON.stringify(invoice) + "\n```"));
+  assert.equal((await extractInvoice(SAMPLE)).invoice.total, 802.13);
+
+  for (const bad of ["not json at all", '{"total":"lots"}', '{"total": 1', ""]) {
+    providers(geminiOk, () => orOk(bad));
+    await assert.rejects(extractInvoice(SAMPLE), (e: Error) => ["SyntaxError", "ZodError", "Error"].includes(e.name));
+  }
+  providers(geminiOk, () => Response.json({ choices: [{ message: { content: "{" }, finish_reason: "length" }] }));
+  await assert.rejects(extractInvoice(SAMPLE), /too long/);
+});
+
+test("a PDF with a page that has no text is refused, never sent partially", async () => {
+  project(`OPENROUTER_API_KEY=${KEY}\n`);
+  const calls = providers(geminiOk);
+  const mixed = buildPdf([{ text: ["Invoice INV-1", "Total due 10.00", "Synthetic test invoice"] }, { text: [] }]);
+  await assert.rejects(extractInvoice(mixed), /page 2/);
+  assert.deepEqual(calls, []);
+});
+
+test("a missing OpenRouter key leaves Gemini behaviour unchanged", async () => {
+  project("GEMINI_API_KEY=g-key\n");
+  const calls = providers(geminiOk);
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "gemini");
+  assert.deepEqual(hosts(calls), [GEMINI]);
+  const down = providers(() => Response.json({}, { status: 400 }));
+  await assert.rejects(extractInvoice(SAMPLE));
+  assert.deepEqual(hosts(down), [GEMINI]);
+});
+
+test("OpenRouter is the primary AI when Gemini has no key", async () => {
+  project(`OPENROUTER_API_KEY=${KEY}\nOPENROUTER_MODEL=other/model:free\n`);
+  const calls = providers(geminiOk);
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(calls), [OPENROUTER]);
+  assert.equal(JSON.parse(calls[0].init.body as string).model, "other/model:free");
+});
+
+test("an Anthropic key never takes priority and api.anthropic.com is never called", async () => {
+  project(`ANTHROPIC_API_KEY=a-key\n${BOTH}`);
+  let calls = providers(geminiOk);
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "gemini");
+  assert.deepEqual(hosts(calls), [GEMINI]);
+
+  calls = providers(() => Response.json({}, { status: 503 }));
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER]);
+
+  project(`ANTHROPIC_API_KEY=a-key\nOPENROUTER_API_KEY=${KEY}\n`);
+  calls = providers(geminiOk);
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(calls), [OPENROUTER]);
+
+  project("ANTHROPIC_API_KEY=a-key\n");
+  calls = providers(geminiOk);
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "heuristic");
+  assert.deepEqual(calls, []);
+});
+
+test("in production OpenRouter stays off unless customer data is explicitly allowed", async () => {
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "or-")));
+  Object.assign(process.env, { NODE_ENV: "production", OPENROUTER_API_KEY: KEY, GEMINI_API_KEY: "g" });
+  delete process.env.EXTRACTOR;
+  assert.equal(aiConfig().openrouterKey, undefined);
+  delete process.env.GEMINI_API_KEY;
+  assert.equal(activeExtractor(), "heuristic");
+  process.env.GEMINI_API_KEY = "g";
+  process.env.OPENROUTER_ALLOW_CUSTOMER_DATA = "true";
+  const allowed = providers(() => Response.json({}, { status: 503 }));
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(allowed), [GEMINI, OPENROUTER]);
+});
+
+// ---- through the pipeline ----
+
+function add(pdf: Buffer = SAMPLE): Doc {
+  const at = new Date().toISOString();
+  const d: Doc = { id: randomUUID(), userId: "u1", fileName: "a.pdf", size: 1, pages: 1, status: "queued", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at };
+  savePdf(d.id, pdf);
+  mutateStore((db) => void db.documents.push(d));
+  return d;
+}
+const get = (id: string) => readStore().documents.find((d) => d.id === id)!;
+
+test("the document records the provider that actually extracted it", async () => {
+  project(BOTH);
+  providers(() => Response.json({}, { status: 503 }));
+  const d = add();
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id).status, "needs_review");
+  assert.equal(get(d.id).extractor, "openrouter");
+
+  providers(geminiOk);
+  const g = add();
+  await processDocument("u1", g.id);
+  assert.equal(get(g.id).extractor, "gemini");
+});
+
+test("when both providers fail the document is marked failed, keeps its PDF, and can be reprocessed", async () => {
+  project(BOTH);
+  providers(() => Response.json({}, { status: 503 }), () => Response.json({ error: { message: "nope" } }, { status: 402 }));
+  const d = add();
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id).status, "failed");
+  assert.ok(get(d.id).error);
+  assert.equal(get(d.id).invoice, null);
+  assert.equal(fs.existsSync(pdfPath(d.id)), true);
+
+  providers(geminiOk); // later, Gemini is back
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id).status, "needs_review");
+  assert.equal(get(d.id).extractor, "gemini");
+});
+
+test("a scanned PDF on the fallback fails with a useful message, sends nothing, keeps its PDF and can be reprocessed", async () => {
+  const scanned = buildPdf([{ text: [] }]);
+  project(BOTH);
+  let calls = providers(() => Response.json({}, { status: 503 }));
+  const d = add(scanned);
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id).status, "failed");
+  assert.match(get(d.id).error!, /text layer.*retry the main provider/);
+  assert.deepEqual(hosts(calls), [GEMINI], "nothing reaches OpenRouter");
+  assert.equal(fs.existsSync(pdfPath(d.id)), true);
+
+  calls = providers(geminiOk); // Gemini is back
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id).status, "needs_review");
+  assert.equal(get(d.id).extractor, "gemini");
+
+  project(`OPENROUTER_API_KEY=${KEY}\n`); // no Gemini: don't promise a retry will help
+  calls = providers(geminiOk);
+  await assert.rejects(extractInvoice(scanned), /set GEMINI_API_KEY/);
+  assert.deepEqual(calls, []);
+});
+
+test("logs carry no key, prompt or invoice data", async () => {
+  project(BOTH);
+  const lines: string[] = [];
+  for (const m of ["info", "warn", "error", "log"] as const) mock.method(console, m, (...a: unknown[]) => void lines.push(a.map(String).join(" ")));
+  providers(() => Response.json({ error: { message: "busy Northwind" } }, { status: 503 }));
+  await extractInvoice(SAMPLE);
+  providers(() => Response.json({}, { status: 503 }), () => Response.json({ error: { message: "echo Northwind INV-2026-0142" } }, { status: 500 }));
+  const d = add();
+  await processDocument("u1", d.id);
+  const all = lines.join("\n");
+  assert.ok(all.includes("falling back to openrouter"));
+  for (const secret of [KEY, "g-key", "Northwind", "INV-2026-0142", "Extract this invoice"]) assert.ok(!all.includes(secret), `log leaks ${secret}`);
+});

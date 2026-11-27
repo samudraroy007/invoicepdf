@@ -49,7 +49,8 @@ Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup
 | Item | Where |
 |---|---|
 | File type | Already: magic bytes plus a real PDF parse (`inspectPdf`), not the client MIME type. Bucket also allows only `application/pdf` |
-| Size/pages/files | Already: `MAX_UPLOAD_MB`, `MAX_PAGES`, `MAX_FILES_PER_UPLOAD`. Bucket limit 20 MB |
+| Size/pages/files | Already: `MAX_UPLOAD_MB`, `MAX_PAGES`, `MAX_FILES_PER_UPLOAD`. Bucket limit 20 MB; with `DATA_STORE=supabase` the effective `MAX_UPLOAD_MB` is capped at 20 (`uploadLimitMb` in `lib/extract.ts`) |
+| Upload body size (**open, separate task**) | `proxy.ts` matches `/api/:path*`, so Next buffers the multipart body with the default `proxyClientMaxBodySize` of 10 MB and truncates anything larger. The route also buffers the whole request (`formData()`), up to 50 files are allowed per request, and Vercel Function request bodies are capped well below 20 MB. So the 20 MB per-file limit is not reachable in production today. The fix is direct browser-to-Storage signed uploads (a later phase), not raising limits |
 | Private storage | Bucket `public = false`. Downloads via **server-created signed URLs** (short TTL, about 60 s) after an ownership check |
 | Encryption | Supabase encrypts Postgres and Storage at rest. TLS everywhere in transit. Nothing to build |
 | Auto deletion | `documents.expires_at` (retention per plan, **you choose the period**). A scheduled sweep deletes expired objects and sets `file_deleted_at`, while extracted data stays |

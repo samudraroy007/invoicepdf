@@ -5,7 +5,8 @@ import { beforeEach, test } from "node:test";
 import * as docs from "../app/api/documents/route.ts";
 import * as doc from "../app/api/documents/[id]/route.ts";
 import * as exp from "../app/api/export/route.ts";
-import { mutate, pdfPath, read } from "../lib/db.ts";
+import { pdfPath } from "../lib/db.ts";
+import { mutateStore, readStore } from "./store.ts";
 import { processDocument } from "../lib/pipeline.ts";
 import { VERIFY_REMINDER } from "../lib/quality-messages.ts";
 import { exportCheck } from "../lib/review.ts";
@@ -18,7 +19,7 @@ const URL_ = "http://test.local";
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const patch = (id: string, body: unknown) =>
   doc.PATCH(new Request(URL_, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } }), ctx(id));
-const get = (id: string) => read().documents.find((d) => d.id === id)!;
+const get = (id: string) => readStore().documents.find((d) => d.id === id)!;
 
 async function upload(...files: [string, Buffer][]) {
   const fd = new FormData();
@@ -28,8 +29,8 @@ async function upload(...files: [string, Buffer][]) {
 }
 
 beforeEach(() => {
-  for (const d of read().documents) fs.rmSync(pdfPath(d.id), { force: true });
-  mutate((db) => Object.assign(db, { documents: [], exports: [] }));
+  for (const d of readStore().documents) fs.rmSync(pdfPath(d.id), { force: true });
+  mutateStore((db) => Object.assign(db, { documents: [], exports: [] }));
 });
 
 test("13. a mixed batch: each file is judged on its own and a held file doesn't hold up the others", async () => {
@@ -50,7 +51,7 @@ test("13. a mixed batch: each file is judged on its own and a held file doesn't 
   assert.equal(held.invoice, null, "held files are not extracted");
 
   // Even a direct pipeline call leaves a held file alone; bulk reprocess can't skip the decision either.
-  await processDocument(held.id);
+  await processDocument(held.userId, held.id);
   assert.equal(get(held.id).status, "on_hold");
   assert.equal((await patch(held.id, { action: "reprocess" })).status, 409);
 
@@ -106,7 +107,7 @@ test("12. reprocessing never silently overwrites saved corrections", async () =>
 test("14. export surfaces unresolved errors and unreviewed invoices, and marks them in the file", async () => {
   const d = await extracted();
   await patch(d.id, { invoice: { ...d.invoice!, total: 1 } }); // total no longer reconciles
-  const check = exportCheck(read().documents);
+  const check = exportCheck(readStore().documents);
   assert.deepEqual(check, { count: 1, critical: 1, unreviewed: 1 });
 
   const csv = await (await exp.GET(new Request(`${URL_}/api/export?format=csv`))).text();
@@ -114,11 +115,11 @@ test("14. export surfaces unresolved errors and unreviewed invoices, and marks t
 
   // Marking it reviewed accepts the flags for export purposes (the file still counts them)…
   await patch(d.id, { action: "review" });
-  assert.deepEqual(exportCheck(read().documents), { count: 1, critical: 0, unreviewed: 0 });
+  assert.deepEqual(exportCheck(readStore().documents), { count: 1, critical: 0, unreviewed: 0 });
   // …but any later change needs a fresh review.
   await patch(d.id, { invoice: { ...get(d.id).invoice!, total: 2 } });
   assert.equal(get(d.id).review!.reviewedAt, null);
-  assert.deepEqual(exportCheck(read().documents), { count: 1, critical: 1, unreviewed: 1 });
+  assert.deepEqual(exportCheck(readStore().documents), { count: 1, critical: 1, unreviewed: 1 });
   assert.equal(VERIFY_REMINDER, "Please verify extracted values against the original invoice before using them for accounting, tax or financial reporting.");
 });
 

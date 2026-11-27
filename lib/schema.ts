@@ -48,6 +48,15 @@ export const InvoiceSchema = z.object({
 export type LineItem = z.infer<typeof LineItemSchema>;
 export type Invoice = z.infer<typeof InvoiceSchema>;
 
+/**
+ * sourcePage is 1-based. Extractors can return 0, negatives or fractions; those name no real page, so the page is
+ * unknown (null) rather than guessed. Applied after parsing so the schema sent to AI providers stays unchanged.
+ */
+export const dropInvalidPages = (inv: Invoice): Invoice => ({
+  ...inv,
+  lineItems: inv.lineItems.map((l) => ({ ...l, sourcePage: Number.isInteger(l.sourcePage) && l.sourcePage! > 0 ? l.sourcePage : null })),
+});
+
 /** missing: not found · uncertain: extractor flagged it · mismatch: numbers don't reconcile · invalid: malformed value
  * ambiguous: characters that OCR often confuses · duplicate · quality: document-level scan/handwriting concern */
 export type IssueKind = "missing" | "uncertain" | "mismatch" | "invalid" | "ambiguous" | "duplicate" | "quality";
@@ -70,7 +79,7 @@ export type Doc = {
   size: number;
   pages: number;
   status: DocStatus;
-  extractor: "claude" | "gemini" | "heuristic" | null;
+  extractor: "claude" | "gemini" | "openrouter" | "heuristic" | null;
   error: string | null;
   invoice: Invoice | null;
   issues: Issue[];

@@ -24,6 +24,12 @@ export async function proxy(req: NextRequest) {
     // getClaims verifies the token's signature (and refreshes an expired one) rather than trusting the cookie.
     const { data } = await sb.auth.getClaims();
     signedIn = Boolean(data?.claims?.sub);
+    // /app's layout trusts only getUser(). A JWT that still verifies but whose session was revoked would bounce
+    // /login -> /app -> /login forever, so the auth pages ask the Auth server too before sending anyone to /app.
+    if (signedIn && (pathname === "/login" || pathname === "/signup")) {
+      const { data: u, error } = await sb.auth.getUser();
+      signedIn = !error && Boolean(u?.user);
+    }
   }
 
   const g = gate(pathname, search, signedIn, authConfigured(), process.env.NODE_ENV === "production");

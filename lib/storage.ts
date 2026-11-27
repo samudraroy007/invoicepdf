@@ -21,11 +21,14 @@ export const pdfKey = storagePath;
 
 function toStorageError(op: string, e: unknown): RepoError {
   if (e instanceof RepoError) return e;
-  const raw = e as { status?: unknown; statusCode?: unknown; message?: unknown } | null;
-  const status = Number(raw?.status ?? raw?.statusCode);
+  const raw = e as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown } | null;
+  // storage-js puts the HTTP status in `status` and the API's own code in `statusCode`; a duplicate can be HTTP 400
+  // with statusCode "409", so the API code wins when it is a status number.
+  const api = String(raw?.statusCode ?? "");
+  const status = /^\d{3}$/.test(api) ? Number(api) : Number(raw?.status);
   const missing = status === 404 || /not found/i.test(String(raw?.message)); // download of a missing key can be a 400 "Object not found"
   const code: RepoErrorCode =
-    status === 409 ? "conflict" : missing ? "not_found" : [400, 413, 415, 422].includes(status) ? "validation" : status === 401 || status === 403 ? "config" : "unavailable";
+    status === 409 || raw?.code === "ResourceAlreadyExists" ? "conflict" : missing ? "not_found" : [400, 413, 415, 422].includes(status) ? "validation" : status === 401 || status === 403 ? "config" : "unavailable";
   return new RepoError(code, op);
 }
 

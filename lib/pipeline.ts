@@ -1,8 +1,9 @@
-import fs from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
-import { mutate, pdfPath } from "./db.ts";
 import { extractInvoice } from "./extract.ts";
+import { files } from "./files.ts";
 import { blocking, pageList } from "./quality-messages.ts";
+import { RepoError, type RepoErrorCode } from "./repo/errors.ts";
+import { repo } from "./repo/index.ts";
 import type { Doc, Invoice, Issue } from "./schema.ts";
 import { validateInvoice } from "./validate.ts";
 
@@ -33,43 +34,101 @@ export const nothingRead = (i: Invoice) =>
  */
 export function revalidateAll(all: Doc[], userId: string) {
   const mine = all.filter((d) => d.userId === userId);
-  for (const d of mine) {
-    if (!d.invoice) continue;
-    revalidate(d, mine);
-    if (d.status === "needs_review" && !d.issues.length) d.status = "ready";
-    else if (d.status === "ready" && d.issues.length && !d.review?.reviewedAt) d.status = "needs_review";
+  for (const d of mine) if (d.invoice) recheck(d, mine);
+}
+
+/** One invoice's checks against the owner's others, and the status that follows from them. */
+function recheck(d: Doc, mine: Doc[]) {
+  revalidate(d, mine);
+  if (d.status === "needs_review" && !d.issues.length) d.status = "ready";
+  else if (d.status === "ready" && d.issues.length && !d.review?.reviewedAt) d.status = "needs_review";
+}
+
+/** Re-runs a repository write that lost a version race (e.g. to a sibling's duplicate flag); `f` re-decides on fresh data. */
+async function onConflict<T>(f: () => Promise<T>, attempts = 4): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await f();
+    } catch (e) {
+      if (!(e instanceof RepoError && e.code === "conflict") || n >= attempts) throw e;
+      await new Promise((r) => setTimeout(r, 200 * n));
+    }
   }
 }
 
-export async function processDocument(id: string) {
-  const claimed = mutate((db) => {
-    const d = db.documents.find((x) => x.id === id);
-    if (!d || d.status === "processing" || d.status === "on_hold") return false; // never twice at once; held files wait for the user
-    Object.assign(d, { status: "processing", error: null, updatedAt: now() });
-    return true;
-  });
+// Fixed customer-facing text for PDF retrieval failures (never a Storage key, path or provider message).
+const PDF_ERRORS: Partial<Record<RepoErrorCode, string>> = {
+  not_found: "The stored PDF is missing. Delete this document and upload the file again.",
+  unavailable: "File storage is temporarily unavailable. Reprocess in a few minutes.",
+  config: "File storage is not configured correctly. Contact support.",
+};
+
+/** The PDF from the DATA_STORE backend (local folder or Supabase Storage); no fallback between them. */
+async function readPdf(userId: string, id: string) {
+  try {
+    return await files.get(userId, id);
+  } catch (e) {
+    const message = e instanceof RepoError && PDF_ERRORS[e.code];
+    throw message ? new Error(message) : e; // other errors keep the existing friendly() handling
+  }
+}
+
+export async function processDocument(userId: string, id: string) {
+  let claimed: boolean;
+  try {
+    claimed = await onConflict(() => repo.updateDocuments(userId, (docs) => {
+      const d = docs.find((x) => x.id === id);
+      if (!d || d.status === "processing" || d.status === "on_hold") return false; // never twice at once; held files wait for the user
+      Object.assign(d, { status: "processing", error: null, updatedAt: now() });
+      return true;
+    }));
+  } catch (e) {
+    // Not claimed, so nothing was extracted: don't leave it "queued" until the stale sweep, and don't throw out of
+    // processMany (that would drop this worker's remaining files). Best effort: the same conflict may hit this too.
+    console.error(`[pipeline] doc ${id} could not be started:`, (e as Error).message);
+    await repo.updateDocuments(userId, (docs) => {
+      const d = docs.find((x) => x.id === id);
+      if (d?.status === "queued") Object.assign(d, { status: "failed", error: "Processing couldn't start. Click Reprocess to try again.", updatedAt: now() });
+    }).catch(() => {});
+    return;
+  }
   if (!claimed) return;
 
+  let saved: "extracted" | "empty" | "gone";
   try {
-    const { invoice, extractor } = await extractInvoice(fs.readFileSync(pdfPath(id)));
-    mutate((db) => {
-      const d = db.documents.find((x) => x.id === id);
-      if (!d) return; // deleted while processing
+    const { invoice, extractor } = await extractInvoice(await readPdf(userId, id));
+    // Only this document changes here, so its own result is saved in one piece (never part of a multi-document batch).
+    // A conflict with an unrelated sibling's update is retried here: the paid-for result is not thrown away as "failed".
+    saved = await onConflict(() => repo.updateDocuments(userId, (docs) => {
+      const d = docs.find((x) => x.id === id);
+      if (!d) return "gone"; // deleted while processing
       if (nothingRead(invoice)) {
-        Object.assign(d, { status: "failed", extractor, invoice: null, issues: [], updatedAt: now(), error: "No invoice values could be read from this PDF. Check that it is an invoice, or upload a clearer copy." });
-        return;
+        // No invoice left to have reviewed or corrected: stale corrections would wrongly block and warn on Reprocess.
+        Object.assign(d, { status: "failed", extractor, invoice: null, issues: [], review: undefined, updatedAt: now(), error: "No invoice values could be read from this PDF. Check that it is an invoice, or upload a clearer copy." });
+        return "empty";
       }
       // New extraction replaces any corrected values, so the review starts over.
       Object.assign(d, { invoice, extractor, review: { reviewedAt: null, corrections: [] }, updatedAt: now() });
       d.status = "needs_review";
-      revalidateAll(db.documents, d.userId); // also flags the earlier copy this one duplicates
-    });
+      recheck(d, docs); // its own checks, including duplicates of the owner's other invoices
+      return "extracted";
+    }));
   } catch (e) {
+    // Extraction failed, or its result could not be saved.
     console.error(`[pipeline] doc ${id} failed:`, (e as Error).message); // message only, never document contents
-    mutate((db) => {
-      const d = db.documents.find((x) => x.id === id);
+    await repo.updateDocuments(userId, (docs) => {
+      const d = docs.find((x) => x.id === id);
       if (d) Object.assign(d, { status: "failed", error: friendly(e as Error), updatedAt: now() });
     });
+    return;
+  }
+  if (saved !== "extracted") return;
+  // Separate step: flag (or clear) the copies this one duplicates. The extraction is already saved, so a failure here
+  // is logged and never marks it failed; any later write re-checks the flags.
+  try {
+    await repo.updateDocuments(userId, (docs) => revalidateAll(docs, userId));
+  } catch (e) {
+    console.error(`[pipeline] doc ${id} saved; duplicate re-check of other documents failed:`, (e as Error).message);
   }
 }
 
@@ -82,15 +141,17 @@ function friendly(e: Error) {
   if (e.name === "ZodError" || e.name === "SyntaxError") return "AI returned data in an unexpected shape. Reprocess to try again.";
   // File-system errors carry server paths: never show them to users.
   if ((e as NodeJS.ErrnoException).code || /[A-Za-z]:\\|\/(?:home|tmp|var|Users)\//.test(e.message)) return "The stored PDF couldn't be read. Delete this document and upload the file again.";
+  // Provider names and env vars stay in the server log above, never in customer-facing text.
+  if (/gemini|openrouter|anthropic|claude|_API_KEY/i.test(e.message)) return /scanned/i.test(e.message) ? "This PDF has no text layer (it looks scanned), and scanned invoices can't be read yet. Upload a digital PDF instead." : "Extraction failed. Reprocess to try again.";
   return e.message || "Extraction failed. Reprocess to try again.";
 }
 
 /** Runs a batch with limited concurrency so big uploads don't hit rate limits. */
-export async function processMany(ids: string[], concurrency = 3) {
+export async function processMany(userId: string, ids: string[], concurrency = 3) {
   const queue = [...ids];
   await Promise.all(
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-      for (let id; (id = queue.shift()); ) await processDocument(id);
+      for (let id; (id = queue.shift()); ) await processDocument(userId, id);
     }),
   );
 }

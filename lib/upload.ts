@@ -17,7 +17,7 @@ export type QueueItem = {
   /** Informational quality notes (e.g. scanned pages). */
   notes?: string[];
 };
-export type UploadResult = { id?: string; error?: string; hold?: { title: string; reasons: string[] }; notes?: string[] };
+export type UploadResult = { id?: string; error?: string; /** Server-side storage failure: retrying may work. */ retry?: boolean; hold?: { title: string; reasons: string[] }; notes?: string[] };
 export type FileLike = { name: string; size: number; type: string; lastModified?: number };
 export type Uploaded = { fileName: string; size: number; createdAt: string };
 
@@ -55,6 +55,7 @@ export function applyResults(sent: string[], results: UploadResult[]): Map<strin
     const notes = r?.notes ? { notes: r.notes } : {};
     if (r?.id && r.hold) return [key, { status: "held", id: r.id, message: r.hold.title, reasons: r.hold.reasons, ...notes }];
     if (r?.id) return [key, { status: "uploaded", id: r.id, message: undefined, ...notes }];
+    if (r?.retry) return [key, { status: "failed", message: r.error ?? "The file couldn't be saved. Try again." }];
     return [key, { status: "rejected", message: r?.error ?? "The server didn't accept this file." }];
   }));
 }

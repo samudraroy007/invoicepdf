@@ -5,11 +5,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { extractText, getDocumentProxy } from "unpdf";
 import * as z from "zod/v4";
-import { assessQuality } from "./quality.ts";
+import { assessQuality, MIN_TEXT_CHARS } from "./quality.ts";
 import type { Quality } from "./quality-messages.ts";
-import { emptyInvoice, InvoiceSchema, type Invoice, type LineItem } from "./schema.ts";
+import { dropInvalidPages, emptyInvoice, InvoiceSchema,type Invoice, type LineItem } from "./schema.ts";
 
-export type Extractor = "claude" | "gemini" | "heuristic";
+export type Extractor = "claude" | "gemini" | "openrouter" | "heuristic";
 
 const ENV_FILES = [".env", ".env.development", ".env.local", ".env.development.local"]; // Next.js order, last wins
 
@@ -30,17 +30,31 @@ export function aiConfig() {
   return {
     anthropicKey: val("ANTHROPIC_API_KEY"), anthropicModel: val("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
     geminiKey: val("GEMINI_API_KEY"), geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
+    // The free OpenRouter model may log requests and train on them (see withOpenRouter), so in production it stays off
+    // unless the host sets OPENROUTER_ALLOW_CUSTOMER_DATA=true.
+    openrouterKey: process.env.NODE_ENV !== "production" || val("OPENROUTER_ALLOW_CUSTOMER_DATA") === "true" ? val("OPENROUTER_API_KEY") : undefined,
+    openrouterModel: val("OPENROUTER_MODEL") ?? "nvidia/nemotron-3.5-super-vl:free",
   };
 }
 
-/** Anthropic when its key is set, otherwise Gemini, otherwise regex heuristics. EXTRACTOR=heuristic forces the last. */
+/**
+ * Gemini, then OpenRouter, otherwise regex heuristics. EXTRACTOR=heuristic forces the last.
+ * Claude is never selected, even with ANTHROPIC_API_KEY set: no paid AI APIs until first revenue.
+ */
 export function activeExtractor(): Extractor {
   if (process.env.EXTRACTOR === "heuristic") return "heuristic";
   const c = aiConfig();
-  return c.anthropicKey ? "claude" : c.geminiKey ? "gemini" : "heuristic";
+  return c.geminiKey ? "gemini" : c.openrouterKey ? "openrouter" : "heuristic";
 }
 
-export const MAX_MB = Number(process.env.MAX_UPLOAD_MB ?? 20);
+/** Supabase Storage bucket's hard per-object limit (20 MB = 20,971,520 bytes). */
+export const STORAGE_MAX_MB = 20;
+/** MAX_UPLOAD_MB as configured for the local backend; capped at the bucket limit (also when unset or invalid) on Supabase. */
+export function uploadLimitMb(store = process.env.DATA_STORE, configured = process.env.MAX_UPLOAD_MB) {
+  const mb = Number(configured ?? 20);
+  return store === "supabase" && !(mb <= STORAGE_MAX_MB) ? STORAGE_MAX_MB : mb;
+}
+export const MAX_MB = uploadLimitMb();
 export const MAX_PAGES = Number(process.env.MAX_PAGES ?? 50);
 export const MAX_FILES = Number(process.env.MAX_FILES_PER_UPLOAD ?? 50);
 
@@ -65,9 +79,24 @@ export async function inspectPdf(buf: Buffer): Promise<{ pages: number; quality:
 }
 
 export async function extractInvoice(buf: Buffer): Promise<{ invoice: Invoice; extractor: Extractor }> {
-  const extractor = activeExtractor();
-  const run = { claude: withClaude, gemini: withGemini, heuristic: withHeuristics }[extractor];
-  return { invoice: await run(buf), extractor };
+  let extractor = activeExtractor();
+  const run = { claude: withClaude, gemini: withGemini, openrouter: withOpenRouter, heuristic: withHeuristics };
+  let invoice: Invoice;
+  try {
+    invoice = await run[extractor](buf);
+  } catch (e) {
+    // Only a Gemini outage (429, 5xx, network) moves on. Bad key, bad input and schema errors would fail the same way anywhere.
+    if (extractor !== "gemini" || !aiConfig().openrouterKey || !isOutage(e)) throw e;
+    console.warn(`[extract] gemini unavailable (${(e as { status?: number }).status ?? "network"}); falling back to openrouter`);
+    extractor = "openrouter";
+    invoice = await withOpenRouter(buf);
+  }
+  return { invoice: dropInvalidPages(invoice), extractor };
+}
+
+function isOutage(e: unknown) {
+  const { status, transient } = e as { status?: number; transient?: boolean };
+  return !!transient || status === 429 || (!!status && status >= 500 && status <= 504);
 }
 
 // ---------- Claude (handles digital and scanned PDFs natively, no separate OCR step) ----------
@@ -142,7 +171,8 @@ async function withGemini(buf: Buffer): Promise<Invoice> {
   });
 
   let res: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const attempts = aiConfig().openrouterKey ? 1 : 3; // with a fallback configured, don't make the user wait out Gemini's retries
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 2000 * 3 ** attempt)); // 6s, 18s
     try {
       res = await fetch(GEMINI_URL, {
@@ -152,7 +182,7 @@ async function withGemini(buf: Buffer): Promise<Invoice> {
         signal: AbortSignal.timeout(5 * 60_000),
       });
     } catch {
-      throw new Error("Couldn't reach the AI provider. Check the server's internet connection, then Reprocess.");
+      throw Object.assign(new Error("Couldn't reach the AI provider. Check the server's internet connection, then Reprocess."), { transient: true });
     }
     if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
   }
@@ -174,6 +204,75 @@ async function withGemini(buf: Buffer): Promise<Invoice> {
     .join("");
   if (!text) throw new Error("Empty response from AI provider.");
   return InvoiceSchema.parse(JSON.parse(text));
+}
+
+// ---------- OpenRouter (free Nemotron model; fallback after Gemini, for testing before launch) ----------
+// PRIVACY: OpenRouter's free endpoint may log requests and use them to improve NVIDIA products. Use synthetic invoices
+// only. It is off in production unless OPENROUTER_ALLOW_CUSTOMER_DATA=true, and the document page names the extractor.
+// The PDF is sent as its own text layer (all pages, "--- Page N ---" markers), not as a file part: a file part lets
+// OpenRouter pick its paid OCR engine, which would break the zero-cost rule. A PDF with any page lacking text is
+// refused rather than sent partially.
+
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OPENROUTER_MAX_CHARS = 150_000;
+
+type OpenRouterReply = {
+  choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  error?: { code?: number | string };
+};
+
+async function withOpenRouter(buf: Buffer): Promise<Invoice> {
+  const { openrouterKey, openrouterModel: model, geminiKey } = aiConfig();
+  const { text: pages } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: false });
+  const blank = pages.flatMap((t, i) => (t.replace(/\s/g, "").length < MIN_TEXT_CHARS ? [i + 1] : []));
+  // Without Gemini, a retry would hit this same text-only model, so don't promise it will help.
+  const later = geminiKey ? "Reprocess in a few minutes to retry the main provider." : "Scanned invoices need the main AI provider (set GEMINI_API_KEY), then Reprocess.";
+  if (!pages.length || blank.length)
+    throw new Error(`The fallback AI model reads only PDFs with a text layer, and this one has none on page ${blank.join(", ") || 1}. ${later}`);
+  const text = pages.map((t, i) => `--- Page ${i + 1} ---\n${t}`).join("\n\n");
+  if (text.length > OPENROUTER_MAX_CHARS) throw new Error(`Invoice too long for the fallback AI model. ${later}`);
+
+  const body = JSON.stringify({
+    model, temperature: 0, max_tokens: 8000,
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: `Extract this invoice. Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(INVOICE_JSON_SCHEMA)}\n\nInvoice text, page by page:\n${text}` },
+    ],
+    response_format: { type: "json_schema", json_schema: { name: "invoice", strict: true, schema: INVOICE_JSON_SCHEMA } },
+  });
+
+  let res!: Response;
+  let data: OpenRouterReply | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 3000));
+    try {
+      res = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openrouterKey}`, "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch {
+      throw Object.assign(new Error("Couldn't reach the AI provider. Check the server's internet connection, then Reprocess."), { transient: true });
+    }
+    data = (await res.json().catch(() => null)) as OpenRouterReply | null;
+    if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
+  }
+  // Errors can also arrive as a 200 with an error body. Never echo the response body: it may repeat the request.
+  if (!res.ok || data?.error) {
+    const status = res.ok ? Number(data?.error?.code) || 502 : res.status;
+    throw Object.assign(new Error(`OpenRouter API error ${status}`), { status });
+  }
+  const u = data?.usage;
+  // Token counts only, never document contents.
+  console.info(`[extract] model=${model} input_tokens=${u?.prompt_tokens} output_tokens=${u?.completion_tokens}`);
+  const choice = data?.choices?.[0];
+  if (choice?.finish_reason === "length") throw new Error("Invoice too long to extract in one pass.");
+  const content = choice?.message?.content;
+  if (!content) throw new Error("Empty response from AI provider.");
+  // Free models sometimes wrap the JSON in a code fence or a sentence; take the outermost braces, then validate as usual.
+  return InvoiceSchema.parse(JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)));
 }
 
 // ---------- Heuristic fallback: regexes over the PDF text layer. No AI, digital PDFs only. ----------
@@ -258,6 +357,6 @@ async function withHeuristics(buf: Buffer): Promise<Invoice> {
   const pdf = await getDocumentProxy(new Uint8Array(buf));
   const { text } = await extractText(pdf, { mergePages: true });
   if (text.replace(/\s/g, "").length < 20)
-    throw new Error("No text layer found (scanned PDF). Scanned invoices need AI mode: set ANTHROPIC_API_KEY.");
+    throw new Error("No text layer found (scanned PDF). Scanned invoices need AI mode: set GEMINI_API_KEY.");
   return parseInvoiceText(text);
 }

@@ -37,14 +37,18 @@ test("development ignores inherited AI variables and reads only the project's en
   project({ ".env": "ANTHROPIC_MODEL=from-env\n", ".env.local": "ANTHROPIC_API_KEY=project-key\n" });
   assert.equal(aiConfig().anthropicKey, "project-key");
   assert.equal(aiConfig().anthropicModel, "from-env");
-  assert.equal(activeExtractor(), "claude");
+  assert.equal(activeExtractor(), "heuristic", "an Anthropic key alone never turns on paid extraction");
 });
 
-test("Gemini is used only when there is no Anthropic key", () => {
-  project({ ".env.local": "ANTHROPIC_API_KEY=\nGEMINI_API_KEY=g-key\n" });
+test("provider priority: Gemini, then OpenRouter, then heuristics; Anthropic is never selected", () => {
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
   assert.equal(activeExtractor(), "gemini");
   project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\n" });
-  assert.equal(activeExtractor(), "claude");
+  assert.equal(activeExtractor(), "gemini");
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nOPENROUTER_API_KEY=o-key\n" });
+  assert.equal(activeExtractor(), "openrouter");
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\n" });
+  assert.equal(activeExtractor(), "heuristic");
   project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
   process.env.EXTRACTOR = "heuristic";
   assert.equal(activeExtractor(), "heuristic");
@@ -98,5 +102,23 @@ test("Gemini bad-key errors surface as 401; malformed replies fail validation", 
   await assert.rejects(extractInvoice(SAMPLE), (e: Error & { status?: number }) => e.status === 401);
 
   globalThis.fetch = (async () => Response.json({ steps: [{ type: "model_output", content: [{ type: "text", text: '{"total":"lots"}' }] }] })) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
+});
+
+test("extractor page numbers: positive whole pages kept, anything else becomes unknown (null), never page 1", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  const line = { description: "x", sku: null, quantity: 1, unit: null, unitPrice: 1, discount: null, taxRate: null, taxAmount: null, lineTotal: 1 };
+  const pages = [1, 3, 0, -2, 1.5, null];
+  const reply = (lineItems: unknown[]) => (async () => Response.json({
+    status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), total: 1, lineItems }) }] }],
+  })) as typeof fetch;
+
+  globalThis.fetch = reply(pages.map((sourcePage) => ({ ...line, sourcePage })));
+  const { invoice } = await extractInvoice(SAMPLE);
+  assert.deepEqual(invoice.lineItems.map((l) => l.sourcePage), [1, 3, null, null, null, null]);
+  assert.deepEqual(invoice.lineItems[2], { ...line, sourcePage: null }, "only the page changes");
+
+  // A line with no sourcePage key at all breaks the output contract: the extraction fails and nothing is stored.
+  globalThis.fetch = reply([line]);
   await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
 });
