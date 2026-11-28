@@ -7,7 +7,7 @@ import { pdfPath, savePdf } from "../lib/db.ts";
 import { createSupabaseFiles, files } from "../lib/files.ts";
 import { repo } from "../lib/repo/index.ts";
 import { mutateStore, readStore } from "./store.ts";
-import { processDocument, processMany } from "../lib/pipeline.ts";
+import { logSafe, processDocument, processMany } from "../lib/pipeline.ts";
 import { emptyInvoice, type Doc } from "../lib/schema.ts";
 import { buildPdf } from "./synthetic-pdf.ts";
 import { mockStorage } from "./storage-mock.ts";
@@ -106,10 +106,10 @@ test("a missing stored PDF fails with a plain message, never a server path", asy
  * to any other document are dropped and the call then throws a conflict, as when a sibling's version moved.
  */
 function siblingConflicts(target: string) {
-  const real = repo.updateDocuments;
-  return async <T>(userId: string, fn: (docs: Doc[]) => T): Promise<T> => {
+  const real = repo.updateDocumentsIn;
+  return async <T>(userId: string, ids: string[], fn: (docs: Doc[]) => T): Promise<T> => {
     let conflict = false;
-    const r = await real(userId, (docs) => {
+    const r = await real(userId, ids, (docs) => {
       const before = new Map(docs.filter((d) => d.id !== target).map((d) => [d.id, JSON.stringify(d)]));
       const out = fn(docs);
       for (const d of docs) {
@@ -130,7 +130,7 @@ test("a saved extraction stays saved when the duplicate re-check of a sibling co
   const first = add();
   await processDocument("u1", first.id);
   const copy = add();
-  t.mock.method(repo, "updateDocuments", siblingConflicts(copy.id));
+  t.mock.method(repo, "updateDocumentsIn", siblingConflicts(copy.id));
   const logged = t.mock.method(console, "error", () => {});
   await processDocument("u1", copy.id);
 
@@ -146,11 +146,11 @@ test("a saved extraction stays saved when the duplicate re-check of a sibling co
 
 test("when the extraction still cannot be saved after the retries, the document is marked failed", async (t) => {
   const d = add();
-  const real = repo.updateDocuments;
+  const real = repo.updateDocumentsIn;
   let n = 0;
-  t.mock.method(repo, "updateDocuments", async <T>(u: string, fn: (docs: Doc[]) => T) => {
+  t.mock.method(repo, "updateDocumentsIn", async <T>(u: string, ids: string[], fn: (docs: Doc[]) => T) => {
     if (++n >= 2 && n <= 5) throw new RepoError("conflict", "update_documents"); // the extraction save, every attempt
-    return real(u, fn);
+    return real(u, ids, fn);
   });
   t.mock.method(console, "error", () => {});
   await processDocument("u1", d.id);
@@ -160,12 +160,12 @@ test("when the extraction still cannot be saved after the retries, the document 
 
 // ---------- transient version conflicts (Supabase repo under concurrent extractions) ----------
 
-/** updateDocuments throws a version conflict on the 1-based calls `lose` selects, then behaves normally. Returns the call counter. */
+/** updateDocumentsIn throws a version conflict on the 1-based calls `lose` selects, then behaves normally. Returns the call counter. */
 function conflictOn(t: TestContext, lose: (n: number) => boolean) {
-  const real = repo.updateDocuments.bind(repo);
+  const real = repo.updateDocumentsIn.bind(repo);
   let n = 0;
-  t.mock.method(repo, "updateDocuments", (async (userId: string, fn: never) =>
-    lose(++n) ? Promise.reject(new RepoError("conflict", "update_documents")) : real(userId, fn)) as typeof repo.updateDocuments);
+  t.mock.method(repo, "updateDocumentsIn", (async (userId: string, ids: string[], fn: never) =>
+    lose(++n) ? Promise.reject(new RepoError("conflict", "update_documents")) : real(userId, ids, fn)) as typeof repo.updateDocumentsIn);
   return () => n;
 }
 
@@ -272,4 +272,34 @@ test("a configuration error from file storage gives a safe message", async (t) =
   const d = add();
   await processDocument("u1", d.id);
   assert.equal(get(d.id)!.error, "File storage is not configured correctly. Contact support.");
+});
+
+test("an unexpected library error shows a generic message, not its text", async (t) => {
+  t.mock.method(files, "get", async () => { throw new TypeError("Cannot read properties of undefined (reading 'internalField')"); });
+  t.mock.method(console, "error", () => {});
+  const d = add();
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id)!.error, "Extraction failed. Reprocess to try again.");
+});
+
+test("a provider's own error text for an unhandled status never reaches the customer", async (t) => {
+  t.mock.method(files, "get", async () => { throw Object.assign(new Error("Request contains an invalid argument at input[0]"), { status: 400 }); });
+  t.mock.method(console, "error", () => {});
+  const d = add();
+  await processDocument("u1", d.id);
+  assert.equal(get(d.id)!.error, "Extraction failed. Reprocess to try again.");
+});
+
+test("logs never quote a model reply: parse and schema errors are logged by name only", async (t) => {
+  let bad: unknown;
+  try { JSON.parse('{"supplierName": "Secret Supplier Ltd", oops'); } catch (e) { bad = e; }
+  assert.equal(logSafe(bad), "SyntaxError");
+  assert.equal(logSafe(Object.assign(new Error("[{ path: ['total'], received: 'Secret' }]"), { name: "ZodError" })), "ZodError");
+  assert.equal(logSafe(Object.assign(new Error("OpenRouter API error 429"), { status: 429 })), "OpenRouter API error 429 (status 429)");
+
+  const logs = t.mock.method(console, "error", () => {});
+  t.mock.method(files, "get", async () => { throw bad; });
+  const d = add();
+  await processDocument("u1", d.id);
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls.map((c) => c.arguments)), /Secret Supplier/);
 });

@@ -258,3 +258,43 @@ test("logs carry no key, prompt or invoice data", async () => {
   assert.ok(all.includes("falling back to openrouter"));
   for (const secret of [KEY, "g-key", "Northwind", "INV-2026-0142", "Extract this invoice"]) assert.ok(!all.includes(secret), `log leaks ${secret}`);
 });
+
+// ---------- cancellation (the worker lost its lease) ----------
+
+const LOST = new Error("lease lost");
+
+test("an abort during the Gemini call never starts the OpenRouter fallback", async () => {
+  project(BOTH);
+  const ac = new AbortController();
+  const calls = providers(() => {
+    ac.abort(LOST); // the lease is lost while Gemini answers 503
+    return Response.json({}, { status: 503 });
+  });
+  await assert.rejects(extractInvoice(SAMPLE, ac.signal), (e) => e === LOST);
+  assert.deepEqual(hosts(calls), [GEMINI]);
+});
+
+test("an abort cancels the in-flight provider request on our side and is not treated as an outage", async () => {
+  project(BOTH);
+  const ac = new AbortController();
+  let seen: AbortSignal | undefined;
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push(new URL(url).host);
+    seen = init.signal!;
+    return new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+  }) as typeof fetch;
+  const run = extractInvoice(SAMPLE, ac.signal);
+  await new Promise((r) => setTimeout(r, 10));
+  ac.abort(LOST);
+  await assert.rejects(run, (e) => e === LOST);
+  assert.equal(seen?.aborted, true);
+  assert.deepEqual(calls, [GEMINI], "no fallback, no retry");
+});
+
+test("an already-aborted signal calls no provider at all", async () => {
+  project(BOTH);
+  const calls = providers(geminiOk);
+  await assert.rejects(extractInvoice(SAMPLE, AbortSignal.abort(LOST)), (e) => e === LOST);
+  assert.deepEqual(calls, []);
+});

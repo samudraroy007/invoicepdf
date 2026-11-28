@@ -23,12 +23,16 @@ export function mockStorage() {
             objects.set(key, { bytes: Buffer.from(body), contentType: opts.contentType });
             return { data: { path: key }, error: null };
           },
-          async download(key: string) {
-            const error = take();
-            if (error) return { data: null, error };
-            const o = objects.get(key);
-            if (!o) return { data: null, error: { status: 400, message: "Object not found" } };
-            return { data: new Blob([new Uint8Array(o.bytes)]), error: null };
+          // Like storage-js: a thenable for a Blob, with asStream() for a ReadableStream.
+          download(key: string) {
+            const result = (async () => {
+              const error = take();
+              if (error) return { data: null, error };
+              const o = objects.get(key);
+              if (!o) return { data: null, error: { status: 400, message: "Object not found" } };
+              return { data: new Blob([new Uint8Array(o.bytes)]), error: null };
+            })();
+            return Object.assign(result, { asStream: () => result.then((r) => (r.data ? { data: r.data.stream(), error: null } : r)) });
           },
           async remove(keys: string[]) {
             const error = take();

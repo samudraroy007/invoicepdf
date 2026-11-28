@@ -19,9 +19,9 @@ const db = new PGlite();
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 let hook: ((what: string) => Promise<void> | void) | undefined;
-let selectHook: ((table: string) => Promise<void> | void) | undefined;
+let selectHook: ((table: string, filtered: string[]) => Promise<void> | void) | undefined;
 let maxRows = 1000;
-let client = () => pgrest(db, { maxRows, beforeWrite: (w) => hook?.(w), beforeSelect: (t) => selectHook?.(t) });
+let client = () => pgrest(db, { maxRows, beforeWrite: (w) => hook?.(w), beforeSelect: (t, f) => selectHook?.(t, f) });
 const repo = createSupabaseRepo(() => client());
 
 before(async () => {
@@ -32,7 +32,7 @@ beforeEach(async () => {
   hook = undefined;
   selectHook = undefined;
   maxRows = 1000;
-  client = () => pgrest(db, { maxRows, beforeWrite: (w) => hook?.(w), beforeSelect: (t) => selectHook?.(t) });
+  client = () => pgrest(db, { maxRows, beforeWrite: (w) => hook?.(w), beforeSelect: (t, f) => selectHook?.(t, f) });
   await db.exec("delete from public.documents; delete from public.exports;");
 });
 
@@ -550,4 +550,79 @@ test("listDocumentMeta: pages past the row cap", async () => {
       from (select gen_random_uuid() u, g from generate_series(1, 1205) g) x`, [A]);
   maxRows = 300;
   assert.equal((await repo.listDocumentMeta(A)).length, 1205);
+});
+
+// ---------- single-document writes (updateDocumentsIn): never the owner's whole history ----------
+
+test("updateDocumentsIn: every query is restricted to the listed documents; others' and unknown ids are absent", async () => {
+  const mine = doc({ invoice: invoice() });
+  const rest = [doc({ invoice: invoice({ supplierName: "Other" }) }), doc({ invoice: invoice() })];
+  const theirs = doc({ userId: B, invoice: invoice() });
+  for (const d of [mine, ...rest, theirs]) await repo.insertDocument(d);
+  const before = await Promise.all([...rest, theirs].map((d) => version(d.id)));
+  const selects: string[] = [];
+  selectHook = (table, filtered) => void selects.push(`${table}: ${filtered.join(", ")}`);
+  const writes: string[] = [];
+  hook = (w) => void writes.push(w);
+
+  const seen = await repo.updateDocumentsIn(A, [mine.id, theirs.id, randomUUID(), "not-a-uuid"], (docs) => {
+    docs[0].invoice!.total = 99;
+    docs[0].invoice!.lineItems.pop();
+    return docs.map((d) => d.id);
+  });
+  assert.deepEqual(seen, [mine.id]);
+  assert.deepEqual(writes, ["rpc save_document_state"]); // invoice and line items in one transaction
+  // Regression guard: an unrestricted (whole-history) read would show up as a select without an `in` on its key.
+  for (const s of selects) assert.match(s, /user_id =.*\b(id|document_id|invoice_id) in\b/, s);
+  assert.ok(selects.some((s) => s.startsWith("invoice_line_items")));
+  const got = (await repo.getDocument(A, mine.id))!;
+  assert.deepEqual([got.invoice!.total, got.invoice!.lineItems.length], [99, 2]);
+  assert.deepEqual(await Promise.all([...rest, theirs].map((d) => version(d.id))), before, "nothing else written");
+  assert.equal(await repo.updateDocumentsIn(A, [theirs.id], (docs) => docs.length), 0, "another owner's document is never handed over");
+  assert.equal(await repo.updateDocumentsIn(A, [], (docs) => docs.length), 0);
+});
+
+test("updateDocumentsIn: a concurrent save re-runs fn on fresh data; a version that keeps moving ends in conflict", async () => {
+  const d = doc({ invoice: invoice() });
+  await repo.insertDocument(d);
+  let raced = false;
+  hook = async () => {
+    if (raced) return;
+    raced = true;
+    await db.query("update public.documents set error = 'concurrent' where id = $1", [d.id]);
+  };
+  let calls = 0;
+  await repo.updateDocumentsIn(A, [d.id], (docs) => void (calls++, (docs[0].invoice!.total = 50)));
+  assert.equal(calls, 2);
+  const got = (await repo.getDocument(A, d.id))!;
+  assert.deepEqual([got.invoice!.total, got.error], [50, "concurrent"]); // neither change lost
+
+  hook = async (w) => void (w.startsWith("rpc") && (await db.query("update public.documents set error = 'again' where id = $1", [d.id])));
+  await assert.rejects(repo.updateDocumentsIn(A, [d.id], (docs) => void (docs[0].invoice!.total = 1)), code("conflict"));
+  assert.equal((await repo.getDocument(A, d.id))!.invoice!.total, 50);
+});
+
+test("updateDocumentsIn: a failing line item saves nothing of the document, invoice or items", async () => {
+  const d = doc({ invoice: invoice() });
+  await repo.insertDocument(d);
+  const before = await repo.getDocument(A, d.id);
+  const v = await version(d.id);
+  await assert.rejects(repo.updateDocumentsIn(A, [d.id], (docs) => {
+    docs[0].status = "needs_review";
+    docs[0].invoice!.total = 7;
+    docs[0].invoice!.lineItems[1].sourcePage = 0; // fails the table's positive-page check inside the RPC
+  }));
+  assert.deepEqual(await repo.getDocument(A, d.id), before);
+  assert.equal(await version(d.id), v);
+});
+
+test("listInvoiceSuppliers and listFlagging: owner-scoped, invoices table and an issues containment filter only", async () => {
+  const a1 = doc({ invoice: invoice() });
+  const a2 = doc({ issues: [{ field: "invoiceNumber", kind: "duplicate", message: "dup", severity: "warning", relatedId: a1.id }] });
+  const b1 = doc({ userId: B, invoice: invoice({ supplierName: "Theirs" }), issues: a2.issues });
+  for (const d of [a1, a2, b1]) await repo.insertDocument(d);
+  assert.deepEqual(await repo.listInvoiceSuppliers(A), [{ id: a1.id, supplierName: "Acme" }]);
+  assert.deepEqual(await repo.listFlagging(A, a1.id), [a2.id]);
+  assert.deepEqual(await repo.listFlagging(B, a1.id), [b1.id]);
+  assert.deepEqual(await repo.listFlagging(A, "not-a-uuid"), []);
 });

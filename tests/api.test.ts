@@ -198,7 +198,8 @@ test("DELETE leaves every file in place when the database delete fails", async (
   t.mock.method(repo, "deleteDocuments", async () => {
     throw new RepoError("unavailable", "delete_documents");
   });
-  await assert.rejects(docs.DELETE(json("DELETE", { ids: [a.id] })), (e) => e instanceof RepoError);
+  const res = await docs.DELETE(json("DELETE", { ids: [a.id] }));
+  assert.equal(res.status, 503);
   assert.ok(fs.existsSync(pdfPath(a.id)));
   assert.equal(readStore().documents.length, 1);
 });
@@ -411,4 +412,28 @@ test("POST: an insert that commits after the lookup found no record still has it
   const [committed] = readStore().documents;
   assert.ok(committed, "the insert committed after all");
   assert.ok(fs.existsSync(pdfPath(committed.id)), "its PDF was not deleted");
+});
+
+test("PATCH edit re-checks duplicates on the affected copies only, never reloading every document", async (t) => {
+  const a = await uploaded();
+  const b = await uploaded();
+  const dup = (id: string) => readStore().documents.find((d) => d.id === id)!.issues.some((i) => i.kind === "duplicate");
+  assert.ok(dup(a.id) && dup(b.id));
+  const unrelated: Doc = { ...a, id: randomUUID(), invoice: { ...a.invoice!, supplierName: "Unrelated Ltd" }, issues: [] };
+  mutateStore((db) => void db.documents.push(unrelated));
+
+  t.mock.method(repo, "updateDocuments", async () => { throw new Error("single-document write loaded every document"); });
+  const real = repo.updateDocumentsIn.bind(repo);
+  const seen: string[] = [];
+  t.mock.method(repo, "updateDocumentsIn", (async (u: string, ids: string[], fn: (docs: Doc[]) => unknown) =>
+    real(u, ids, (docs) => (seen.push(...docs.map((d) => d.id)), fn(docs)))) as typeof repo.updateDocumentsIn);
+
+  const res = await doc.PATCH(json("PATCH", { invoice: { ...b.invoice!, invoiceNumber: "CHANGED-9", invoiceDate: "2020-01-02" } }), ctx(b.id));
+  assert.equal(res.status, 200);
+  assert.ok(!dup(b.id) && !dup(a.id), "the edit cleared the flag on both copies");
+  assert.ok(seen.includes(a.id) && !seen.includes(unrelated.id), "a different supplier's invoice is never loaded");
+
+  seen.length = 0;
+  assert.equal((await doc.PATCH(json("PATCH", { action: "review" }), ctx(b.id))).status, 200);
+  assert.deepEqual([...new Set(seen)], [b.id], "a review alone loads only its own document");
 });

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isId } from "../db.ts";
 import type { Doc, ExportRecord } from "../schema.ts";
+import { RepoError } from "./errors.ts";
 import type { Repo } from "./index.ts";
 
 const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
@@ -75,9 +76,21 @@ export const jsonRepo: Repo = {
       db.documents.push(doc);
     });
   },
-  async updateDocuments(userId, fn) {
+  async updateDocuments(userId, fn, lease) {
     requireOwner(userId);
+    if (lease) throw new RepoError("config", "update_documents", undefined, "Extraction jobs need DATA_STORE=supabase."); // never an unfenced worker save
     return mutate((db) => fn(db.documents.filter((d) => d.userId === userId))); // same objects: in-place edits are saved
+  },
+  async updateDocumentsIn(userId, ids, fn, lease) {
+    requireOwner(userId);
+    if (lease) throw new RepoError("config", "update_documents", undefined, "Extraction jobs need DATA_STORE=supabase.");
+    return mutate((db) => fn(db.documents.filter((d) => d.userId === userId && ids.includes(d.id))));
+  },
+  async listInvoiceSuppliers(userId) {
+    return load().documents.filter((d) => d.userId === userId && d.invoice).map((d) => ({ id: d.id, supplierName: d.invoice!.supplierName }));
+  },
+  async listFlagging(userId, id) {
+    return load().documents.filter((d) => d.userId === userId && d.issues.some((i) => i.relatedId === id)).map((d) => d.id);
   },
   async deleteDocuments(userId, ids) {
     requireOwner(userId);

@@ -10,11 +10,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const owner = await ownerId();
   if (!owner) return unauthorized();
   const { id } = await params;
-  let doc, bytes: Buffer;
+  let doc, body: ReadableStream<Uint8Array>;
   try {
     doc = await repo.getDocument(owner, id); // ownership is checked before any bytes are fetched
     if (!doc) return fail(404, "Not found");
-    bytes = await files.get(owner, id); // the key/path is derived server-side from the two ids; no fallback between backends
+    // Streamed, not buffered. The key/path is derived server-side from the two ids; no fallback between backends.
+    body = await files.stream(owner, id);
   } catch (e) {
     if (!(e instanceof RepoError)) {
       console.error("[documents.file] unexpected error"); // the raw error may carry provider text or paths
@@ -25,10 +26,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     if (e.code === "unavailable") return fail(503, "File storage is temporarily unavailable. Try again shortly.");
     return fail(500, "The file could not be loaded.");
   }
-  return new Response(new Uint8Array(bytes), {
+  // No Content-Length: the length isn't known before streaming. A failure after this point can only cut the response short.
+  return new Response(body, {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Length": String(bytes.byteLength),
       "Content-Disposition": `inline; filename="${doc.fileName.replace(/"/g, "")}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",

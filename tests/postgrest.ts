@@ -6,8 +6,8 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { asService } from "./pglite.ts";
 
-type Filter = { col: string; op: "=" | ">" | "<" | "in"; val: unknown };
-type Opts = { maxRows?: number; beforeWrite?: (what: string) => Promise<void> | void; beforeSelect?: (table: string) => Promise<void> | void };
+type Filter = { col: string; op: "=" | ">" | "<" | "in" | "cs"; val: unknown };
+type Opts = { maxRows?: number; beforeWrite?: (what: string) => Promise<void> | void; beforeSelect?: (table: string, filtered: string[]) => Promise<void> | void };
 
 const ident = (s: string) => {
   if (!/^[a-z_]+$/.test(s)) throw new Error(`bad identifier ${s}`);
@@ -43,6 +43,7 @@ class Query {
   gt(col: string, val: unknown) { this.filters.push({ col, op: ">", val }); return this; }
   lt(col: string, val: unknown) { this.filters.push({ col, op: "<", val }); return this; }
   in(col: string, val: unknown[]) { this.filters.push({ col, op: "in", val }); return this; }
+  contains(col: string, val: string) { this.filters.push({ col, op: "cs", val }); return this; } // jsonb @>, value as JSON text
   order(col: string, o: { ascending?: boolean } = {}) { this.orders.push(`t.${ident(col)} ${o.ascending === false ? "desc" : "asc"}`); return this; }
   limit(n: number) { this.lim = n; return this; }
 
@@ -55,12 +56,12 @@ class Query {
       const params: unknown[] = [];
       const p = (v: unknown) => (params.push(v), `$${params.length}`);
       const where = this.filters.length
-        ? " where " + this.filters.map((f) => f.op === "in" ? `t.${ident(f.col)}::text = any(${p(f.val)}::text[])` : `t.${ident(f.col)} ${f.op} ${p(f.val)}`).join(" and ")
+        ? " where " + this.filters.map((f) => f.op === "in" ? `t.${ident(f.col)}::text = any(${p(f.val)}::text[])` : f.op === "cs" ? `t.${ident(f.col)} @> ${p(f.val)}::jsonb` : `t.${ident(f.col)} ${f.op} ${p(f.val)}`).join(" and ")
         : "";
       const table = `public.${ident(this.table)}`;
       let sql: string;
       if (this.kind === "select") {
-        await this.opts.beforeSelect?.(this.table);
+        await this.opts.beforeSelect?.(this.table, this.filters.map((f) => `${f.col} ${f.op}`));
         const limit = Math.min(this.lim ?? Infinity, this.opts.maxRows ?? 1000);
         sql = `select to_jsonb(t) as r from ${table} t${where}${this.orders.length ? " order by " + this.orders.join(", ") : ""} limit ${limit}`;
       } else {

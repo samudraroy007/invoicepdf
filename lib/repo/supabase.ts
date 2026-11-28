@@ -9,10 +9,12 @@
 // check. A conflict or missing document before anything was saved re-runs the whole read-fn-save (up to 3 times),
 // so `fn` re-decides on fresh data and no concurrent change is overwritten. After one document was saved, a failure
 // stops there and throws: earlier saves stay, later ones are not attempted (partial batch, by design).
+// updateDocumentsIn is the same rounds over only the listed ids (every query restricted to them): single-document
+// writes use it. The whole-history read (loadAll without ids) remains only for listDocuments and the bulk updateDocuments.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Doc, ExportRecord } from "../schema.ts";
 import { logRepoError, RepoError, toRepoError } from "./errors.ts";
-import type { Repo } from "./index.ts";
+import type { Lease, Repo } from "./index.ts";
 import { docToRows, pgUuid, rowsToDoc, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
 
 const PAGE = 1000; // rows asked per request; paging continues until an empty page, so a lower server max-rows is safe
@@ -73,6 +75,17 @@ async function all<T extends Row>(op: string, query: () => Q): Promise<T[]> {
   }
 }
 
+/** all() with `col` restricted to `list`, a chunk per request (short URLs); without a list, all() unrestricted. */
+async function allIn<T extends Row>(op: string, query: () => Q, col: string, list?: string[]): Promise<T[]> {
+  if (!list) return all<T>(op, query);
+  const out: T[] = [];
+  for (let i = 0; i < list.length; i += DELETE_CHUNK) out.push(...(await all<T>(op, () => query().in(col, list.slice(i, i + DELETE_CHUNK)))));
+  return out;
+}
+
+/** Distinct ids that are canonical lowercase UUIDs; anything else can't be a stored id and is dropped. */
+const validIds = (ids: string[]) => [...new Set(ids)].filter((id) => { try { return pgUuid(id) === id; } catch { return false; } });
+
 type Loaded = { doc: Doc; version: number };
 
 /** Rows -> Docs. Rows are joined by id only within the owner's own rows; an invoice or line item left over from a
@@ -105,48 +118,72 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
     return read.every((d) => v.get(d.id) === Number(d.version));
   };
 
-  async function loadAll(op: string, u: string): Promise<Loaded[]> {
+  /** The owner's documents, or with `ids` only those among them: every query is then restricted to them too. */
+  async function loadAll(op: string, u: string, ids?: string[]): Promise<Loaded[]> {
     for (let attempt = 1; ; attempt++) {
-      const docs = await all<DocumentRow>(op, () => documents(u));
+      const docs = await allIn<DocumentRow>(op, () => documents(u), "id", ids);
       if (!docs.length) return [];
-      const invoices = await all<InvoiceRow & Row>(op, () => db().from("invoices").select("*").eq("user_id", u));
-      const items = await all<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*").eq("user_id", u));
-      const now = await all<Row & { version: number }>(op, () => db().from("documents").select("id,version").eq("user_id", u).eq("kind", "invoice"));
+      const found = ids && docs.map((d) => d.id);
+      const invoices = await allIn<InvoiceRow & Row>(op, () => db().from("invoices").select("*").eq("user_id", u), "document_id", found);
+      const items = await allIn<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*").eq("user_id", u), "invoice_id", ids && invoices.map((i) => i.id!));
+      const now = await allIn<Row & { version: number }>(op, () => db().from("documents").select("id,version").eq("user_id", u).eq("kind", "invoice"), "id", found);
       if (unchanged(docs, now)) return assemble(op, docs, invoices, items);
       if (attempt >= READ_ATTEMPTS) throw new RepoError("conflict", op); // never a torn snapshot, even to avoid this
       await pause(READ_PAUSE_MS * attempt);
     }
   }
 
-  /** The owner's interrupted jobs become retryable failures (the trigger sets updated_at and bumps version). */
+  /**
+   * The owner's orphaned documents (queued/processing for 15 minutes with no live extraction job: an upload whose
+   * enqueue never happened, or work from before the queue) become retryable failures. A document with a queued or
+   * running job is the queue's to finish or fail, however old (the trigger sets updated_at and bumps version).
+   */
   async function recoverStale(op: string, u: string) {
     // shortcut: cutoff uses this server's clock, not the database's; fine while clocks agree to well under 15 minutes.
     const cutoff = new Date(Date.now() - STALE_MS).toISOString();
-    await run(op, db().from("documents").update({ status: "failed", error: STALE_ERROR })
+    const stale = await all<Row>(op, () => db().from("documents").select("id")
       .eq("user_id", u).eq("kind", "invoice").in("status", ["processing", "queued"]).lt("updated_at", cutoff));
+    if (!stale.length) return;
+    const live = new Set((await all<Row & { document_id: string }>(op, () => db().from("extraction_jobs").select("id,document_id")
+      .eq("user_id", u).in("status", ["queued", "running"]))).map((j) => j.document_id));
+    // A job can't appear for these meanwhile: reprocess refuses queued/processing documents, and the conditions below
+    // skip any document a claim or retry touched since (both bump updated_at).
+    const orphans = stale.map((d) => d.id).filter((id) => !live.has(id));
+    for (let i = 0; i < orphans.length; i += DELETE_CHUNK)
+      await run(op, db().from("documents").update({ status: "failed", error: STALE_ERROR })
+        .eq("user_id", u).eq("kind", "invoice").in("id", orphans.slice(i, i + DELETE_CHUNK))
+        .in("status", ["processing", "queued"]).lt("updated_at", cutoff));
   }
 
-  /** Saves one changed document with a version check. Throws RepoError not_found / conflict. */
-  async function save(op: string, u: string, before: DocRows, after: DocRows, version: number) {
+  /**
+   * Saves one changed document with a version check. Throws RepoError not_found / conflict. The leased document is
+   * always written, through complete_extraction_job (fenced by the lease; finishes the job); "lease_lost" if not held.
+   */
+  async function save(op: string, u: string, before: DocRows, after: DocRows, version: number, lease?: Lease) {
     const fixed = (r: DocumentRow) => [r.id, r.user_id, r.kind, r.file_name, r.storage_path, r.size_bytes, r.pages, r.created_at];
     const state = ({ status, extractor, error, issues, quality, updated_at }: DocumentRow) => ({ status, extractor, error, issues, quality, updated_at });
     const json = JSON.stringify;
     // Name, size, pages, owner and created_at are set once on upload; the database API has no way to change them.
     if (json(fixed(after.document)) !== json(fixed(before.document))) throw new RepoError("validation", op);
-    const invoiceChanged = json([after.invoice, after.lineItems]) !== json([before.invoice, before.lineItems]);
-    if (!invoiceChanged && json(state(after.document)) === json(state(before.document))) return false;
     const d = after.document;
+    const leased = lease?.documentId === d.id;
+    const invoiceChanged = json([after.invoice, after.lineItems]) !== json([before.invoice, before.lineItems]);
+    if (!leased && !invoiceChanged && json(state(after.document)) === json(state(before.document))) return false;
 
-    if (invoiceChanged) {
-      const data = await run<unknown>(op, db().rpc("save_document_state", {
+    if (leased || invoiceChanged) {
+      const args = {
         p_user_id: u, p_document_id: d.id, p_expected_version: version,
         p_status: d.status, p_extractor: d.extractor, p_error: d.error, p_issues: d.issues, p_quality: d.quality,
         p_invoice: after.invoice, p_line_items: after.lineItems,
-      }));
+      };
+      const data = await run<unknown>(op, leased
+        ? db().rpc("complete_extraction_job", { p_job_id: lease!.jobId, p_worker: lease!.worker, p_attempt: lease!.attempt, ...args })
+        : db().rpc("save_document_state", args));
       const outcome = (Array.isArray(data) ? data[0] : data as { outcome?: string } | null)?.outcome;
       if (outcome === "saved") return true;
       if (outcome === "not_found") throw new RepoError("not_found", op);
       if (outcome === "version_conflict") throw new RepoError("conflict", op);
+      if (outcome === "lease_lost" || outcome === "document_changed") throw new RepoError("lease_lost", op); // changed: the job was cancelled
       throw new RepoError("unavailable", op);
     }
 
@@ -157,6 +194,25 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
     if (updated?.length) return true;
     const exists = await run<Row[]>(op, db().from("documents").select("id").eq("user_id", u).eq("id", d.id).limit(1));
     throw new RepoError(exists?.length ? "conflict" : "not_found", op);
+  }
+
+  /** updateDocuments' read-fn-save rounds (see the header), over the owner's documents or only those among `ids`. */
+  async function update<T>(op: string, userId: string, fn: (docs: Doc[]) => T, lease?: Lease, ids?: string[]): Promise<T> {
+    const u = uuid(op, userId);
+    for (let attempt = 1; ; attempt++) {
+      const loaded = await loadAll(op, u, ids);
+      const copies = loaded.map((l) => structuredClone(l.doc));
+      const result = fn([...copies]);
+      if (result instanceof Promise) throw new Error("repository callbacks must be synchronous");
+      let saved = 0;
+      try {
+        for (const [i, l] of loaded.entries()) if (await save(op, u, rows(op, l.doc), rows(op, copies[i]), l.version, lease)) saved++;
+        return result;
+      } catch (e) {
+        const retry = e instanceof RepoError && (e.code === "conflict" || e.code === "not_found");
+        if (!retry || saved > 0 || attempt >= ATTEMPTS) throw e;
+      }
+    }
   }
 
   async function listExportRows(op: string, u: string) {
@@ -240,29 +296,35 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       }
     },
 
-    async updateDocuments(userId, fn) {
-      const op = "update_documents";
-      const u = uuid(op, userId);
-      for (let attempt = 1; ; attempt++) {
-        const loaded = await loadAll(op, u);
-        const copies = loaded.map((l) => structuredClone(l.doc));
-        const result = fn([...copies]);
-        if (result instanceof Promise) throw new Error("repository callbacks must be synchronous");
-        let saved = 0;
-        try {
-          for (const [i, l] of loaded.entries()) if (await save(op, u, rows(op, l.doc), rows(op, copies[i]), l.version)) saved++;
-          return result;
-        } catch (e) {
-          const retry = e instanceof RepoError && (e.code === "conflict" || e.code === "not_found");
-          if (!retry || saved > 0 || attempt >= ATTEMPTS) throw e;
-        }
-      }
+    async updateDocuments(userId, fn, lease) {
+      return update("update_documents", userId, fn, lease);
     },
+
+    async updateDocumentsIn(userId, ids, fn, lease) {
+      return update("update_documents_in", userId, fn, lease, validIds(ids));
+    },
+
+    async listInvoiceSuppliers(userId) {
+      const op = "list_invoice_suppliers";
+      const u = uuid(op, userId);
+      const list = await all<Row & { document_id: string; supplier_name: string | null }>(op, () =>
+        db().from("invoices").select("id,document_id,supplier_name").eq("user_id", u));
+      return list.map((r) => ({ id: r.document_id, supplierName: r.supplier_name }));
+    },
+
+    async listFlagging(userId, id) {
+      const op = "list_flagging";
+      const u = uuid(op, userId);
+      if (!validIds([id]).length) return [];
+      return (await all<Row>(op, () => db().from("documents").select("id").eq("user_id", u).eq("kind", "invoice")
+        .contains("issues", JSON.stringify([{ relatedId: id }])))).map((r) => r.id);
+    },
+
 
     async deleteDocuments(userId, ids) {
       const op = "delete_documents";
       const u = uuid(op, userId);
-      const valid = [...new Set(ids)].filter((id) => { try { return pgUuid(id) === id; } catch { return false; } });
+      const valid = validIds(ids);
       const removed = new Set<string>();
       for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
         const gone = await run<Row[]>(op, db().from("documents").delete()

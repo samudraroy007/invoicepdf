@@ -141,3 +141,32 @@ test("adding an export never trims another account's history, even one already o
   assert.equal((await repo.listExports(B)).length, 205);
   assert.equal((await repo.listExports(A)).length, 1);
 });
+
+test("updateDocumentsIn: only the owner's listed documents reach fn and are saved; others' stay untouched", async () => {
+  const [a1, a2, b1] = [doc(A), doc(A), doc(B)];
+  mutateStore((db) => void db.documents.push(a1, a2, b1));
+  const seen = await repo.updateDocumentsIn(A, [a1.id, b1.id, randomUUID()], (docs) => {
+    for (const d of docs) d.status = "failed";
+    return docs.map((d) => d.id);
+  });
+  assert.deepEqual(seen, [a1.id]); // B's id given by A is simply absent
+  const stored = readStore().documents;
+  assert.equal(stored.find((d) => d.id === a1.id)!.status, "failed");
+  assert.deepEqual(stored.find((d) => d.id === a2.id), a2);
+  assert.deepEqual(stored.find((d) => d.id === b1.id), b1);
+  await assert.rejects(repo.updateDocumentsIn("", [a1.id], () => 0), /owner/);
+  await assert.rejects(repo.updateDocumentsIn(A, [a1.id], async () => 0), /synchronous/);
+  const lease = { jobId: randomUUID(), worker: "w", attempt: 1, documentId: a1.id };
+  await assert.rejects(repo.updateDocumentsIn(A, [a1.id], () => 0, lease), /DATA_STORE=supabase/); // never an unfenced worker save
+});
+
+test("listInvoiceSuppliers and listFlagging see only the owner's documents", async () => {
+  const inv = { supplierName: "Acme" } as Doc["invoice"];
+  const a1 = doc(A, { invoice: inv });
+  const a2 = doc(A, { issues: [{ field: "invoiceNumber", kind: "duplicate", message: "dup", severity: "warning", relatedId: a1.id }] });
+  const b1 = doc(B, { invoice: inv, issues: a2.issues });
+  mutateStore((db) => void db.documents.push(a1, a2, b1));
+  assert.deepEqual(await repo.listInvoiceSuppliers(A), [{ id: a1.id, supplierName: "Acme" }]);
+  assert.deepEqual(await repo.listFlagging(A, a1.id), [a2.id]);
+  assert.deepEqual(await repo.listFlagging(B, a1.id), [b1.id]);
+});

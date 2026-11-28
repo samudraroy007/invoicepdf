@@ -3,10 +3,12 @@
 import "server-only";
 import fs from "node:fs/promises";
 import { rmSync } from "node:fs";
+import { Readable } from "node:stream";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { defaultStore } from "./env.ts";
 import { deletePdf as deleteLocal, isId, pdfPath, savePdf } from "./db.ts";
 import { RepoError } from "./repo/errors.ts";
-import { deletePdf, downloadPdf, pdfKey, uploadPdf } from "./storage.ts";
+import { deletePdf, downloadPdf, pdfKey, streamPdf, uploadPdf } from "./storage.ts";
 import { checkAdminConfig } from "./supabase/admin.ts";
 import { SUPABASE_URL } from "./supabase/config.ts";
 
@@ -16,6 +18,8 @@ export interface PdfFiles {
   put(userId: string, docId: string, bytes: Buffer): Promise<void>;
   /** The PDF's bytes; "not_found" if absent. */
   get(userId: string, docId: string): Promise<Buffer>;
+  /** The same bytes as a stream, without holding the whole file in memory; "not_found" etc. before any bytes. */
+  stream(userId: string, docId: string): Promise<ReadableStream<Uint8Array>>;
   /** Idempotent: removing a missing PDF succeeds. */
   remove(userId: string, docId: string): Promise<void>;
 }
@@ -44,6 +48,8 @@ export const localFiles: PdfFiles = {
       }
     }),
   get: (_userId, docId) => local("files.get", docId, () => fs.readFile(pdfPath(docId))),
+  // Opening first makes a missing file fail here (as "not_found"), not mid-response.
+  stream: (_userId, docId) => local("files.stream", docId, async () => Readable.toWeb((await fs.open(pdfPath(docId))).createReadStream()) as ReadableStream<Uint8Array>),
   remove: (_userId, docId) => local("files.remove", docId, () => deleteLocal(docId)),
 };
 
@@ -61,6 +67,7 @@ export function createSupabaseFiles(client?: SupabaseClient): PdfFiles {
   return {
     put: async (userId, docId, bytes) => uploadPdf(key("files.put", userId, docId), bytes, client),
     get: async (userId, docId) => downloadPdf(key("files.get", userId, docId), client),
+    stream: async (userId, docId) => streamPdf(key("files.stream", userId, docId), client),
     remove: async (userId, docId) => deletePdf(key("files.remove", userId, docId), client),
   };
 }
@@ -77,8 +84,8 @@ export function putOutcome(e: unknown): PutOutcome {
   return code === "validation" ? "invalid" : code === "conflict" ? "conflict" : code === "config" || code === "not_found" ? "config" : "ambiguous"; // not_found on upload = missing bucket
 }
 
-/** Same rules as selectRepo: unset or "json" = local folder; "supabase" = Storage; anything else throws. Never falls back. */
-export function selectFiles(store = process.env.DATA_STORE || "json", serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY): PdfFiles {
+/** Same rules as selectRepo: "json" (default outside production only) = local folder; "supabase" = Storage; anything else throws. Never falls back. */
+export function selectFiles(store = process.env.DATA_STORE || defaultStore(), serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY): PdfFiles {
   if (store === "json") return localFiles;
   if (store === "supabase") {
     checkAdminConfig(SUPABASE_URL, serviceKey);

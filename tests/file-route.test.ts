@@ -24,14 +24,14 @@ function add(userId = USER_A): Doc {
   return d;
 }
 
-/** files.get backed by the Supabase adapter over a mock bucket that records every bucket method touched. */
+/** files.stream backed by the Supabase adapter over a mock bucket that records every bucket method touched. */
 function storageBacked(t: TestContext) {
   const m = mockStorage();
   const used: string[] = [];
   const from = m.client.storage.from.bind(m.client.storage);
   const client = { storage: { from: (b: string) => new Proxy(from(b), { get: (o, k) => (used.push(String(k)), Reflect.get(o, k)) }) } } as unknown as SupabaseClient;
   const sb = createSupabaseFiles(client);
-  t.mock.method(files, "get", (u: string, id: string) => sb.get(u, id));
+  t.mock.method(files, "stream", (u: string, id: string) => sb.stream(u, id));
   const logs = t.mock.method(console, "error", () => {});
   return { m, sb, used, logs };
 }
@@ -55,14 +55,25 @@ test("JSON backend: the owner gets the local PDF bytes with the private inline h
   assert.equal(res.headers.get("content-disposition"), 'inline; filename="invoice.pdf"');
   assert.equal(res.headers.get("cache-control"), "private, no-store");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
-  assert.equal(res.headers.get("content-length"), String(SAMPLE.length));
   assert.ok(Buffer.from(await res.arrayBuffer()).equals(SAMPLE));
+});
+
+test("the PDF is streamed, never read whole into memory", async (t) => {
+  const d = add();
+  savePdf(d.id, SAMPLE);
+  const readFile = t.mock.method(fs.promises, "readFile");
+  const get = t.mock.method(files, "get");
+  const res = await GET(d.id);
+  assert.ok(res.body, "a streamed body");
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(SAMPLE));
+  assert.equal(get.mock.callCount(), 0);
+  assert.ok(!readFile.mock.calls.some((c) => String(c.arguments[0]) === pdfPath(d.id)));
 });
 
 test("another user gets 404 even with the document's UUID, and no bytes are fetched", async (t) => {
   const d = add(USER_A);
   savePdf(d.id, SAMPLE);
-  const spy = t.mock.method(files, "get");
+  const spy = t.mock.method(files, "stream");
   signInAs(USER_B);
   assert.equal((await GET(d.id)).status, 404);
   signInAs(null);
@@ -77,7 +88,6 @@ test("Supabase backend: bytes come from Storage under the owner's key, using dow
   used.length = 0;
   const res = await GET(d.id);
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-length"), String(SAMPLE.length));
   assert.ok(Buffer.from(await res.arrayBuffer()).equals(SAMPLE));
   assert.ok(m.objects.has(`${USER_A}/${d.id}.pdf`));
   assert.deepEqual(used, ["download"]); // never getPublicUrl / createSignedUrl(s)
@@ -107,7 +117,7 @@ test("Supabase backend: a temporary Storage failure is a generic 503 with no pro
 
 test("a configuration failure is a generic 500", async (t) => {
   const logs = t.mock.method(console, "error", () => {});
-  t.mock.method(files, "get", async () => { throw new RepoError("config", "files.get"); });
+  t.mock.method(files, "stream", async () => { throw new RepoError("config", "files.stream"); });
   const d = add();
   const res = await GET(d.id);
   assert.equal(res.status, 500);
@@ -117,7 +127,7 @@ test("a configuration failure is a generic 500", async (t) => {
 test("an unexpected error is a generic 500 that leaks neither its message nor a path", async (t) => {
   const logs = t.mock.method(console, "error", () => {});
   const d = add();
-  t.mock.method(files, "get", async () => { throw new Error(`ENOSPC secret key sb_secret_123 ${pdfPath(d.id)}`); });
+  t.mock.method(files, "stream", async () => { throw new Error(`ENOSPC secret key sb_secret_123 ${pdfPath(d.id)}`); });
   const res = await GET(d.id);
   assert.equal(res.status, 500);
   await assertSafe(res, logs);

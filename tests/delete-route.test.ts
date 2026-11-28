@@ -103,9 +103,26 @@ test("a database delete failure removes no PDFs", async (t) => {
   t.mock.method(repo, "deleteDocuments", async () => {
     throw new RepoError("unavailable", "delete_documents");
   });
-  await assert.rejects(del([a.id]), (e) => e instanceof RepoError);
+  const logs = t.mock.method(console, "error", () => {});
+  const res = await del([a.id]);
+  assert.equal(res.status, 503);
+  assertSafe(JSON.stringify(await res.json()));
   assert.equal(remove.mock.callCount(), 0);
   assert.deepEqual(ids(), [a.id]);
+  assert.match(String(logs.mock.calls[0].arguments[0]), /delete_documents failed: unavailable/);
+});
+
+test("a delete aborted as a deadlock victim (40P01) answers 409 try-again and removes no PDFs", async (t) => {
+  const a = add();
+  const { remove } = storageBacked(t);
+  t.mock.method(console, "error", () => {});
+  t.mock.method(repo, "deleteDocuments", async () => { throw Object.assign(new Error("deadlock detected"), { code: "40P01" }); });
+  const res = await del([a.id]);
+  assert.equal(res.status, 409);
+  const body = await res.json();
+  assert.equal(body.retry, true);
+  assert.doesNotMatch(JSON.stringify(body), /deadlock/);
+  assert.equal(remove.mock.callCount(), 0);
 });
 
 test("Storage failures keep the delete successful, don't stop other cleanups, and log only safe fields", async (t) => {

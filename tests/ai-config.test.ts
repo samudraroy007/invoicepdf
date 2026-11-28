@@ -27,17 +27,16 @@ function project(files: Record<string, string>) {
 }
 
 test("development ignores inherited AI variables and reads only the project's env files", () => {
-  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", ANTHROPIC_MODEL: "auto", GEMINI_API_KEY: "inherited" });
+  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", GEMINI_API_KEY: "inherited", GEMINI_MODEL: "auto" });
   project({});
-  assert.equal(aiConfig().anthropicKey, undefined);
-  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
   assert.equal(aiConfig().geminiKey, undefined);
+  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
   assert.equal(activeExtractor(), "heuristic");
 
-  project({ ".env": "ANTHROPIC_MODEL=from-env\n", ".env.local": "ANTHROPIC_API_KEY=project-key\n" });
-  assert.equal(aiConfig().anthropicKey, "project-key");
-  assert.equal(aiConfig().anthropicModel, "from-env");
-  assert.equal(activeExtractor(), "heuristic", "an Anthropic key alone never turns on paid extraction");
+  project({ ".env": "GEMINI_MODEL=from-env\n", ".env.local": "GEMINI_API_KEY=project-key\n" });
+  assert.equal(aiConfig().geminiKey, "project-key");
+  assert.equal(aiConfig().geminiModel, "from-env");
+  assert.ok(!("anthropicKey" in aiConfig()), "no Anthropic setting is read at all");
 });
 
 test("provider priority: Gemini, then OpenRouter, then heuristics; Anthropic is never selected", () => {
@@ -56,11 +55,27 @@ test("provider priority: Gemini, then OpenRouter, then heuristics; Anthropic is 
 
 test("production uses the host environment", () => {
   process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "ai-config-")));
-  fs.writeFileSync(".env.local", "ANTHROPIC_API_KEY=ignored\n");
-  Object.assign(process.env, { NODE_ENV: "production", ANTHROPIC_API_KEY: "host-key" });
-  delete process.env.ANTHROPIC_MODEL;
-  assert.equal(aiConfig().anthropicKey, "host-key");
-  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
+  fs.writeFileSync(".env.local", "GEMINI_API_KEY=ignored\n");
+  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "host-key" });
+  delete process.env.GEMINI_MODEL;
+  assert.equal(aiConfig().geminiKey, "host-key");
+  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
+});
+
+test("a Gemini timeout is a transient, user-safe error and moves on to the fallback", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
+  const hosts: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    hosts.push(new URL(url).host);
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  }) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error & { transient?: boolean }) => e.transient === true && /took too long/.test(e.message));
+  assert.deepEqual(hosts, ["generativelanguage.googleapis.com", "openrouter.ai"], "one Gemini attempt, then the fallback; no retry loop");
+
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  hosts.length = 0;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => /took too long/.test(e.message));
+  assert.deepEqual(hosts, ["generativelanguage.googleapis.com"], "a timeout is not retried");
 });
 
 test("Gemini request sends the PDF with the invoice schema, unstored, and parses the reply", async () => {

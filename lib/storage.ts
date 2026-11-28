@@ -57,6 +57,14 @@ export const downloadPdf = (key: string, client?: SupabaseClient) =>
     return Buffer.from(await data!.arrayBuffer());
   }, client);
 
+/** The PDF as a stream, for the preview/download route; errors ("not_found" etc.) are raised before any bytes flow. */
+export const streamPdf = (key: string, client?: SupabaseClient) =>
+  run("storage.download", key, async (b) => {
+    const { data, error } = await b.download(key).asStream();
+    check(error);
+    return data as ReadableStream<Uint8Array>;
+  }, client);
+
 /** Removes the PDF. Idempotent: deleting a missing object succeeds. */
 export const deletePdf = (key: string, client?: SupabaseClient) =>
   run("storage.delete", key, async (b) => check((await b.remove([key])).error), client);

@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
-const SUPABASE_STANDIN = `
+export const SUPABASE_STANDIN = `
   create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
   grant usage on schema public to anon, authenticated;
   alter default privileges in schema public grant all on functions to anon, authenticated, service_role;

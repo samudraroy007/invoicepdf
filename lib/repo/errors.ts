@@ -1,7 +1,7 @@
 // Safe repository errors: a fixed category and a fixed message, so database text (messages, details, hints, SQL)
 // and document contents can never reach a response or a log through them.
 
-export type RepoErrorCode = "config" | "not_found" | "conflict" | "validation" | "unavailable";
+export type RepoErrorCode = "config" | "not_found" | "conflict" | "validation" | "unavailable" | "lease_lost";
 
 const MESSAGES: Record<RepoErrorCode, string> = {
   config: "Storage is not configured correctly.",
@@ -9,6 +9,7 @@ const MESSAGES: Record<RepoErrorCode, string> = {
   conflict: "The record was changed or already exists. Reload and try again.",
   validation: "The data could not be saved because it is invalid.",
   unavailable: "Storage is temporarily unavailable. Try again shortly.",
+  lease_lost: "This extraction job is no longer held by this worker.",
 };
 
 export class RepoError extends Error {
