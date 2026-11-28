@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The tracer follows path.join(process.cwd(), "data") into the local store; keep private files out of every route's
+  // server trace (and so out of standalone / Netlify output). Keys match with `contains`, so "*" is every route.
+  outputFileTracingExcludes: { "*": ["./data/**", "./backups/**", "./**/.env*"] },
   // The dashboard moved under /app; keep old bookmarks working.
   redirects() {
     return [

@@ -7,6 +7,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { before, beforeEach, test, type TestContext } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import * as docsRoute from "../app/api/documents/route.ts";
@@ -614,6 +616,89 @@ test("a heartbeat that reports the lease lost stops extraction before anything i
   const j = await jobOf(d.id);
   assert.equal(j.status, "running");
   assert.match(j.locked_by!, /^worker-/);
+});
+
+// ---------- lease loss during an in-flight provider call ----------
+
+const GEMINI = "generativelanguage.googleapis.com";
+const geminiOk = () => Response.json({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-1", total: 10 }) }] }] });
+/** Never answers; rejects only when the request is aborted, like a real fetch. */
+const inFlight = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+/** Gemini becomes the active extractor (a throwaway .env.local) and every request goes to `reply`; no network. */
+function gemini(t: TestContext, reply: (signal: AbortSignal, n: number) => Promise<Response>) {
+  const cwd = process.cwd();
+  const extractor = process.env.EXTRACTOR;
+  const realFetch = globalThis.fetch;
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "gem-")));
+  fs.writeFileSync(".env.local", "GEMINI_API_KEY=g-test-key\n");
+  delete process.env.EXTRACTOR;
+  const calls: AbortSignal[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    assert.equal(new URL(url).host, GEMINI);
+    calls.push(init.signal!);
+    return reply(init.signal!, calls.length);
+  }) as typeof fetch;
+  t.after(() => {
+    process.chdir(cwd);
+    process.env.EXTRACTOR = extractor;
+    globalThis.fetch = realFetch;
+  });
+  return calls;
+}
+// The database refuses leases under 30 s, so it gets 30 s while the worker is told `leaseSeconds` (2 s or 1 s): the
+// worker's local deadline then fires within the test, and the tests check its timing against the lease it was told.
+const dbLease = (q: JobQueue): JobQueue => ({ ...q, claim: (w) => q.claim(w, 30), renew: (l) => q.renew(l, 30) });
+
+test("renewals that keep failing: the worker aborts its in-flight provider call before another worker could reclaim the job", async (t) => {
+  const d = await queued();
+  let abortedAfter = -1;
+  const t0 = performance.now();
+  const calls = gemini(t, (signal, n) => {
+    if (n > 1) return Promise.resolve(geminiOk());
+    signal.addEventListener("abort", () => (abortedAfter = performance.now() - t0));
+    return inFlight(signal);
+  });
+  let renewCalls = 0;
+  // The database is unreachable from this worker: no renewal ever says "lost", it just fails.
+  const unreachable: JobQueue = { ...dbLease(queue), renew: async () => { renewCalls++; throw new RepoError("unavailable", "renew_extraction_lease"); } };
+  const r = await runWorker(unreachable, { heartbeatMs: 20, leaseSeconds: 2 }); // local deadline 1.6 s
+  assert.deepEqual(r.outcomes, ["lease_lost"]);
+  assert.ok(abortedAfter >= 1500 && abortedAfter < 2000, `aborted ${abortedAfter} ms after the claim was sent: at 80% of the 2 s lease, before it ends`);
+  assert.ok(renewCalls > 0);
+  assert.equal(calls.length, 1, "no retry or fallback started");
+  assert.ok(calls[0].aborted, "the in-flight provider request was aborted");
+  assert.deepEqual([(await jobOf(d.id)).status, (await docRow(d.id)).status, await invoiceCount(d.id)], ["running", "processing", 0]);
+
+  // Only once the lease expires does another worker claim it and make the job's second provider call.
+  assert.equal((await runWorker(queue)).claimed, 0, "still leased");
+  await expire((await jobOf(d.id)).id);
+  assert.deepEqual((await runWorker(queue)).outcomes, ["completed"]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual([(await jobOf(d.id)).status, (await jobOf(d.id)).attempts], ["succeeded", 2]);
+});
+
+test("past MAX_JOB_MS the worker stops renewing and aborts its in-flight provider call before its lease runs out", async (t) => {
+  const d = await queued();
+  const calls = gemini(t, inFlight);
+  let renewCalls = 0;
+  const spy: JobQueue = { ...dbLease(queue), renew: async (l, s) => (renewCalls++, queue.renew(l, s)) };
+  const t0 = performance.now();
+  const r = await runWorker(spy, { heartbeatMs: 20, leaseSeconds: 2, maxJobMs: 0 });
+  const ms = performance.now() - t0;
+  assert.deepEqual(r.outcomes, ["lease_lost"]);
+  assert.equal(renewCalls, 0);
+  assert.deepEqual([calls.length, calls[0].aborted], [1, true]);
+  assert.ok(ms >= 1500 && ms < 2000, `${ms} ms`);
+  assert.equal((await jobOf(d.id)).status, "running", "nothing recorded: the lease runs out and the job is reclaimed");
+});
+
+test("successful renewals keep moving the local lease deadline: a provider call longer than the lease completes", async (t) => {
+  const d = await queued();
+  const calls = gemini(t, async () => (await sleep(1500), geminiOk()));
+  const r = await runWorker(dbLease(queue), { heartbeatMs: 20, leaseSeconds: 1 }); // local deadline 0.8 s, renewed every 20 ms
+  assert.deepEqual(r.outcomes, ["completed"]);
+  assert.deepEqual([calls.length, calls[0].aborted], [1, false]);
+  assert.equal((await docRow(d.id)).status, "needs_review");
 });
 
 test("extractAndSave with an aborted signal stops and throws the abort reason", async () => {

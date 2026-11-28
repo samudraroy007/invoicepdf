@@ -1,5 +1,9 @@
 // Durable extraction worker core. Hosting-neutral: any trusted runtime (an HTTP trigger, a background function, a
 // long-running process) calls runWorker(queue, options) repeatedly; the Postgres queue is the source of truth.
+// Outside Next.js, load this module (and bundle any standalone worker function) with the "react-server" export
+// condition (`node --conditions=react-server`, esbuild `conditions: ["react-server"]`): that resolves "server-only" to
+// its no-op build exactly as Next does for server code, while every client bundle still gets the throwing one.
+// No Next.js module is in this file's import graph (tests/standalone-worker.test.ts).
 //
 // Timing (the code's upper limits in lib/extract.ts, not measurements; PDF parsing is extra). Gemini: 120 s per attempt.
 //   No OpenRouter key (production default, OPENROUTER_ALLOW_CUSTOMER_DATA=false): up to 3 attempts on 429/5xx with
@@ -9,13 +13,16 @@
 //   LEASE_SECONDS 150   longer than one whole Gemini attempt, so even a heartbeat stalled for a full provider call
 //                       doesn't expire the lease; 5 heartbeats fit in it.
 //   HEARTBEAT_MS 30 s   renews while extraction runs; a crashed worker's job is reclaimable at most 150 s later.
-//   MAX_JOB_MS 10 min   above the 384 s limit plus parsing. Past it the worker stops renewing, so a hung
-//                       job's lease runs out and another worker takes it (that counts as an attempt).
+//   LEASE_SAFETY 20%    with no successful renewal for 120 s (80% of the lease, timed from when the claim or last
+//                       renewal was sent) the worker cancels its own job, aborting any in-flight provider fetch,
+//                       30 s before another worker could reclaim it. Three missed beats in a row are tolerated.
+//   MAX_JOB_MS 10 min   above the 384 s limit plus parsing. Past it the worker stops renewing, so it cancels itself at
+//                       that local deadline, then the lease runs out and another worker takes it (counts as an attempt).
 //   Retries             only 429, 5xx and temporary storage/database errors; 60 s then 120 s; max_attempts (3,
 //                       the table default) counts every claim, crash recoveries included.
 import "server-only";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import type { Job, JobQueue } from "./jobs.ts";
+import { randomUUID } from "node:crypto";
+import type { Job, JobQueue } from "./queue.ts";
 import { extractAndSave, friendly, logSafe } from "./pipeline.ts";
 import { RepoError } from "./repo/errors.ts";
 import type { Lease } from "./repo/index.ts";
@@ -23,6 +30,8 @@ import type { Lease } from "./repo/index.ts";
 export const LEASE_SECONDS = 150;
 export const HEARTBEAT_MS = 30_000;
 export const MAX_JOB_MS = 10 * 60_000;
+/** Share of the lease kept back: the worker cancels itself at 80% of it (120 s of 150) if no renewal succeeded. */
+export const LEASE_SAFETY = 0.2;
 const RETRY_BASE_SECONDS = 60;
 
 export type WorkerOptions = {
@@ -62,14 +71,15 @@ export async function runWorker(queue: JobQueue, o: WorkerOptions = {}) {
   // least maxJobMs always admits the first job (re-reading the clock there would let a millisecond veto it).
   const roomForAnotherJob = () => budgetMs - (outcomes.length ? now() - start : 0) >= maxJobMs;
   while (outcomes.length < maxJobs && !o.signal?.aborted && roomForAnotherJob()) {
+    const sent = performance.now(); // the database starts the lease after this, so a local deadline from here is early
     const job = await queue.claim(worker, leaseSeconds);
     if (!job) break;
-    outcomes.push(await runJob(queue, job, worker, { ...o, leaseSeconds, maxJobMs }));
+    outcomes.push(await runJob(queue, job, worker, sent, { ...o, leaseSeconds, maxJobMs }));
   }
   return { worker, claimed: outcomes.length, outcomes };
 }
 
-async function runJob(queue: JobQueue, job: Job, worker: string, o: WorkerOptions & { leaseSeconds: number; maxJobMs: number }): Promise<JobOutcome> {
+async function runJob(queue: JobQueue, job: Job, worker: string, claimSent: number, o: WorkerOptions & { leaseSeconds: number; maxJobMs: number }): Promise<JobOutcome> {
   const lease: Lease = { jobId: job.id, worker, attempt: job.attempts, documentId: job.documentId };
   const ids = { jobId: job.id, documentId: job.documentId, attempt: job.attempts }; // ids only: never contents, URLs or keys
   const started = Date.now();
@@ -77,23 +87,40 @@ async function runJob(queue: JobQueue, job: Job, worker: string, o: WorkerOption
 
   let lost = false;
   let renewing = false;
-  // Lease lost: stop the extraction at its next step (no new provider call or fallback starts; one already sent may
-  // still finish on the provider's side). The fenced save would reject the result anyway.
+  // Lease lost: stop the extraction at once. The in-flight provider fetch is aborted on our side and no new provider
+  // call, retry or fallback starts (one already sent may still finish, and be billed, on the provider's side). The
+  // fenced save would reject the result anyway.
   const cancel = new AbortController();
+  const lose = (event: string, op: string) => {
+    if (lost) return;
+    lost = true;
+    cancel.abort(new RepoError("lease_lost", op));
+    log(event, ids);
+  };
+  // Local lease deadline: a renewal that keeps failing (database unreachable from here, a stalled heartbeat) or the
+  // MAX_JOB_MS stop never reports "lost", so without this the worker would run on past its lease while another worker
+  // reclaims the job: two provider calls for one job, and more than two in flight overall. It fires LEASE_SAFETY
+  // before the earliest moment the database could let another claim in (measured from when the claim or renewal
+  // was sent, on this process's monotonic clock).
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  const holdUntil = (sent: number) => {
+    clearTimeout(expiry);
+    expiry = setTimeout(() => lose("lease_expired", "local_lease_deadline"), sent + o.leaseSeconds * 1000 * (1 - LEASE_SAFETY) - performance.now());
+    expiry.unref?.();
+  };
+  holdUntil(claimSent);
   const beat = setInterval(async () => {
     if (lost || renewing) return;
     if (Date.now() - started > o.maxJobMs) {
-      clearInterval(beat); // let the lease run out: a hung job is recovered elsewhere
+      clearInterval(beat); // stop renewing: the local deadline then cancels the job before its lease runs out
       log("deadline_exceeded", ids);
       return;
     }
     renewing = true;
     try {
-      if (!(await queue.renew(lease, o.leaseSeconds))) {
-        lost = true;
-        cancel.abort(new RepoError("lease_lost", "renew_extraction_lease"));
-        log("lease_lost", ids);
-      }
+      const sent = performance.now();
+      if (!(await queue.renew(lease, o.leaseSeconds))) lose("lease_lost", "renew_extraction_lease");
+      else if (!lost) holdUntil(sent);
     } catch (e) {
       log("renew_failed", { ...ids, error: logSafe(e) }); // transient: the next beat tries again
     } finally {
@@ -123,12 +150,8 @@ async function runJob(queue: JobQueue, job: Job, worker: string, o: WorkerOption
     }
   } finally {
     clearInterval(beat);
+    clearTimeout(expiry);
   }
 }
 
-/** True only for "Bearer <EXTRACTION_WORKER_SECRET>"; constant-time, and false whenever the secret is unset or short. */
-export function workerAuthorized(header: string | null, secret = process.env.EXTRACTION_WORKER_SECRET): boolean {
-  if (!secret || secret.length < 32 || !header?.startsWith("Bearer ")) return false;
-  const digest = (s: string) => createHash("sha256").update(s).digest(); // equal lengths for timingSafeEqual
-  return timingSafeEqual(digest(header.slice(7)), digest(secret));
-}
+export { workerAuthorized } from "./dispatch.ts"; // moved there so the Netlify entry can check it before loading this module

@@ -31,7 +31,7 @@ export function productionConfigProblems(s: Settings = current()): string[] {
 }
 
 /** https, or http on localhost for a local production run (`next start`). */
-function isHttpsUrl(v?: string) {
+export function isHttpsUrl(v?: string) {
   try {
     const u = new URL(v ?? "");
     return u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname));
@@ -47,4 +47,14 @@ export function assertProductionConfig() {
   if (problems.length) throw new Error(`Production configuration is incomplete:\n- ${problems.join("\n- ")}`);
   if (process.env.OPENROUTER_ALLOW_CUSTOMER_DATA === "true")
     console.warn("[config] OPENROUTER_ALLOW_CUSTOMER_DATA=true: customer invoices may be sent to a free model that can log and train on them.");
+}
+
+/**
+ * productionConfigProblems plus what the Netlify worker and dispatcher need. They run outside Next.js, where
+ * instrumentation.ts never runs, so each checks this itself on every invocation. Names variables, never values.
+ */
+export function workerConfigProblems(s: Settings = current()): string[] {
+  const problems = productionConfigProblems(s);
+  if (s.dataStore !== "supabase") problems.push('DATA_STORE must be "supabase": extraction workers run only on the durable queue.');
+  return problems;
 }

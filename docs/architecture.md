@@ -8,7 +8,7 @@ Status as of Stage 1. Stack: Vercel · Supabase (Postgres, Auth, private Storage
 | 2 Database | SQL prepared in `supabase/migrations/`, **not applied** |
 | 3 Auth | Not started |
 | 4 Data migration | Plan below, not started |
-| 5 Background jobs | Queue, claim function (fair between customers) and worker built (`20261128000000`, `lib/worker.ts`); migration **not applied** to Supabase; no scheduler chosen |
+| 5 Background jobs | Queue, claim function (fair between customers) and worker built (`20261128000000`, `lib/worker.ts`); migration **not applied** to Supabase; Netlify background worker + 5-min scheduled dispatcher built and tested locally only, not deployed (`docs/netlify.md`) |
 | 6 Security | Partly in schema (RLS, private bucket, limits); rest below |
 | Billing | Schema only. No Razorpay code, no live payments |
 
