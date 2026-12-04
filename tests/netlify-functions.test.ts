@@ -50,7 +50,7 @@ before(async () => {
   await db.query("insert into auth.users (id) values ($1), ($2)", [USER_A, USER_B]);
 });
 beforeEach(async () => {
-  await db.exec("delete from public.documents;");
+  await db.exec("delete from public.documents; delete from public.provider_cooldowns;");
   signInAs(USER_A);
   Object.assign(process.env, { EXTRACTION_WORKER_SECRET: SECRET, DATA_STORE: "supabase", SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test", NEXT_PUBLIC_SITE_URL: SITE });
   [dbCalls, loads, clock, runClock, lastOptions, triggered] = [0, 0, [0], undefined, undefined, []];

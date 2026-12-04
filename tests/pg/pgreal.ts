@@ -78,14 +78,16 @@ export async function reset(client: Client) {
 }
 
 /** Applies every file in supabase/migrations in order, each in its own transaction, on this one connection. */
-export async function migrate(client: Client) {
+export async function migrate(client: Client, upTo?: string) {
   if (!verified.has(client)) throw new Error("migrate refused: not a connection opened by connect()");
   await verify(client);
-  for (const f of fs.readdirSync("supabase/migrations").filter((x) => x.endsWith(".sql")).sort()) {
-    await client.query("begin");
+  for (const f of fs.readdirSync("supabase/migrations").filter((x) => x.endsWith(".sql") && (!upTo || x < upTo)).sort()) {
+    const sql = fs.readFileSync(`supabase/migrations/${f}`, "utf8");
+    const own = /^begin;/im.test(sql); // a file with its own BEGIN/COMMIT is run as the SQL Editor would run it
+    if (!own) await client.query("begin");
     try {
-      await client.query(fs.readFileSync(`supabase/migrations/${f}`, "utf8"));
-      await client.query("commit");
+      await client.query(sql);
+      if (!own) await client.query("commit");
     } catch (e) {
       await client.query("rollback").catch(() => {});
       throw new Error(`migration ${f} failed: ${(e as Error).message}`);

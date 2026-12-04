@@ -33,6 +33,9 @@ export const MAX_JOB_MS = 10 * 60_000;
 /** Share of the lease kept back: the worker cancels itself at 80% of it (120 s of 150) if no renewal succeeded. */
 export const LEASE_SAFETY = 0.2;
 const RETRY_BASE_SECONDS = 60;
+/** Cooldown when the provider rate-limits us without saying when to retry. A pause length, not a provider quota. */
+export const DEFAULT_COOLDOWN_SECONDS = 60;
+const MAX_COOLDOWN_SECONDS = 3600;
 
 export type WorkerOptions = {
   /** Stop claiming new jobs once aborted (the current job runs on; its lease protects it). */
@@ -47,7 +50,7 @@ export type WorkerOptions = {
   /** Monotonic millisecond clock for the budget; tests inject a fake one. Default performance.now. */
   now?: () => number;
 };
-export type JobOutcome = "completed" | "retrying" | "failed" | "lease_lost" | "unrecorded";
+export type JobOutcome = "completed" | "retrying" | "failed" | "lease_lost" | "unrecorded" | "rate_limited";
 
 /** Worth another attempt later: rate limits, provider outages, temporary storage/database failures. Never timeouts. */
 export function retryable(e: unknown): boolean {
@@ -56,6 +59,14 @@ export function retryable(e: unknown): boolean {
   const status = (e as { status?: unknown } | null)?.status;
   return typeof status === "number" && (status === 429 || (status >= 500 && status <= 599));
 }
+
+/** The AI provider answered 429 (a RepoError never carries a provider status). */
+export const isRateLimit = (e: unknown) => !(e instanceof RepoError) && (e as { status?: unknown } | null)?.status === 429;
+/** The provider's own Retry-After when it sent one (extract.ts), else the default; kept within what the database accepts. */
+const cooldownFor = (e: unknown) => {
+  const s = Math.ceil(Number((e as { retryAfterSeconds?: unknown }).retryAfterSeconds));
+  return Number.isFinite(s) && s > 0 ? Math.min(s, MAX_COOLDOWN_SECONDS) : DEFAULT_COOLDOWN_SECONDS;
+};
 
 export const retryDelaySeconds = (attempt: number) => RETRY_BASE_SECONDS * 2 ** Math.max(0, attempt - 1);
 
@@ -74,7 +85,9 @@ export async function runWorker(queue: JobQueue, o: WorkerOptions = {}) {
     const sent = performance.now(); // the database starts the lease after this, so a local deadline from here is early
     const job = await queue.claim(worker, leaseSeconds);
     if (!job) break;
-    outcomes.push(await runJob(queue, job, worker, sent, { ...o, leaseSeconds, maxJobMs }));
+    const outcome = await runJob(queue, job, worker, sent, { ...o, leaseSeconds, maxJobMs });
+    outcomes.push(outcome);
+    if (outcome === "rate_limited") break; // claims are paused for everyone: don't keep asking, and never re-lease this job here
   }
   return { worker, claimed: outcomes.length, outcomes };
 }
@@ -140,6 +153,12 @@ async function runJob(queue: JobQueue, job: Job, worker: string, claimSent: numb
     }
     const retry = retryable(e);
     try {
+      if (isRateLimit(e)) {
+        const cooldownSeconds = cooldownFor(e);
+        const outcome = await queue.rateLimit(lease, { cooldownSeconds, lastError: logSafe(e), message: friendly(e as Error) });
+        log(outcome === "rate_limited" ? "rate_limited" : outcome === "lease_lost" ? "result_discarded" : "rate_limit_gave_up", { ...ids, cooldownSeconds, outcome });
+        return outcome;
+      }
       const outcome = await queue.fail(lease, { retry, delaySeconds: retryDelaySeconds(job.attempts), lastError: logSafe(e), message: friendly(e as Error) });
       log(outcome === "retrying" ? "retry_scheduled" : outcome === "failed" ? "failed" : "result_discarded", { ...ids, error: logSafe(e), retry });
       return outcome;

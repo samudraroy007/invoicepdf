@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export function mockStorage() {
   const objects = new Map<string, { bytes: Buffer; contentType?: string }>();
-  const calls: { buckets: string[]; upserts: unknown[] } = { buckets: [], upserts: [] };
+  const calls: { buckets: string[]; upserts: unknown[]; signed: string[] } = { buckets: [], upserts: [], signed: [] };
   const state: { fail?: unknown } = {};
   const take = () => {
     const f = state.fail;
@@ -33,6 +33,17 @@ export function mockStorage() {
               return { data: new Blob([new Uint8Array(o.bytes)]), error: null };
             })();
             return Object.assign(result, { asStream: () => result.then((r) => (r.data ? { data: r.data.stream(), error: null } : r)) });
+          },
+          // Direct uploads: a signed upload URL for exactly one key, and the stored object's size.
+          async createSignedUploadUrl(key: string) {
+            const error = take();
+            if (error) return { data: null, error };
+            calls.signed.push(key);
+            return { data: { signedUrl: `https://test.supabase.invalid/storage/v1/object/upload/sign/${bucket}/${key}?token=t0k3n`, token: "t0k3n", path: key }, error: null };
+          },
+          async info(key: string) {
+            const o = objects.get(key);
+            return o ? { data: { size: o.bytes.length }, error: null } : { data: null, error: { status: 400, message: "Object not found" } };
           },
           async remove(keys: string[]) {
             const error = take();

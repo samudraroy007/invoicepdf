@@ -9,6 +9,7 @@
 // resets and migrates phaseb_test (this is the only place reset() is called).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import type { Client } from "pg";
 import { docToRows } from "../../lib/repo/mappers.ts";
@@ -129,6 +130,15 @@ const stamps = (id: string) => one<{ last: string | null; started: string | null
           to_char(started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') as started, attempts
      from public.extraction_jobs where id = $1`, [id]);
 
+/** enqueue with limits (null = not enforced); resolves to the job id, or the SQLSTATE the database refused with. */
+const enqueueLimited = (w: Conn, doc: string, user: string, maxQueued: number | null, maxPages: number | null = null) =>
+  asService<{ id: string | null }>(w.c, "select public.enqueue_extraction_job($1, $2, $3, $4) as id", [user, doc, maxQueued, maxPages])
+    .then((r) => r.rows[0].id ?? "none", (e: { code?: string }) => e.code ?? "error");
+const rateLimit = async (w: Conn, job: string, worker: string, attempt: number, seconds = 60) =>
+  (await asService<{ r: string }>(w.c, "select public.rate_limit_extraction_job($1, $2, $3, $4, 'HTTP 429', 'Rate limited.') as r", [job, worker, attempt, seconds])).rows[0].r;
+const cooldown = () => one<{ wait: number }>("select extract(epoch from until - now())::float as wait from public.provider_cooldowns where provider = 'extraction'");
+const usageRows = (user = USER_A) => rows<{ job_id: string | null; pages: number; document_id: string | null }>("select job_id, pages, document_id from public.usage_records where user_id = $1", [user]);
+
 describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !enabled, timeout: 300_000 }, () => {
   before(async () => {
     try {
@@ -142,7 +152,7 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
       throw e;
     }
   });
-  beforeEach(() => admin.c.query("delete from public.documents"));
+  beforeEach(() => admin.c.query("delete from public.documents; delete from public.provider_cooldowns; delete from public.usage_records"));
   afterEach(async () => {
     // Free anything still holding or waiting on a lock, then close every connection this test opened.
     await admin.c.query("select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'phaseb-test' and datname = 'phaseb_test' and pid <> pg_backend_pid()");
@@ -376,7 +386,8 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
   test("9. privileges: browser roles can't use the queue; service_role can, with exactly its grants", { timeout: 60_000 }, async () => {
     const w = await open();
     const FUNCTIONS = [
-      "public.enqueue_extraction_job(uuid, uuid)",
+      "public.enqueue_extraction_job(uuid, uuid, int, int)",
+      "public.rate_limit_extraction_job(uuid, text, int, int, text, text)",
       "public.claim_extraction_job(text, text, int)",
       "public.renew_extraction_lease(uuid, text, int, int)",
       "public.fail_extraction_job(uuid, text, int, boolean, int, text, text)",
@@ -627,5 +638,344 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
     const idx = (await rows<{ indexname: string }>("select indexname from pg_indexes where tablename = 'extraction_jobs'")).map((r) => r.indexname);
     for (const name of ["extraction_jobs_user_due_idx", "extraction_jobs_user_claimed_idx", "extraction_jobs_lease_idx"]) assert.ok(idx.includes(name), name);
     for (const name of ["extraction_jobs_queued_idx", "extraction_jobs_user_started_idx"]) assert.ok(!idx.includes(name), `${name} is gone`);
+  });
+  // 21 --------------------------------------------------------------------------------------------------------------
+  test("21. queue limit: eight connections enqueueing at once for one customer never exceed it; others are unaffected", { timeout: 60_000 }, async () => {
+    const ws = await Promise.all(Array.from({ length: 8 }, open));
+    const docs = await Promise.all(ws.map(() => addDoc()));
+    const got = await Promise.all(ws.map((w, i) => enqueueLimited(w, docs[i], USER_A, 3)));
+    assert.equal(got.filter((g) => g.length === 36).length, 3, "exactly the limit got a job");
+    assert.deepEqual(got.filter((g) => g.length !== 36), Array(5).fill("QF001"));
+    assert.equal((await one<{ n: number }>("select count(*)::int as n from public.extraction_jobs where user_id = $1", [USER_A])).n, 3);
+    const other = await addDoc("queued", USER_B);
+    assert.equal((await enqueueLimited(ws[0], other, USER_B, 3)).length, 36, "another customer has their own allowance");
+    const again = await jobOf(docs[got.findIndex((g) => g.length === 36)]);
+    assert.equal(await enqueueLimited(ws[1], docs[got.findIndex((g) => g.length === 36)], USER_A, 3), again.id, "re-enqueueing a live document is idempotent, not refused");
+    assert.equal(await enqueueLimited(ws[2], await addDoc(), USER_A, null), (await one<{ id: string }>("select id from public.extraction_jobs where user_id = $1 and document_id <> all($2)", [USER_A, docs])).id ?? "x", "no limit passed: not enforced");
+  });
+
+  // 22 --------------------------------------------------------------------------------------------------------------
+  test("22. monthly page limit: concurrent uploads can't pass together; recorded usage and pending pages both count", { timeout: 60_000 }, async () => {
+    const ws = await Promise.all(Array.from({ length: 6 }, open));
+    const docs: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      docs.push(await addDoc());
+      await admin.c.query("update public.documents set pages = 2 where id = $1", [docs[i]]);
+    }
+    const got = await Promise.all(ws.map((w, i) => enqueueLimited(w, docs[i], USER_A, null, 5)));
+    assert.equal(got.filter((g) => g.length === 36).length, 2, "2 + 2 pages fit in 5, a third document would make 6");
+    assert.deepEqual(got.filter((g) => g.length !== 36), Array(4).fill("QP001"));
+    // Recorded usage counts too: finish one job (usage 2 pages), the pending 2 pages stay counted, so 4 of 5 are used.
+    const first = (await claim(ws[0], "wu"))!;
+    const version = (await docOf(first.document_id)).version;
+    assert.equal((await complete(ws[0], { job: first.id, doc: first.document_id, version, worker: "wu", attempt: 1 })).outcome, "saved");
+    assert.deepEqual((await usageRows()).map((u) => u.pages), [2]);
+    const refused = docs.filter((_, i) => got[i] === "QP001");
+    assert.equal(await enqueueLimited(ws[1], refused[0], USER_A, null, 5), "QP001", "2 recorded + 2 pending + 2 new = 6 > 5");
+    assert.equal((await enqueueLimited(ws[1], refused[0], USER_A, null, 6)).length, 36, "exactly at the limit is allowed");
+    // Last month's usage doesn't count against this month: 4 pending + 2 new fits 6, though 2 recorded + 4 + 2 would not.
+    await admin.c.query("update public.usage_records set period_start = (date_trunc('month', now() at time zone 'utc') - interval '1 month')::date");
+    assert.equal((await enqueueLimited(ws[2], refused[1], USER_A, null, 6)).length, 36);
+  });
+
+  // 23 ---------------------------------------------------------------------------------------------------------------
+  test("23. a provider rate limit pauses every claim on every connection, costs no attempt, and recovers by itself", { timeout: 60_000 }, async () => {
+    const [w1, w2, w3] = await Promise.all([open(), open(), open()]);
+    const a = await feed(w1, USER_A, 2), b = await feed(w1, USER_B, 1);
+    const job = (await claim(w1, "w1"))!;
+    assert.equal(job.attempts, 1);
+    assert.equal(await rateLimit(w1, job.id, "w1", 1, 30), "rate_limited");
+    const j = await one<{ status: string; attempts: number; rate_limit_hits: number; locked_by: string | null; wait: number }>(
+      "select status, attempts, rate_limit_hits, locked_by, extract(epoch from run_after - now())::float as wait from public.extraction_jobs where id = $1", [job.id]);
+    assert.deepEqual([j.status, j.attempts, j.rate_limit_hits, j.locked_by], ["queued", 0, 1, null], "attempt given back");
+    assert.ok(j.wait > 25 && j.wait <= 30, `due again when the cooldown ends (${j.wait})`);
+    const cd = await cooldown();
+    assert.ok(cd.wait > 25 && cd.wait <= 30, `cooldown ends in ~30 s (${cd.wait})`);
+    assert.equal((await docOf(job.document_id)).status, "queued");
+    assert.equal(await active(), 0, "no worker slot is held while waiting");
+    const cooled = await Promise.all([w1, w2, w3].map((w, i) => claim(w, `c${i}`)));
+    assert.deepEqual(cooled, [null, null, null], "other customers' due jobs wait too: the provider is the bottleneck");
+    const states = await rows<{ status: string; attempts: number; rate_limit_hits: number }>("select status, attempts, rate_limit_hits from public.extraction_jobs order by rate_limit_hits desc");
+    assert.deepEqual(states.map((s) => [s.status, s.attempts, s.rate_limit_hits]), [["queued", 0, 1], ["queued", 0, 0], ["queued", 0, 0]], "nothing was leased or consumed");
+    for (const d of [...a.docs, ...b.docs]) assert.equal((await docOf(d)).status, "queued");
+
+    await admin.c.query("update public.provider_cooldowns set until = now() - interval '1 second'");
+    await admin.c.query("update public.extraction_jobs set run_after = now() where id = $1", [job.id]);
+    const after = (await Promise.all([w1, w2, w3].map((w, i) => claim(w, `d${i}`)))).filter((x): x is Job => !!x);
+    assert.equal(after.length, 2, "claims resume, still capped at two");
+    assert.equal(new Set(after.map((x) => x.id)).size, 2);
+    assert.deepEqual(after.map((x) => x.attempts), [1, 1], "the rate-limited job was claimed as attempt 1 again, not 2");
+    assert.equal(await active(), 2);
+    assert.equal((await one<{ n: number }>("select count(*)::int as n from public.extraction_jobs where status = 'queued'")).n, 1, "the third job still waits for a free slot");
+  });
+
+  // 24 ---------------------------------------------------------------------------------------------------------------
+  test("24. rate limits are fenced: a stale worker changes nothing; the real one requeues and records the cooldown", { timeout: 60_000 }, async () => {
+    const [w1, w2] = await Promise.all([open(), open()]);
+    const { doc, job } = await claimed(w1, "w1");
+    assert.equal(await rateLimit(w2, job.id, "other", 1), "lease_lost", "wrong worker");
+    assert.equal(await rateLimit(w2, job.id, "w1", 2), "lease_lost", "wrong attempt");
+    assert.equal((await rows("select * from public.provider_cooldowns")).length, 0, "a fenced-out call records no cooldown");
+    const untouched = await one<{ status: string; attempts: number; rate_limit_hits: number; locked_by: string }>("select status, attempts, rate_limit_hits, locked_by from public.extraction_jobs where id = $1", [job.id]);
+    assert.deepEqual([untouched.status, untouched.attempts, untouched.rate_limit_hits, untouched.locked_by], ["running", 1, 0, "w1"], "the lease holder's job is unchanged");
+    assert.equal((await docOf(doc)).status, "processing");
+
+    await expire(job.id);
+    assert.equal(await rateLimit(w2, job.id, "w1", 1), "lease_lost", "an expired lease can't rate-limit either");
+    assert.equal((await rows("select * from public.provider_cooldowns")).length, 0);
+    await admin.c.query("update public.extraction_jobs set locked_until = now() + interval '150 seconds' where id = $1", [job.id]);
+
+    assert.equal(await rateLimit(w2, job.id, "w1", 1, 600), "rate_limited");
+    const cd = await cooldown();
+    assert.ok(cd.wait > 590 && cd.wait <= 600, `${cd.wait}`);
+    const j = await jobOf(doc);
+    assert.deepEqual([j.status, j.attempts, j.locked_by, j.last_error], ["queued", 0, null, "HTTP 429"]);
+    assert.deepEqual([(await docOf(doc)).status, (await docOf(doc)).error], ["queued", null]);
+  });
+
+  // 25 ---------------------------------------------------------------------------------------------------------------
+  test("25. cooldown arithmetic: the later end wins; each job keeps its own run_after", { timeout: 60_000 }, async () => {
+    const [w1, w2] = await Promise.all([open(), open()]);
+    await feed(w1, USER_A, 1);
+    await feed(w1, USER_B, 1);
+    const ja = (await claim(w1, "wa"))!, jb = (await claim(w2, "wb"))!;
+    assert.equal(await rateLimit(w1, ja.id, "wa", 1, 900), "rate_limited");
+    assert.equal(await rateLimit(w2, jb.id, "wb", 1, 30), "rate_limited");
+    const cd = await cooldown();
+    assert.ok(cd.wait > 890 && cd.wait <= 900, `the 30 s limit did not shorten the 900 s one (${cd.wait})`);
+    assert.equal((await rows("select * from public.provider_cooldowns")).length, 1, "one shared row");
+    const own = await rows<{ id: string; wait: number }>("select id, extract(epoch from run_after - now())::float as wait from public.extraction_jobs");
+    assert.ok(own.find((r) => r.id === jb.id)!.wait <= 30 && own.find((r) => r.id === ja.id)!.wait > 890);
+  });
+
+  // 25b --------------------------------------------------------------------------------------------------------------
+  test("25b. a complete sequence of 20 rate limits and a 21st ends as a normal failed job (attempts consumed, document failed, nothing billed)", { timeout: 60_000 }, async () => {
+    const w = await open();
+    const { doc, job } = await claimed(w, "w0");
+    const reopen = () => admin.c.query("update public.provider_cooldowns set until = now() - interval '1 second'; update public.extraction_jobs set run_after = now() where status = 'queued'");
+    const hits = async () => (await one<{ h: number }>("select rate_limit_hits as h from public.extraction_jobs where id = $1", [job.id])).h;
+    let worker = "w0";
+    for (let n = 1; n <= 20; n++) {
+      assert.equal(await rateLimit(w, job.id, worker, 1, 30), "rate_limited", `rate limit ${n}`);
+      const j = await jobOf(doc);
+      assert.deepEqual([j.status, j.attempts], ["queued", 0], `after ${n}: attempt given back`);
+      assert.equal(await hits(), n);
+      await reopen();
+      worker = `w${n}`;
+      const again = (await claim(w, worker))!;
+      assert.deepEqual([again.id, again.attempts], [job.id, 1], "every free retry is attempt 1");
+    }
+    // 21st: gives up on free retries; the attempt is consumed and the job retries like any other failure.
+    assert.equal(await rateLimit(w, job.id, worker, 1, 30), "retrying");
+    let j = await jobOf(doc);
+    assert.deepEqual([j.status, j.attempts], ["queued", 1]);
+    assert.equal(await hits(), 20, "the counter stops at 20");
+    assert.equal((await docOf(doc)).status, "queued");
+    // Attempts 2 and 3 are real attempts: a rate limit now behaves as a plain failure, the last one terminal.
+    await reopen();
+    assert.equal((await claim(w, "wl2"))!.attempts, 2);
+    assert.equal(await rateLimit(w, job.id, "wl2", 2, 30), "retrying");
+    await reopen();
+    assert.equal((await claim(w, "wl3"))!.attempts, 3);
+    assert.equal(await rateLimit(w, job.id, "wl3", 3, 30), "failed");
+    j = await jobOf(doc);
+    assert.deepEqual([j.status, j.attempts, j.locked_by], ["failed", 3, null]);
+    const d = await docOf(doc);
+    assert.deepEqual([d.status, d.error], ["failed", "Rate limited."], "the customer sees the failure message");
+    assert.equal((await usageRows()).length, 0, "a failed job is not billed");
+    await reopen();
+    assert.equal(await claim(w, "wz"), null, "a failed job is never claimed again");
+  });
+
+  // 25c --------------------------------------------------------------------------------------------------------------
+  for (const [first, second, label] of [[900, 30, "the shorter limit commits last"], [30, 900, "the longer limit commits last"]] as const)
+    test(`25c. two rate limits racing for the cooldown row (${label}): the later end always wins`, { timeout: 60_000 }, async () => {
+      const [w1, w2] = await Promise.all([open(), open()]);
+      await feed(w1, USER_A, 1);
+      await feed(w1, USER_B, 1);
+      const ja = (await claim(w1, "wa"))!, jb = (await claim(w2, "wb"))!;
+      const sql = "select public.rate_limit_extraction_job($1, $2, 1, $3, 'HTTP 429', 'Rate limited.') as r";
+      // `first` inserts the cooldown row and holds it (uncommitted); `second` starts later and waits on it; `first` commits, then `second` does.
+      const tx = await beginService(w1.c);
+      assert.equal((await tx.query<{ r: string }>(sql, [ja.id, "wa", first])).rows[0].r, "rate_limited");
+      const later = bg(asService<{ r: string }>(w2.c, sql, [jb.id, "wb", second]));
+      await waitBlocked(w2);
+      await tx.commit();
+      assert.equal((await later).rows[0].r, "rate_limited");
+      const cd = await cooldown();
+      assert.ok(cd.wait > 890 && cd.wait <= 900, `the 900 s end survives either commit order (${cd.wait})`);
+      assert.deepEqual((await rows<{ status: string; attempts: number }>("select status, attempts from public.extraction_jobs")).map((r) => [r.status, r.attempts]), [["queued", 0], ["queued", 0]]);
+    });
+
+  // 25d --------------------------------------------------------------------------------------------------------------
+  test("25d. a Gemini 429 whose text mentions the API key is stored as a rate limit, not a failure or a key error", { timeout: 60_000 }, async () => {
+    const w = await open();
+    const { doc, job } = await claimed(w, "w1");
+    const text = "HTTP 429 Quota exceeded for this API key";
+    assert.equal((await asService<{ r: string }>(w.c, "select public.rate_limit_extraction_job($1, 'w1', 1, 45, $2, 'The AI provider is busy. Try again shortly.') as r", [job.id, text])).rows[0].r, "rate_limited");
+    const j = await jobOf(doc);
+    assert.deepEqual([j.status, j.attempts, j.last_error], ["queued", 0, text]);
+    assert.deepEqual([(await docOf(doc)).status, (await docOf(doc)).error], ["queued", null], "the customer sees no failure and no key message");
+    const cd = await cooldown();
+    assert.ok(cd.wait > 40 && cd.wait <= 45);
+  });
+
+  // 26 ---------------------------------------------------------------------------------------------------------------
+  test("26. usage: one record per completed job, even when two completions race; a failed read is not billed", { timeout: 60_000 }, async () => {
+    const [w1, w2] = await Promise.all([open(), open()]);
+    const { doc, job, version } = await claimed(w1, "w1");
+    const results = await Promise.all([complete(w1, { job: job.id, doc, version }), complete(w2, { job: job.id, doc, version })]);
+    assert.deepEqual(results.map((r) => r.outcome).sort(), ["lease_lost", "saved"], "exactly one completion wins");
+    const u = await usageRows();
+    assert.equal(u.length, 1);
+    assert.deepEqual([u[0].job_id, u[0].pages, u[0].document_id], [job.id, 1, doc]);
+    assert.deepEqual([(await jobOf(doc)).status, (await docOf(doc)).status], ["succeeded", "needs_review"]);
+    // Usage outlives the document and its job.
+    await admin.c.query("delete from public.documents where id = $1", [doc]);
+    const kept = await usageRows();
+    assert.deepEqual([kept.length, kept[0].job_id, kept[0].document_id, kept[0].pages], [1, null, null, 1]);
+    // An empty read ('failed') is settled but not billable.
+    const f = await claimed(w1, "w3");
+    const done = await asService<Outcome>(w1.c, "select * from public.complete_extraction_job($1, 'w3', 1, $2, $3, $4, 'failed', 'heuristic', 'nothing read', '[]', $5, null, '[]')", [f.job.id, USER_A, f.doc, f.version, JSON.stringify({ kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null })]);
+    assert.equal(done.rows[0].outcome, "saved");
+    assert.deepEqual([(await jobOf(f.doc)).status, (await docOf(f.doc)).status], ["succeeded", "failed"]);
+    assert.equal((await usageRows()).length, 1, "still only the first");
+  });
+
+  // 26b --------------------------------------------------------------------------------------------------------------
+  test("26b. usage accounting for reprocessing: each completed extraction is billed once, a replayed completion adds nothing, an empty re-read is free", { timeout: 60_000 }, async () => {
+    const w = await open();
+    const { doc, job, version } = await claimed(w, "w1");
+    assert.equal((await complete(w, { job: job.id, doc, version })).outcome, "saved");
+    assert.equal((await usageRows()).length, 1);
+    assert.equal((await complete(w, { job: job.id, doc, version })).outcome, "lease_lost", "a replay of the finished job");
+    assert.equal((await usageRows()).length, 1, "a replayed completion is not billed again");
+
+    // Reprocess: the document goes back to 'queued' and gets a NEW job.
+    await admin.c.query("update public.documents set status = 'queued', error = null where id = $1", [doc]);
+    const job2 = (await enqueue(w, doc))!;
+    assert.ok(job2 && job2 !== job.id);
+    const c2 = (await claim(w, "w2"))!;
+    assert.deepEqual([c2.id, c2.attempts], [job2, 1]);
+    assert.equal((await complete(w, { job: job2, doc, version: (await docOf(doc)).version, worker: "w2" })).outcome, "saved");
+    const u = await usageRows();
+    assert.equal(u.length, 2, "the second extraction used the provider again, so it is a second record");
+    assert.deepEqual(u.map((x) => x.job_id).sort(), [job.id, job2].sort());
+    assert.deepEqual(u.map((x) => x.pages), [1, 1]);
+    assert.equal(new Set(u.map((x) => x.document_id)).size, 1);
+    assert.deepEqual((await rows<{ status: string }>("select status from public.extraction_jobs where document_id = $1", [doc])).map((r) => r.status), ["succeeded", "succeeded"]);
+    assert.equal((await docOf(doc)).status, "needs_review");
+    assert.equal(await invoices(doc), 1, "one invoice row, replaced in place");
+    assert.equal(await lineItems(doc), 1);
+
+    // A reprocess that reads nothing is not billed.
+    await admin.c.query("update public.documents set status = 'queued' where id = $1", [doc]);
+    const job3 = (await enqueue(w, doc))!;
+    await claim(w, "w3");
+    const empty = await asService<Outcome>(w.c, "select * from public.complete_extraction_job($1, 'w3', 1, $2, $3, $4, 'failed', 'heuristic', 'nothing read', '[]', $5, null, '[]')", [job3, USER_A, doc, (await docOf(doc)).version, JSON.stringify({ kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null })]);
+    assert.equal(empty.rows[0].outcome, "saved");
+    assert.equal((await usageRows()).length, 2, "an empty re-read adds nothing");
+  });
+
+  // 27 ---------------------------------------------------------------------------------------------------------------
+  test("27. provider_cooldowns and the new functions are closed to browser roles", { timeout: 60_000 }, async () => {
+    const w = await open();
+    for (const user of [USER_A, null]) {
+      await assert.rejects(asUser(w.c, user, "select * from public.provider_cooldowns"), (e: { code?: string }) => e.code === "42501");
+      await assert.rejects(asUser(w.c, user, "insert into public.provider_cooldowns (provider, until) values ('x', now())"), (e: { code?: string }) => e.code === "42501");
+      await assert.rejects(asUser(w.c, user, "select public.rate_limit_extraction_job(gen_random_uuid(), 'w', 1, 60, 'e', 'e')"), (e: { code?: string }) => e.code === "42501");
+      await assert.rejects(asUser(w.c, user, "select public.enqueue_extraction_job(gen_random_uuid(), gen_random_uuid(), 1, 1)"), (e: { code?: string }) => e.code === "42501");
+    }
+    assert.equal((await rows("select * from public.provider_cooldowns")).length, 0, "the refused insert left nothing behind");
+    assert.equal((await one<{ rls: boolean }>("select relrowsecurity as rls from pg_class where oid = 'public.provider_cooldowns'::regclass")).rls, true);
+    const fn = await one<{ definer: boolean; cfg: string[] | null }>("select prosecdef as definer, proconfig as cfg from pg_proc where oid = 'public.rate_limit_extraction_job(uuid, text, int, int, text, text)'::regprocedure");
+    assert.deepEqual([fn.definer, fn.cfg], [false, ['search_path=""']]);
+  });
+
+  // 28 ---------------------------------------------------------------------------------------------------------------
+  // Runs last: it rebuilds the schema (and leaves the fully migrated one behind).
+  describe("28. upgrading in place from the migrations before Phase B", { timeout: 120_000 }, () => {
+    const PHASE_B = "20261128000000_durable_extraction_jobs.sql";
+    const sql = fs.readFileSync(`supabase/migrations/${PHASE_B}`, "utf8");
+    /** The schema as production has it today (every migration before Phase B) plus customer rows in each table Phase B touches. */
+    async function before_() {
+      await reset(admin.c);
+      await migrate(admin.c, PHASE_B);
+      await admin.c.query("insert into auth.users (id) values ($1), ($2), ($3)", [USER_A, USER_B, USER_C]);
+      const ids = { running: randomUUID(), queued: randomUUID(), done: randomUUID(), idle: randomUUID() };
+      for (const [name, status] of [["running", "processing"], ["queued", "queued"], ["done", "needs_review"], ["idle", "ready"]] as const)
+        await admin.c.query("insert into public.documents (id, user_id, kind, file_name, storage_path, size_bytes, pages, status) values ($1, $2, 'invoice', 'a.pdf', $3, 1, 2, $4)", [ids[name], USER_A, `${USER_A}/${ids[name]}.pdf`, status]);
+      await admin.c.query(`insert into public.extraction_jobs (user_id, document_id, kind, status, attempts, locked_by, locked_until, started_at, last_error) values
+        ($1, $2, 'invoice', 'running', 1, 'old-worker', now() + interval '1 minute', now() - interval '5 minutes', null),
+        ($1, $3, 'invoice', 'queued', 0, null, null, null, null),
+        ($1, $4, 'invoice', 'succeeded', 1, null, null, now() - interval '1 day', 'old text')`, [USER_A, ids.running, ids.queued, ids.done]);
+      await admin.c.query("insert into public.usage_records (user_id, document_id, kind, pages, period_start) values ($1, $2, 'invoice', 2, date_trunc('month', now())::date)", [USER_A, ids.done]);
+      return ids;
+    }
+    // Every test leaves the fully migrated schema behind, as the other tests (and their beforeEach) expect.
+    afterEach(async () => {
+      await admin.c.query("rollback").catch(() => {});
+      await reset(admin.c);
+      await migrate(admin.c);
+      await admin.c.query("insert into auth.users (id) values ($1), ($2), ($3)", [USER_A, USER_B, USER_C]);
+    });
+    const counts = () => one<{ docs: number; jobs: number; usage: number }>("select (select count(*) from public.documents)::int as docs, (select count(*) from public.extraction_jobs)::int as jobs, (select count(*) from public.usage_records)::int as usage");
+
+    test("28a. the whole file applied as the SQL Editor would (BEGIN ... COMMIT in one request) keeps every row and upgrades them", async () => {
+      const ids = await before_();
+      assert.deepEqual(await counts(), { docs: 4, jobs: 3, usage: 1 });
+      await admin.c.query(sql);
+      assert.deepEqual(await counts(), { docs: 4, jobs: 3, usage: 1 }, "no row lost");
+      const j = await rows<{ document_id: string; status: string; attempts: number; locked_by: string | null; rate_limit_hits: number; last_claimed_at: Date | null; started_at: Date | null; last_error: string | null }>("select * from public.extraction_jobs");
+      const by = (d: string) => j.find((r) => r.document_id === d)!;
+      assert.deepEqual([by(ids.running).status, by(ids.running).attempts, by(ids.running).locked_by], ["running", 1, "old-worker"], "a live lease is untouched");
+      assert.equal(by(ids.running).last_claimed_at?.getTime(), by(ids.running).started_at?.getTime(), "last_claimed_at backfilled from started_at");
+      assert.equal(by(ids.done).last_claimed_at?.getTime(), by(ids.done).started_at?.getTime());
+      assert.equal(by(ids.queued).last_claimed_at, null, "a never-claimed job stays never-claimed");
+      assert.deepEqual(j.map((r) => r.rate_limit_hits), [0, 0, 0], "new column defaults to 0 on existing rows");
+      assert.equal(by(ids.done).last_error, "old text");
+      assert.equal((await one<{ pages: number }>("select pages from public.usage_records")).pages, 2);
+      // The upgraded queue works on the pre-existing rows: the queued job is claimed (one slot is already held by the old lease).
+      const w = await open();
+      const got = (await claim(w, "new-worker"))!;
+      assert.deepEqual([got.document_id, got.attempts], [ids.queued, 1]);
+      assert.equal(await claim(w, "w-extra"), null, "two live leases (old and new): the cap of 2 holds across the upgrade");
+      assert.equal(await rateLimit(w, got.id, "new-worker", 1, 60), "rate_limited");
+      assert.equal((await rows("select * from public.provider_cooldowns")).length, 1);
+      // Server-only after the upgrade.
+      await assert.rejects(asUser(w.c, USER_A, "select * from public.extraction_jobs"), (e: { code?: string }) => e.code === "42501");
+      assert.equal((await one<{ n: number }>("select count(*)::int as n from pg_policies where tablename = 'extraction_jobs'")).n, 0);
+      // Single-use: a second run fails on its first existing object and changes nothing.
+      await assert.rejects(admin.c.query(sql), (e: { code?: string }) => !!e.code);
+      await admin.c.query("rollback");
+      assert.deepEqual(await counts(), { docs: 4, jobs: 3, usage: 1 });
+    });
+
+    test("28b. an error anywhere rolls the whole migration back: no new object, no changed row", async () => {
+      await before_();
+      const broken = sql.replace(/\ncommit;\s*$/i, "\nselect 1 / 0;\ncommit;\n"); // fails after every real statement ran
+      assert.notEqual(broken, sql);
+      await assert.rejects(admin.c.query(broken), (e: { code?: string }) => e.code === "22012");
+      await admin.c.query("rollback"); // the editor's connection does this when the request fails
+      assert.equal((await one<{ t: string | null }>("select to_regclass('public.provider_cooldowns')::text as t")).t, null, "new table rolled back");
+      assert.equal((await rows("select 1 from information_schema.columns where table_name = 'extraction_jobs' and column_name in ('last_claimed_at', 'rate_limit_hits')")).length, 0, "new columns rolled back");
+      assert.equal((await rows("select 1 from pg_proc where proname = 'claim_extraction_job' and pronargs = 3")).length, 0, "new function rolled back");
+      assert.equal((await rows("select 1 from pg_proc where proname = 'claim_extraction_job' and pronargs = 2")).length, 1, "the old function is still there");
+      assert.equal((await rows("select 1 from pg_policies where tablename = 'extraction_jobs' and policyname = 'read own'")).length, 1, "the old policy is back");
+      assert.deepEqual(await counts(), { docs: 4, jobs: 3, usage: 1 });
+    });
+
+    test("28c. lock_timeout makes it fail fast, not wait, when a table it needs is locked", async () => {
+      await before_();
+      const blocker = await open();
+      await blocker.c.query("begin");
+      await blocker.c.query("lock table public.extraction_jobs in access exclusive mode");
+      const t0 = Date.now();
+      await assert.rejects(admin.c.query(sql), (e: { code?: string }) => e.code === "55P03");
+      assert.ok(Date.now() - t0 < 15_000, "gave up after about 5 s, not the 20 s test lock timeout");
+      await admin.c.query("rollback");
+      await blocker.c.query("rollback");
+      assert.equal((await one<{ t: string | null }>("select to_regclass('public.provider_cooldowns')::text as t")).t, null);
+    });
   });
 });

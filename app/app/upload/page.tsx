@@ -6,6 +6,8 @@ import { UploadFlow } from "@/components/UploadFlow";
 import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 import { MAX_FILES, MAX_MB, MAX_PAGES } from "@/lib/extract";
+import { direct } from "@/lib/direct-upload";
+import { SUPABASE_KEY } from "@/lib/supabase/config";
 
 export const metadata: Metadata = { title: "Upload invoices" };
 
@@ -31,7 +33,7 @@ export default async function UploadPage() {
           </div>
         ))}
       </div>
-      <UploadFlow maxMb={MAX_MB} maxFiles={MAX_FILES} uploaded={uploaded} />
+      <UploadFlow maxMb={MAX_MB} maxFiles={MAX_FILES} uploaded={uploaded} directKey={direct.client && SUPABASE_KEY ? SUPABASE_KEY : undefined} />
     </div>
   );
 }

@@ -93,7 +93,13 @@ export async function extractInvoice(buf: Buffer, signal?: AbortSignal): Promise
     if (extractor !== "gemini" || !aiConfig().openrouterKey || !isOutage(e)) throw e;
     console.warn(`[extract] gemini unavailable (${(e as { status?: number }).status ?? "network"}); falling back to openrouter`);
     extractor = "openrouter";
-    invoice = await withOpenRouter(buf, signal);
+    try {
+      invoice = await withOpenRouter(buf, signal);
+    } catch (f) {
+      signal?.throwIfAborted();
+      // Gemini's 429 must reach the worker (shared cooldown) even when the fallback also fails, whatever the fallback's own error.
+      throw (e as { status?: number }).status === 429 ? e : f;
+    }
   }
   signal?.throwIfAborted();
   return { invoice: dropInvalidPages(invoice), extractor };
@@ -106,6 +112,24 @@ const timeout = (ms: number, signal?: AbortSignal) => (signal ? AbortSignal.any(
 const unreachable = (e: unknown, signal?: AbortSignal) => signal?.aborted ? signal.reason : Object.assign(new Error((e as Error)?.name === "TimeoutError"
   ? "The AI provider took too long to respond. Reprocess to try again."
   : "Couldn't reach the AI provider. Check the server's internet connection, then Reprocess."), { transient: true });
+
+/**
+ * What the provider says about when to retry a 429: the Retry-After header (seconds or an HTTP date), else the
+ * google.rpc.RetryInfo retryDelay in the error body ("33s"). undefined when it says nothing: no delay is assumed here.
+ */
+export function retryAfterSeconds(res: { headers: Headers }, body?: unknown, now = Date.now()): number | undefined {
+  const h = res.headers.get("retry-after")?.trim();
+  if (h) {
+    const secs = /^\d+(\.\d+)?$/.test(h) ? Number(h) : (Date.parse(h) - now) / 1000;
+    if (Number.isFinite(secs) && secs > 0) return Math.ceil(secs);
+  }
+  const details = (body as { error?: { details?: { retryDelay?: unknown }[] } } | null)?.error?.details;
+  for (const d of Array.isArray(details) ? details : []) {
+    const m = typeof d?.retryDelay === "string" ? d.retryDelay.match(/^(\d+(?:\.\d+)?)s$/) : null;
+    if (m && Number(m[1]) > 0) return Math.ceil(Number(m[1]));
+  }
+  return undefined;
+}
 
 function isOutage(e: unknown) {
   const { status, transient } = e as { status?: number; transient?: boolean };
@@ -167,14 +191,17 @@ async function withGemini(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
     } catch (e) {
       throw unreachable(e, signal);
     }
-    if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
+    // A 429 is not retried here: waiting would hold a worker slot, and the provider is likely still limiting. It is thrown
+    // below with the provider's Retry-After, and the worker pauses all claims for that long (rate_limit_extraction_job).
+    if (res.status < 500) break; // retry only server errors
   }
 
   const data = (await res!.json().catch(() => null)) as GeminiInteraction | null;
   if (!res!.ok) {
     const message = data?.error?.message ?? `Gemini API error ${res!.status}`;
-    // Google reports a bad key as 400/403; report it as 401 so the pipeline shows the key message.
-    throw Object.assign(new Error(message), { status: /api[ _-]?key/i.test(message) ? 401 : res!.status });
+    // Google reports a bad key as 400/403; report it as 401 so the pipeline shows the key message. A 429 stays a 429
+    // even when its text mentions the key ("API key quota exceeded"): it is a rate limit, not a bad key.
+    throw Object.assign(new Error(message), { status: res!.status !== 429 && /api[ _-]?key/i.test(message) ? 401 : res!.status, ...(res!.status === 429 && { retryAfterSeconds: retryAfterSeconds(res!, data) }) });
   }
   const u = data?.usage;
   // Token counts only, never document contents.
@@ -246,7 +273,7 @@ async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoic
   // Errors can also arrive as a 200 with an error body. Never echo the response body: it may repeat the request.
   if (!res.ok || data?.error) {
     const status = res.ok ? Number(data?.error?.code) || 502 : res.status;
-    throw Object.assign(new Error(`OpenRouter API error ${status}`), { status });
+    throw Object.assign(new Error(`OpenRouter API error ${status}`), { status, ...(status === 429 && { retryAfterSeconds: retryAfterSeconds(res, data) }) });
   }
   const u = data?.usage;
   // Token counts only, never document contents.

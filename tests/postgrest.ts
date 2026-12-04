@@ -10,7 +10,7 @@ type Filter = { col: string; op: "=" | ">" | "<" | "in" | "cs"; val: unknown };
 type Opts = { maxRows?: number; beforeWrite?: (what: string) => Promise<void> | void; beforeSelect?: (table: string, filtered: string[]) => Promise<void> | void };
 
 const ident = (s: string) => {
-  if (!/^[a-z_]+$/.test(s)) throw new Error(`bad identifier ${s}`);
+  if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error(`bad identifier ${s}`);
   return s;
 };
 const pick = (row: Record<string, unknown>, cols: string) =>

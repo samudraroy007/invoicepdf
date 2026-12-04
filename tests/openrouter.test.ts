@@ -6,8 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 import { pdfPath, savePdf } from "../lib/db.ts";
-import { activeExtractor, aiConfig, extractInvoice } from "../lib/extract.ts";
+import { activeExtractor, aiConfig, extractInvoice, retryAfterSeconds } from "../lib/extract.ts";
 import { processDocument } from "../lib/pipeline.ts";
+import { isRateLimit } from "../lib/worker.ts";
 import { emptyInvoice, type Doc } from "../lib/schema.ts";
 import { mutateStore, readStore } from "./store.ts";
 import { buildPdf } from "./synthetic-pdf.ts";
@@ -297,4 +298,94 @@ test("an already-aborted signal calls no provider at all", async () => {
   const calls = providers(geminiOk);
   await assert.rejects(extractInvoice(SAMPLE, AbortSignal.abort(LOST)), (e) => e === LOST);
   assert.deepEqual(calls, []);
+});
+
+// ---------- provider rate limits: no local wait, the provider's own Retry-After is passed on ----------
+
+test("Gemini 429 without a fallback is thrown at once (no 6 s / 18 s wait holding a worker) with the provider's Retry-After", async () => {
+  project("GEMINI_API_KEY=g-key\n");
+  const calls = providers(() => Response.json({ error: { message: "quota" } }, { status: 429, headers: { "retry-after": "37" } }));
+  const t0 = Date.now();
+  await assert.rejects(extractInvoice(SAMPLE), (e: { status?: number; retryAfterSeconds?: number }) => e.status === 429 && e.retryAfterSeconds === 37);
+  assert.deepEqual(hosts(calls), [GEMINI], "one request, no local retry");
+  assert.ok(Date.now() - t0 < 2000, "no backoff sleep");
+});
+
+test("Gemini 429 with only a RetryInfo body, or nothing, gives that delay or none (no invented value)", async () => {
+  project("GEMINI_API_KEY=g-key\n");
+  providers(() => Response.json({ error: { message: "quota", details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "12.5s" }] } }, { status: 429 }));
+  await assert.rejects(extractInvoice(SAMPLE), (e: { retryAfterSeconds?: number }) => e.retryAfterSeconds === 13);
+  providers(() => Response.json({ error: { message: "quota" } }, { status: 429 }));
+  await assert.rejects(extractInvoice(SAMPLE), (e: { status?: number; retryAfterSeconds?: number }) => e.status === 429 && e.retryAfterSeconds === undefined);
+});
+
+const caught = (p: Promise<unknown>) => p.then(() => assert.fail("expected a rejection"), (e) => e as { status?: number; message: string; retryAfterSeconds?: number });
+
+test("a Gemini 429 whose text mentions the API key stays a 429 (rate limit), with its Retry-After; a real key error is still 401", async () => {
+  project("GEMINI_API_KEY=g-key\n");
+  for (const message of ["Quota exceeded for this API key", "API key quota exceeded", "api_key rate limit reached"]) {
+    providers(() => Response.json({ error: { message } }, { status: 429, headers: { "retry-after": "21" } }));
+    const e = await caught(extractInvoice(SAMPLE));
+    assert.deepEqual([e.status, e.retryAfterSeconds, isRateLimit(e)], [429, 21, true], message);
+  }
+  for (const status of [400, 403]) {
+    providers(() => Response.json({ error: { message: "API key not valid. Please pass a valid API key." } }, { status }));
+    const e = await caught(extractInvoice(SAMPLE));
+    assert.deepEqual([e.status, isRateLimit(e)], [401, false], `HTTP ${status} bad key`);
+  }
+});
+
+test("fallback: Gemini 429 with a successful OpenRouter reply completes, and no other provider is called", async () => {
+  project(BOTH);
+  const calls = providers(() => Response.json({ error: { message: "API key quota exceeded" } }, { status: 429 }));
+  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
+  assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER], "one call each: no duplicate paid or retried requests");
+});
+
+test("fallback: Gemini 429 then a failing OpenRouter still reports Gemini's 429 and Retry-After, so the shared cooldown is recorded", async () => {
+  project(BOTH);
+  const calls = providers(() => Response.json({ error: { message: "API key quota exceeded" } }, { status: 429, headers: { "retry-after": "41" } }),
+    () => Response.json({ error: { message: "bad request" } }, { status: 400 }));
+  const e = await caught(extractInvoice(SAMPLE));
+  assert.deepEqual([e.status, e.retryAfterSeconds, isRateLimit(e)], [429, 41, true]);
+  assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER]);
+});
+
+test("fallback: after a Gemini outage that is not a 429, an OpenRouter failure is what is reported", async () => {
+  project(BOTH);
+  providers(() => Response.json({ error: { message: "busy" } }, { status: 503 }), () => Response.json({ error: { message: "bad request" } }, { status: 400 }));
+  assert.equal((await caught(extractInvoice(SAMPLE))).status, 400);
+});
+
+test("OpenRouter's own 429 (after a Gemini outage) is reported as a 429 with its Retry-After", { timeout: 20_000 }, async () => {
+  project(BOTH);
+  const calls = providers(() => Response.json({ error: { message: "busy" } }, { status: 503 }), () => Response.json({ error: { message: "x" } }, { status: 429, headers: { "retry-after": "17" } }));
+  const e = await caught(extractInvoice(SAMPLE));
+  assert.deepEqual([e.status, e.retryAfterSeconds, isRateLimit(e)], [429, 17, true]);
+  assert.deepEqual(hosts(calls), [GEMINI, OPENROUTER, OPENROUTER], "OpenRouter's one built-in retry; Gemini is not called again");
+});
+
+test("Gemini 5xx is still retried locally", async () => {
+  project("GEMINI_API_KEY=g-key\n");
+  let n = 0;
+  providers(() => (++n === 1 ? Response.json({ error: { message: "x" } }, { status: 503 }) : geminiOk()));
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const run = extractInvoice(SAMPLE);
+  for (let i = 0; i < 20 && n < 2; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(6000); }
+  assert.equal((await run).extractor, "gemini");
+  assert.equal(n, 2);
+});
+
+test("retryAfterSeconds: seconds, HTTP date, RetryInfo; nothing when absent, zero, negative or unparseable", () => {
+  const h = (v?: string) => ({ headers: new Headers(v ? { "retry-after": v } : {}) });
+  assert.equal(retryAfterSeconds(h("30")), 30);
+  assert.equal(retryAfterSeconds(h("1.2")), 2);
+  assert.equal(retryAfterSeconds(h(new Date(1_000_000 + 90_000).toUTCString()), undefined, 1_000_000), 90);
+  assert.equal(retryAfterSeconds(h("0")), undefined);
+  assert.equal(retryAfterSeconds(h("soon")), undefined);
+  assert.equal(retryAfterSeconds(h(new Date(0).toUTCString()), undefined, 1_000_000), undefined, "a date in the past");
+  assert.equal(retryAfterSeconds(h(), { error: { details: [{ retryDelay: "33s" }] } }), 33);
+  assert.equal(retryAfterSeconds(h("5"), { error: { details: [{ retryDelay: "33s" }] } }), 5, "the header wins");
+  assert.equal(retryAfterSeconds(h(), { error: { details: [{ retryDelay: "soon" }, null] } }), undefined);
+  assert.equal(retryAfterSeconds(h()), undefined);
 });

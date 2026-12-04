@@ -40,7 +40,7 @@ const toRows = (docs: Doc[]): Row[] =>
       : [{ ...base, description: "(no line items)", qty: null, price: null, total: i.total }];
   });
 
-export function UploadFlow({ maxMb, maxFiles, uploaded }: { maxMb: number; maxFiles: number; uploaded: Uploaded[] }) {
+export function UploadFlow({ maxMb, maxFiles, uploaded, directKey }: { maxMb: number; maxFiles: number; uploaded: Uploaded[]; directKey?: string }) {
   const [ids, setIds] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [polled, setPolled] = useState(false);
@@ -67,7 +67,7 @@ export function UploadFlow({ maxMb, maxFiles, uploaded }: { maxMb: number; maxFi
 
   return (
     <div className="space-y-0">
-      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} onUploaded={(next) => (setPolled(false), setIds((prev) => [...prev, ...next]))} />
+      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} directKey={directKey} onUploaded={(next) => (setPolled(false), setIds((prev) => [...prev, ...next]))} />
 
       {/* connector between the two boxes */}
       <div className="flex flex-col items-center py-4" aria-live="polite">

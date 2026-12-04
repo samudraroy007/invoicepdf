@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, CloudUpload, Copy, FileText, Info, LoaderCircle, RotateCw, X } from "lucide-react";
 import { fileSize } from "@/lib/format";
+import { SUPABASE_URL } from "@/lib/supabase/config";
 import { applyResults, queueFiles, type QueueItem, type Uploaded, type UploadResult } from "@/lib/upload";
+import { sendDirect } from "@/lib/upload-direct";
 
 type ApiBody = { results?: (UploadResult & { fileName?: string })[]; error?: string } | null;
 
@@ -38,13 +40,16 @@ const ICON = {
 };
 const STATUS_TEXT: Partial<Record<QueueItem["status"], string>> = { ready: "Ready to upload", uploading: "Uploading…", uploaded: "Uploaded · extraction started" };
 
-export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploaded }: {
+export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploaded, directKey }: {
   maxMb: number; maxFiles: number; uploaded: Uploaded[]; onUploaded?: (ids: string[]) => void;
+  /** The public Supabase key when PDFs go straight to Storage (DATA_STORE=supabase); unset = the multipart upload API. */
+  directKey?: string;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const files = useRef(new Map<string, File>());
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const cancelled = useRef(false);
   const replacing = useRef<string | null>(null); // queue row whose held file is being replaced via the file picker
   const [items, setItems] = useState<QueueItem[]>([]);
   const [uploaded, setUploaded] = useState(initialUploaded);
@@ -122,7 +127,10 @@ export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploade
     setProgress(0);
     update(new Map(keys.map((k) => [k, { status: "uploading", message: undefined }])));
     try {
-      const { status, body } = await send(form, setProgress, xhrRef);
+      cancelled.current = false;
+      const { status, body } = directKey
+        ? { status: 200, body: { results: await sendDirect(keys.map((k) => files.current.get(k)!), { url: SUPABASE_URL, key: directKey }, setProgress, xhrRef, cancelled) } as ApiBody }
+        : await send(form, setProgress, xhrRef);
       if (Array.isArray(body?.results)) {
         const changes = applyResults(keys, body.results);
         update(changes);
@@ -183,7 +191,7 @@ export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploade
             </span>
             <div className="ml-auto flex flex-wrap gap-2">
               {busy ? (
-                <button type="button" className="btn" onClick={() => xhrRef.current?.abort()} disabled={progress === 100}>Cancel upload</button>
+                <button type="button" className="btn" onClick={() => ((cancelled.current = true), xhrRef.current?.abort())} disabled={progress === 100}>Cancel upload</button>
               ) : (
                 <>
                   {items.some((i) => !["ready", "duplicate", "failed", "held"].includes(i.status)) && (

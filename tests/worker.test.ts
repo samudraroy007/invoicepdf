@@ -44,7 +44,7 @@ before(async () => {
   await db.query("insert into auth.users (id) values ($1), ($2)", [USER_A, USER_B]);
 });
 beforeEach(async () => {
-  await db.exec("delete from public.documents;"); // jobs, invoices and line items go by cascade
+  await db.exec("delete from public.documents; delete from public.provider_cooldowns;"); // jobs, invoices and line items go by cascade
   signInAs(USER_A);
   process.env.EXTRACTION_WORKER_SECRET = SECRET;
 });
@@ -356,15 +356,15 @@ test("a document deleted mid-extraction: the next lease renewal finds its job go
 
 // ---------- retries ----------
 
-test("429/5xx are retried with backoff, then fail for good at max attempts", async (t) => {
+test("5xx is retried with backoff, then fails for good at max attempts", async (t) => {
   const d = await queued();
-  failWith(t, status(429), status(503), status(429));
+  failWith(t, status(503), status(503), status(503));
 
   assert.deepEqual((await runWorker(queue)).outcomes, ["retrying"]);
   let job = await jobOf(d.id);
   assert.deepEqual([job.status, job.attempts, job.locked_by], ["queued", 1, null]);
   assert.ok(job.run_after.getTime() > Date.now() + (retryDelaySeconds(1) - 10) * 1000, "first retry about 60 s out");
-  assert.match(job.last_error!, /429/);
+  assert.match(job.last_error!, /503/);
   let doc = (await repo.getDocument(USER_A, d.id))!;
   assert.deepEqual([doc.status, doc.error], ["queued", null]);
   assert.equal((await runWorker(queue)).claimed, 0, "backoff is respected");
@@ -381,7 +381,7 @@ test("429/5xx are retried with backoff, then fail for good at max attempts", asy
   assert.deepEqual([job.status, job.attempts], ["failed", 3]);
   doc = (await repo.getDocument(USER_A, d.id))!;
   assert.equal(doc.status, "failed");
-  assert.match(doc.error!, /rate limit/i);
+  assert.match(doc.error!, /temporarily unavailable/i);
 
   await makeDue(job.id);
   assert.equal((await runWorker(queue)).claimed, 0, "a failed job is never claimed");

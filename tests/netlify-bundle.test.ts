@@ -93,7 +93,8 @@ test("the worker and dispatcher bundles load and run in plain Node 24 with no Ne
   assert.deepEqual(r.valid, [200, { claimed: 0, outcomes: [], chained: 0 }], "empty queue through the bundled supabase-js");
   assert.deepEqual(r.dispatch, [200, { active: 0, due: 0, started: 0 }]);
   assert.deepEqual(r.calls.slice(0, 1), ["/rest/v1/rpc/claim_extraction_job"]);
-  assert.ok(r.calls.slice(1).every((p: string) => p === "/rest/v1/extraction_jobs"), r.calls.join(","));
+  // The dispatcher then runs the direct-upload cleanup (one RPC; nothing to clean in this empty project).
+  assert.ok(r.calls.slice(1).every((p: string) => p === "/rest/v1/extraction_jobs" || p === "/rest/v1/rpc/claim_upload_cleanup"), r.calls.join(","));
   assert.equal(r.extract.extractor, "heuristic");
   assert.ok(r.extract.hasInvoiceNumber && r.extract.items > 0, "the bundled unpdf parsed a real PDF");
 });

@@ -8,6 +8,7 @@ import { MAX_ACTIVE_WORKERS, triggerWorkers } from "./dispatch.ts";
 import { defaultStore } from "./env.ts";
 import { logSafe, processMany } from "./pipeline.ts";
 import { createJobQueue, type JobQueue } from "./queue.ts";
+import { PAGE_LIMIT, QUEUE_FULL, RepoError } from "./repo/errors.ts";
 import { repo } from "./repo/index.ts";
 import { supabaseAdmin } from "./supabase/admin.ts";
 
@@ -20,6 +21,10 @@ export const jobs: { queue: JobQueue | null; trigger: (count: number) => Promise
 };
 
 const START_FAILED = "Processing couldn't start. Click Reprocess to try again.";
+const LIMIT_MESSAGES: Record<string, string> = {
+  [QUEUE_FULL]: "Too many documents are waiting to be processed. Wait for some to finish, then click Reprocess.",
+  [PAGE_LIMIT]: "The monthly page limit has been reached. Click Reprocess once it resets or is raised.",
+};
 
 /**
  * Starts extraction of the owner's just-queued documents without waiting for it. Returns the ids that could not be
@@ -33,6 +38,7 @@ export async function startExtraction(userId: string, ids: string[]): Promise<st
     return [];
   }
   const failed: string[] = [];
+  const why = new Map<string, string>(); // a limit refusal says so; any other failure uses START_FAILED
   for (const docId of ids) {
     try {
       const jobId = await queue.enqueue(userId, docId);
@@ -43,6 +49,8 @@ export async function startExtraction(userId: string, ids: string[]): Promise<st
       // marking it failed below then only removes it from the queue's view until Reprocess (the claim cancels it).
       console.error(`[jobs] ${JSON.stringify({ event: "enqueue_failed", documentId: docId, error: logSafe(e) })}`);
       failed.push(docId);
+      const limit = e instanceof RepoError && e.sqlState ? LIMIT_MESSAGES[e.sqlState] : undefined;
+      if (limit) why.set(docId, limit);
     }
   }
   // Only after the database confirmed the jobs. At most two starts however big the batch: each run chains to the next
@@ -51,7 +59,7 @@ export async function startExtraction(userId: string, ids: string[]): Promise<st
   if (enqueued) await jobs.trigger(Math.min(enqueued, MAX_ACTIVE_WORKERS)).catch(() => 0);
   if (failed.length)
     await repo.updateDocumentsIn(userId, failed, (docs) => {
-      for (const d of docs) if (failed.includes(d.id) && d.status === "queued") Object.assign(d, { status: "failed", error: START_FAILED, updatedAt: new Date().toISOString() });
+      for (const d of docs) if (failed.includes(d.id) && d.status === "queued") Object.assign(d, { status: "failed", error: why.get(d.id) ?? START_FAILED, updatedAt: new Date().toISOString() });
     }).catch((e) => console.error(`[jobs] could not mark ${failed.length} unqueued document(s) failed: ${logSafe(e)}`));
   return failed;
 }

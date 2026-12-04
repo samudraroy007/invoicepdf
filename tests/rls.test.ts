@@ -122,7 +122,8 @@ test("extraction_jobs is server-only: no browser privilege, no policy, owners ca
 });
 
 const QUEUE_FUNCTIONS = [
-  "enqueue_extraction_job(uuid, uuid)",
+  "enqueue_extraction_job(uuid, uuid, int, int)",
+  "rate_limit_extraction_job(uuid, text, int, int, text, text)",
   "claim_extraction_job(text, text, int)",
   "renew_extraction_lease(uuid, text, int, int)",
   "fail_extraction_job(uuid, text, int, boolean, int, text, text)",
@@ -149,6 +150,7 @@ test("trigger functions can't be called directly by browser roles", async () => 
   await denied(as(A, "select public.handle_new_user()"));
   await denied(as(A, "select public.claim_extraction_job('w', 'invoice', 150)"));
   await denied(as(A, "select public.enqueue_extraction_job(gen_random_uuid(), gen_random_uuid())"));
+  await denied(as(A, "select public.rate_limit_extraction_job(gen_random_uuid(), 'w', 1, 60, 'e', 'e')"));
   await denied(as(A, "select public.renew_extraction_lease(gen_random_uuid(), 'w', 1, 150)"));
   await denied(as(A, "select public.fail_extraction_job(gen_random_uuid(), 'w', 1, false, 0, 'e', 'e')"));
   await denied(as(A, "select * from public.complete_extraction_job(gen_random_uuid(), 'w', 1, gen_random_uuid(), gen_random_uuid(), 1, 'failed', null, null, '[]', null, null, null)"));
@@ -165,8 +167,10 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   invoices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   invoice_line_items: ["SELECT", "INSERT", "DELETE"],
   usage_records: ["SELECT", "INSERT"],
+  provider_cooldowns: ["SELECT", "INSERT", "UPDATE"],
   audit_logs: ["INSERT"],
   exports: ["SELECT", "INSERT", "DELETE"], // delete: per-user history trim
+  upload_intents: ["SELECT", "INSERT", "UPDATE", "DELETE"], // direct uploads: server-only; delete = cleanup
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */

@@ -15,6 +15,11 @@ export const deps = {
     return { stats: () => queueStats(supabaseAdmin) };
   },
   trigger: (n: number) => triggerWorkers(n),
+  /** Removes abandoned direct-upload objects (lib/uploads.ts). Best effort: a failure never affects dispatching. */
+  async cleanup(): Promise<number> {
+    const [{ runUploadCleanup }, { supabaseAdmin }] = await Promise.all([import("../lib/uploads.ts"), import("../lib/supabase/admin.ts")]);
+    return runUploadCleanup(supabaseAdmin());
+  },
 };
 
 export default async function handler(): Promise<Response> {
@@ -30,6 +35,8 @@ export default async function handler(): Promise<Response> {
     const n = slots(s);
     const started = n ? await deps.trigger(n) : 0;
     log("dispatched", { ...s, started });
+    const cleaned = await deps.cleanup().catch((e) => (log("cleanup_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" }), 0));
+    if (cleaned) log("upload_cleanup", { removed: cleaned });
     return Response.json({ ...s, started });
   } catch (e) {
     log("dispatch_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" });

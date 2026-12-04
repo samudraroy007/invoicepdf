@@ -6,8 +6,9 @@
 --   * extraction_jobs becomes server-only: the browser roles lose SELECT and the "read own" policy goes. last_error
 --     (provider error text), locked_by (worker ids), model and cost_usd are internal; no customer-facing feature reads
 --     this table (document status polling reads public.documents). service_role keeps its grants from 20261127000000.
--- Schema changes: one new column, extraction_jobs.last_claimed_at, and two new indexes (see "Fair scheduling"). No
--- constraint is changed. extraction_jobs_queued_idx (kind, run_after), which only the old global-FIFO claim used, is
+-- Schema changes: two new columns, extraction_jobs.last_claimed_at and extraction_jobs.rate_limit_hits, a new table
+-- provider_cooldowns, and three new indexes (extraction_jobs_user_live_idx, extraction_jobs_user_due_idx,
+-- extraction_jobs_user_claimed_idx; see "Fair scheduling"). No constraint is changed. extraction_jobs_queued_idx (kind, run_after), which only the old global-FIFO claim used, is
 -- replaced by the per-customer index.
 --
 -- Lease model
@@ -32,15 +33,29 @@
 --   * Customers are known only through extraction_jobs: deleting a customer's documents deletes their jobs and so their
 --     claim history (they then look never-served: at worst one early turn).
 --
--- Lock order: ADVISORY (claim only, first), THEN DOCUMENT ROW, THEN JOB ROW, everywhere.
+-- Provider rate limits: a 429 from the AI provider is not the job's fault. rate_limit_extraction_job puts the job back
+-- in the queue WITHOUT consuming an attempt (attempts - 1; at most 20 times per job, then it fails like any error) and
+-- records a shared cooldown in provider_cooldowns (the provider's own Retry-After when it sent one). While a cooldown
+-- is active claim_extraction_job hands out nothing, so no worker slot is occupied waiting, and claims resume by
+-- themselves once it has passed. No provider limit is assumed anywhere: only what the provider tells us is used.
+--
+-- Usage and queue protection (both OFF unless the caller passes limits; the application reads them from configuration):
+--   * enqueue_extraction_job(.., p_max_queued, p_max_pages_month) refuses a NEW job past the customer's live-job count
+--     (error QF001) or their month's pages (used + pending + this document, error QP001), serialized per customer by an
+--     advisory lock, so concurrent uploads can't both pass the check. No plan, price or limit value lives in the database.
+--   * complete_extraction_job writes one usage_records row per job that produced a result (unique job_id, so retries and
+--     lost replies never double-count; a failed or empty result is not billable).
+--
+-- Lock order: ADVISORY (claim: the global one; enqueue with limits: the customer's, before any row lock; first), THEN DOCUMENT ROW, THEN JOB ROW, everywhere.
 --   Deleting a document locks it, then ON DELETE CASCADE locks and deletes its job (and invoice, line items). Every
 --   function here that touches both rows locks the document first, then the job, so no transaction ever holds a job
 --   lock while waiting for that job's document:
---     enqueue   document FOR UPDATE, then inserts the job (a concurrent delete waits, or the insert's FK check fails).
+--     enqueue   (customer advisory lock if limits are set), document FOR UPDATE, then inserts the job (a concurrent delete waits, or the insert's FK check fails).
 --     claim     document FOR UPDATE SKIP LOCKED, then job FOR UPDATE SKIP LOCKED: it never waits on either, so a
 --               document being deleted or saved is simply skipped this round.
 --     fail      reads the job's document id (immutable) unlocked, locks the document, then locks and re-checks the job.
 --     complete  locks the document, then the job, then save_document_state (same document lock, then invoice rows).
+--     rate_limit  as fail, then the provider_cooldowns row last (nothing locks it before a document or job).
 --     renew     job row only; it never waits on a document, so it can't take part in a cycle.
 --   Remaining 40P01 risk: two bulk deletes of overlapping documents in different orders (same owner). The repository
 --   maps 40P01 to a "conflict" RepoError; the delete route answers 409 "try again".
@@ -48,6 +63,16 @@
 -- SECURITY INVOKER throughout: every function runs with the caller's (service_role's) existing grants from
 -- 20261127000000 / 20261127010000 and adds no privileges. Nothing here needs SECURITY DEFINER. search_path is ''.
 -- service_role bypasses RLS, so each function filters by the ids it was given and checks owner and lease itself.
+--
+-- SINGLE-USE, ALL OR NOTHING. Run it once, as a whole, in the Supabase SQL Editor. It is wrapped in one transaction, so
+-- any error rolls back every change (nothing is half-applied) and the lock/statement timeouts below make it fail fast
+-- instead of queueing behind or blocking live traffic. It is deliberately NOT idempotent: it uses plain CREATE TABLE /
+-- CREATE FUNCTION / CREATE INDEX, so running it a second time fails on the first existing object and rolls back. Read the
+-- error, do not edit statements away to make it pass. Nothing in it needs to run outside a transaction.
+
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '60s';
 
 drop function if exists public.claim_extraction_job(text, text);
 
@@ -62,6 +87,21 @@ revoke all on table public.extraction_jobs from public, anon, authenticated;
 alter table public.extraction_jobs add column if not exists last_claimed_at timestamptz;
 update public.extraction_jobs set last_claimed_at = started_at where last_claimed_at is null and started_at is not null;
 
+-- How many times a job was sent back by a provider rate limit (bounded in rate_limit_extraction_job).
+alter table public.extraction_jobs add column if not exists rate_limit_hits int not null default 0;
+
+-- Shared provider cooldown: claims pause while any row's `until` is in the future. Server-only.
+create table public.provider_cooldowns (
+  provider text primary key check (length(provider) between 1 and 100),
+  until timestamptz not null
+);
+alter table public.provider_cooldowns enable row level security;
+revoke all on table public.provider_cooldowns from public, anon, authenticated;
+grant select, insert, update on table public.provider_cooldowns to service_role;
+
+-- A customer's live jobs (queue-depth limit) without reading their finished history.
+create index extraction_jobs_user_live_idx on public.extraction_jobs (user_id) where status in ('queued', 'running');
+
 -- A customer's oldest due queued job, and the loose scan over customers with queued work.
 create index extraction_jobs_user_due_idx on public.extraction_jobs (kind, user_id, run_after, created_at) where status = 'queued';
 -- A customer's most recent claim: max(last_claimed_at) is one backward index probe.
@@ -73,28 +113,54 @@ drop index if exists public.extraction_jobs_queued_idx;
 
 -- Returns the document's live job id (new or existing), or null when the owner has no such queued invoice document.
 -- The document lock serializes enqueues of one document and makes a concurrent delete wait (or this insert's FK fail).
-create function public.enqueue_extraction_job(p_user_id uuid, p_document_id uuid)
+-- Limits (null = not enforced): p_max_queued = live (queued or running) jobs a customer may have; p_max_pages_month =
+-- pages this UTC month: recorded usage + the pages of live jobs + this document. Only a NEW job is checked, so enqueuing
+-- a document that already has a live job stays idempotent.
+create function public.enqueue_extraction_job(p_user_id uuid, p_document_id uuid, p_max_queued int default null, p_max_pages_month int default null)
 returns uuid
 language plpgsql security invoker set search_path = '' as $$
 declare
   v_id uuid;
+  v_pages int;
+  v_used bigint;
 begin
   if p_user_id is null or p_document_id is null then
     raise exception 'enqueue_extraction_job: user and document are required' using errcode = '22004';
   end if;
-  perform 1 from public.documents d
+  if p_max_queued < 1 or p_max_pages_month < 1 then
+    raise exception 'enqueue_extraction_job: limits must be positive' using errcode = '22023';
+  end if;
+  if p_max_queued is not null or p_max_pages_month is not null then
+    perform pg_advisory_xact_lock(hashtextextended('public.enqueue_extraction_job:' || p_user_id::text, 0));
+  end if;
+  select d.pages into v_pages from public.documents d
    where d.id = p_document_id and d.user_id = p_user_id and d.kind = 'invoice' and d.status = 'queued'
      for update;
   if not found then
     return null;
   end if;
+  select j.id into v_id from public.extraction_jobs j
+   where j.document_id = p_document_id and j.user_id = p_user_id and j.status in ('queued', 'running');
+  if found then
+    return v_id;
+  end if;
+  if p_max_queued is not null and (select count(*) from public.extraction_jobs j
+                                    where j.user_id = p_user_id and j.status in ('queued', 'running')) >= p_max_queued then
+    raise exception 'enqueue_extraction_job: queue limit reached' using errcode = 'QF001';
+  end if;
+  if p_max_pages_month is not null then
+    select coalesce((select sum(u.pages) from public.usage_records u
+                      where u.user_id = p_user_id and u.period_start = (date_trunc('month', now() at time zone 'utc'))::date), 0)
+         + coalesce((select sum(d.pages) from public.extraction_jobs j join public.documents d on d.id = j.document_id
+                      where j.user_id = p_user_id and j.status in ('queued', 'running')), 0)
+      into v_used;
+    if v_used + v_pages > p_max_pages_month then
+      raise exception 'enqueue_extraction_job: monthly page limit reached' using errcode = 'QP001';
+    end if;
+  end if;
   insert into public.extraction_jobs (user_id, document_id, kind) values (p_user_id, p_document_id, 'invoice')
   on conflict (document_id) where status in ('queued', 'running') do nothing
   returning id into v_id;
-  if v_id is null then
-    select j.id into v_id from public.extraction_jobs j
-     where j.document_id = p_document_id and j.user_id = p_user_id and j.status in ('queued', 'running');
-  end if;
   return v_id;
 end $$;
 
@@ -154,6 +220,11 @@ begin
        set status = 'failed', error = 'Processing timed out. Click Reprocess to try again.'
      where d.id = c.document_id and d.user_id = c.user_id and d.status in ('queued', 'processing');
   end loop;
+
+  -- Provider cooldown (a 429 recorded by rate_limit_extraction_job): lease nothing until it has passed. Jobs stay queued.
+  if exists (select 1 from public.provider_cooldowns pc where pc.until > v_now) then
+    return;
+  end if;
 
   -- Expired leases (crashed or stalled workers) don't count, so they never block the queue. All kinds count.
   if (select count(*) from public.extraction_jobs j where j.status = 'running' and j.locked_until > v_now) >= 2 then
@@ -306,6 +377,59 @@ begin
   return 'failed';
 end $$;
 
+-- ---------- rate limited: requeue without using an attempt, and pause claims ----------
+
+-- 'rate_limited': the job is queued again at the end of the cooldown with its attempt given back, its document shows
+--                 'queued', and provider_cooldowns holds the later of the existing and the new end.
+-- After 20 rate limits of one job it is handled exactly as fail_extraction_job(p_retry => true) (attempt consumed;
+-- 'retrying', or 'failed' on the last), so a provider that never recovers can't requeue a job forever.
+-- 'lease_lost': as fail_extraction_job. Same lock order (document, job), the cooldown row last.
+create function public.rate_limit_extraction_job(
+  p_job_id uuid, p_worker text, p_attempt int, p_cooldown_seconds int, p_last_error text, p_document_error text)
+returns text
+language plpgsql security invoker set search_path = '' as $$
+declare
+  v public.extraction_jobs;
+  v_doc uuid;
+  v_user uuid;
+  v_until timestamptz;
+begin
+  if p_cooldown_seconds is null or p_cooldown_seconds not between 1 and 3600
+     or p_document_error is null or length(p_document_error) not between 1 and 500 then
+    raise exception 'rate_limit_extraction_job: invalid arguments' using errcode = '22023';
+  end if;
+  select j.document_id, j.user_id into v_doc, v_user from public.extraction_jobs j where j.id = p_job_id;
+  if not found then
+    return 'lease_lost';
+  end if;
+  perform 1 from public.documents d where d.id = v_doc and d.user_id = v_user for update;
+  if not found then
+    return 'lease_lost';
+  end if;
+  select * into v from public.extraction_jobs j
+   where j.id = p_job_id and j.status = 'running' and j.locked_by = p_worker and j.attempts = p_attempt
+     and j.locked_until > now()
+     for update;
+  if not found then
+    return 'lease_lost';
+  end if;
+
+  v_until := now() + make_interval(secs => p_cooldown_seconds);
+  insert into public.provider_cooldowns (provider, until) values ('extraction', v_until)
+  on conflict (provider) do update set until = greatest(public.provider_cooldowns.until, excluded.until);
+
+  if v.rate_limit_hits >= 20 then
+    return public.fail_extraction_job(p_job_id, p_worker, p_attempt, true, p_cooldown_seconds, p_last_error, p_document_error);
+  end if;
+  update public.extraction_jobs j
+     set status = 'queued', run_after = v_until, attempts = greatest(j.attempts - 1, 0), rate_limit_hits = j.rate_limit_hits + 1,
+         locked_by = null, locked_until = null, last_error = left(p_last_error, 500)
+   where j.id = v.id;
+  update public.documents d set status = 'queued', error = null
+   where d.id = v.document_id and d.user_id = v.user_id and d.status = 'processing';
+  return 'rate_limited';
+end $$;
+
 -- ---------- complete: save the result and finish the job, all or nothing ----------
 
 -- Outcomes:
@@ -383,6 +507,14 @@ begin
     update public.extraction_jobs j
        set status = 'succeeded', finished_at = now(), locked_by = null, locked_until = null, last_error = null
      where j.id = p_job_id;
+    -- One billable row per job that produced a result (nothing read = 'failed' is not billed); the unique job_id makes
+    -- a repeated completion harmless. Same transaction: a result is never saved without its usage, or the reverse.
+    if p_status <> 'failed' then
+      insert into public.usage_records (user_id, document_id, job_id, kind, pages, period_start)
+      select p_user_id, p_document_id, p_job_id, 'invoice', d.pages, (date_trunc('month', now() at time zone 'utc'))::date
+        from public.documents d where d.id = p_document_id
+      on conflict (job_id) do nothing;
+    end if;
   end if;
 end $$;
 
@@ -390,16 +522,20 @@ end $$;
 
 -- Server-only. Supabase's default privileges grant new functions to anon, authenticated and service_role, so each
 -- is revoked by name, not just from PUBLIC.
-revoke execute on function public.enqueue_extraction_job(uuid, uuid) from public, anon, authenticated;
+revoke execute on function public.enqueue_extraction_job(uuid, uuid, int, int) from public, anon, authenticated;
 revoke execute on function public.claim_extraction_job(text, text, int) from public, anon, authenticated;
 revoke execute on function public.renew_extraction_lease(uuid, text, int, int) from public, anon, authenticated;
 revoke execute on function public.fail_extraction_job(uuid, text, int, boolean, int, text, text) from public, anon, authenticated;
+revoke execute on function public.rate_limit_extraction_job(uuid, text, int, int, text, text) from public, anon, authenticated;
 revoke execute on function public.complete_extraction_job(uuid, text, int, uuid, uuid, bigint, text, text, text, jsonb, jsonb, jsonb, jsonb)
   from public, anon, authenticated;
 
-grant execute on function public.enqueue_extraction_job(uuid, uuid) to service_role;
+grant execute on function public.enqueue_extraction_job(uuid, uuid, int, int) to service_role;
 grant execute on function public.claim_extraction_job(text, text, int) to service_role;
 grant execute on function public.renew_extraction_lease(uuid, text, int, int) to service_role;
 grant execute on function public.fail_extraction_job(uuid, text, int, boolean, int, text, text) to service_role;
+grant execute on function public.rate_limit_extraction_job(uuid, text, int, int, text, text) to service_role;
 grant execute on function public.complete_extraction_job(uuid, text, int, uuid, uuid, bigint, text, text, text, jsonb, jsonb, jsonb, jsonb)
   to service_role;
+
+commit;

@@ -5,10 +5,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { RepoError, toRepoError } from "./repo/errors.ts";
 import type { Lease } from "./repo/index.ts";
 import { pgUuid } from "./repo/mappers.ts";
+import { quotaLimits } from "./usage.ts";
 
 /** A claimed job; userId and documentId come from the database row, never from a caller. */
 export type Job = { id: string; userId: string; documentId: string; attempts: number; maxAttempts: number };
 export type FailOutcome = "retrying" | "failed" | "lease_lost";
+export type RateLimitOutcome = FailOutcome | "rate_limited";
 
 export interface JobQueue {
   /** The document's live job id, or null when the owner has no such queued document. Idempotent. */
@@ -19,6 +21,8 @@ export interface JobQueue {
   renew(lease: Lease, leaseSeconds: number): Promise<boolean>;
   /** Records a failure: retried later while attempts remain and `retry` is set, else failed for good. */
   fail(lease: Lease, f: { retry: boolean; delaySeconds: number; lastError: string; message: string }): Promise<FailOutcome>;
+  /** The provider rate-limited us: requeue without using an attempt and pause all claims for `cooldownSeconds`. */
+  rateLimit(lease: Lease, f: { cooldownSeconds: number; lastError: string; message: string }): Promise<RateLimitOutcome>;
 }
 
 type Res = { data: unknown; error: unknown };
@@ -47,7 +51,8 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
   return {
     async enqueue(userId, documentId) {
       const op = "enqueue_extraction_job";
-      const r = await rpc(client, op, { p_user_id: id(op, userId), p_document_id: id(op, documentId) });
+      const { maxQueued, maxPagesMonth } = quotaLimits(); // null = not enforced (no approved limits yet)
+      const r = await rpc(client, op, { p_user_id: id(op, userId), p_document_id: id(op, documentId), p_max_queued: maxQueued, p_max_pages_month: maxPagesMonth });
       return typeof r === "string" ? r : null;
     },
     async claim(worker, leaseSeconds) {
@@ -66,6 +71,13 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
       });
       if (r === "retrying" || r === "failed" || r === "lease_lost") return r;
       throw new RepoError("unavailable", "fail_extraction_job");
+    },
+    async rateLimit(l, f) {
+      const r = await rpc(client, "rate_limit_extraction_job", {
+        ...lease(l), p_cooldown_seconds: f.cooldownSeconds, p_last_error: f.lastError, p_document_error: f.message,
+      });
+      if (r === "rate_limited" || r === "retrying" || r === "failed" || r === "lease_lost") return r;
+      throw new RepoError("unavailable", "rate_limit_extraction_job");
     },
   };
 }
