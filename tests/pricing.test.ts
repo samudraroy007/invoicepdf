@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COUNTRY_TIERS, LOCAL_PRICES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, planChange, regionalPricing, tierFor } from "../lib/pricing.ts";
+import { COUNTRY_TIERS, LOCAL_PRICES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, charmPrice, planChange, regionalPricing, tierFor } from "../lib/pricing.ts";
 import fs from "node:fs";
 import { detectCountry, regionLabel, resolveDisplayPricing } from "../lib/region.ts";
 import type { Doc } from "../lib/schema.ts";
@@ -20,19 +20,33 @@ test("country tiers: listed countries map to their tier, everything else to Tier
 });
 
 test("regional prices: tier USD prices, with INR for India and GBP for the UK", () => {
-  assert.deepEqual(labels("US"), ["$9", "$29", "$79"]);
-  assert.deepEqual(labels("PL"), ["$7", "$21", "$55"]);
-  assert.deepEqual(labels("MX"), ["$5", "$16", "$43"]);
-  assert.deepEqual(labels("BD"), ["$4", "$12", "$32"]);
-  assert.deepEqual(labels("IN"), ["₹499", "₹1,499", "₹3,999"]);
-  assert.deepEqual(labels("GB"), ["£8", "£25", "£69"]);
-  assert.deepEqual(labels(null), ["$9", "$29", "$79"]);
+  assert.deepEqual(labels("US"), ["$8.99", "$28.99", "$78.99"]);
+  assert.deepEqual(labels("PL"), ["$6.99", "$20.99", "$54.99"]);
+  assert.deepEqual(labels("MX"), ["$4.99", "$15.99", "$42.99"]);
+  assert.deepEqual(labels("BD"), ["$3.99", "$11.99", "$31.99"]);
+  assert.deepEqual(labels("IN"), ["₹498.99", "₹1,498.99", "₹3,998.99"]);
+  assert.deepEqual(labels("GB"), ["£7.99", "£24.99", "£68.99"]);
+  assert.deepEqual(labels(null), ["$8.99", "$28.99", "$78.99"]);
+
+  const perPage = (country: string | null) => PLAN_IDS.map((p) => regionalPricing(country).prices[p].perPage);
+  assert.deepEqual(perPage("US"), ["$0.09", "$0.029", "$0.016"]);
+  assert.deepEqual(perPage("IN"), ["₹5", "₹1.5", "₹0.8"]);
 
   const india = regionalPricing("in");
   assert.equal(india.tier, 4);
   assert.equal(india.currency, "INR");
   assert.equal(india.localCurrency, true);
   assert.equal(regionalPricing("PK").localCurrency, false);
+});
+
+test("yearly: 10 months up front, shown per month on the same three cards", () => {
+  const yearly = (country: string | null) => PLAN_IDS.map((p) => regionalPricing(country).prices[p].yearly);
+  assert.deepEqual(yearly("US").map((y) => [y.label, y.perMonthLabel]), [["$89.99", "$7.50"], ["$289.99", "$24.17"], ["$789.99", "$65.83"]]);
+  assert.deepEqual(yearly("IN").map((y) => [y.label, y.perMonthLabel]), [["₹4,989.99", "₹415.83"], ["₹14,989.99", "₹1,249.17"], ["₹39,989.99", "₹3,332.50"]]);
+  assert.deepEqual(yearly("GB").map((y) => y.perMonthLabel), ["£6.67", "£20.83", "£57.50"]);
+  // .99 never rounds up
+  assert.deepEqual([9, 95.88, 7.5, 8, 108].map(charmPrice), [8.99, 94.99, 6.99, 7.99, 107.99]);
+  assert.equal(regionalPricing("IN").prices.pro.yearly.priceKey, "pro-in-inr-year");
 });
 
 test("each distinct price has a stable, unique key for mapping to payment-provider plans later", () => {
@@ -75,7 +89,7 @@ test("detection: browser language only when no IP country is available, then Tie
   assert.deepEqual(detectCountry(h({})), { country: null, source: "default" });
   // Tor exit: no location, and a browser-language guess must not unlock cheaper prices.
   assert.deepEqual(detectCountry(h({ "cf-ipcountry": "T1", "accept-language": "en-IN" })), { country: null, source: "default" });
-  assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$29");
+  assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$28.99");
 });
 
 test("no manual override: query strings, cookies and custom headers are ignored", () => {
@@ -86,7 +100,7 @@ test("no manual override: query strings, cookies and custom headers are ignored"
   const r = resolveDisplayPricing(tried);
   assert.equal(r.country, null);
   assert.equal(r.pricing.tier, 1);
-  assert.equal(r.pricing.prices.starter.label, "$9");
+  assert.equal(r.pricing.prices.starter.label, "$8.99");
   assert.equal(detectCountry.length, 1, "detectCountry takes only the request headers");
 });
 

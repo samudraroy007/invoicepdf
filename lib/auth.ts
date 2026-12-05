@@ -130,7 +130,8 @@ export async function oauthCallback(sb: Auth, params: URLSearchParams): Promise<
 // ── Which requests need an account ─────────────────────────────
 export type Gate = { kind: "next" } | { kind: "login"; next: string } | { kind: "app" } | { kind: "deny"; status: 401 | 503 };
 
-const isProtected = (path: string) => path === "/app" || path.startsWith("/app/") || path.startsWith("/api/");
+// Webhooks come from the payment provider with no session; they authenticate by signature instead.
+const isProtected = (path: string) => path === "/app" || path.startsWith("/app/") || (path.startsWith("/api/") && !path.startsWith("/api/webhooks/"));
 
 /**
  * /app pages and every /api route need a signed-in user. Without Supabase settings: open in development (local

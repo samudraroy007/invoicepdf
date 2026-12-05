@@ -75,6 +75,8 @@ class Query {
           sql = `update ${table} t set ${cols.map((c) => `${c} = v.${c}`)} from jsonb_populate_record(null::${table}, ${p(JSON.stringify(this.values))}::jsonb) v${where} returning to_jsonb(t) as r`;
         } else sql = `delete from ${table} t${where} returning to_jsonb(t) as r`;
       }
+      // Like PostgREST's return=minimal: a write without .select() has no RETURNING, so it needs no SELECT grant.
+      if (this.kind !== "select" && !this.returning) sql = sql.replace(/ returning to_jsonb\(t\) as r$/, "");
       const { rows } = await asService<{ r: Record<string, unknown> }>(this.db, sql, params);
       const data = rows.map((x) => pick(x.r, this.kind === "select" ? this.cols : (this.returning ?? "*")));
       return { data: this.kind === "select" || this.returning ? data : null, error: null };

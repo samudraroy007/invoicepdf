@@ -23,7 +23,7 @@ export const jobs: { queue: JobQueue | null; trigger: (count: number) => Promise
 const START_FAILED = "Processing couldn't start. Click Reprocess to try again.";
 const LIMIT_MESSAGES: Record<string, string> = {
   [QUEUE_FULL]: "Too many documents are waiting to be processed. Wait for some to finish, then click Reprocess.",
-  [PAGE_LIMIT]: "The monthly page limit has been reached. Click Reprocess once it resets or is raised.",
+  [PAGE_LIMIT]: "Your monthly page limit has been reached. Upgrade on the Plan and billing page, or click Reprocess once it resets next month.",
 };
 
 /**

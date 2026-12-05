@@ -1,0 +1,102 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { BRAND } from "@/lib/brand";
+import { PLANS, type PlanId } from "@/lib/pricing";
+
+type RazorpayCtor = new (o: Record<string, unknown>) => { open(): void };
+declare global { interface Window { Razorpay?: RazorpayCtor } }
+
+let script: Promise<void> | null = null;
+const loadCheckout = () => (script ??= new Promise<void>((resolve, reject) => {
+  const s = document.createElement("script");
+  s.src = "https://checkout.razorpay.com/v1/checkout.js";
+  s.onload = () => resolve();
+  s.onerror = () => { script = null; reject(new Error("Checkout couldn't load")); };
+  document.body.appendChild(s);
+}));
+
+/** The period picked in PlanCards' Monthly | Yearly toggle. */
+const chosenInterval = () => ((document.querySelector('input[name="billing-period"]:checked') as HTMLInputElement | null)?.value === "yearly" ? "year" : "month");
+
+async function post(url: string, body?: unknown) {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? "Something went wrong. Try again.");
+  return json;
+}
+
+/** Subscribe (no plan yet) or change plan. Payment success grants nothing here: the webhook activates the plan. */
+export function PlanButton({ plan, label, primary, change }: { plan: PlanId; label: string; primary: boolean; change: boolean }) {
+  const router = useRouter();
+  const [state, setState] = useState<"idle" | "busy" | "activating" | "done">("idle");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function click() {
+    setMsg(null);
+    setState("busy");
+    try {
+      if (change) {
+        if (!confirm(`Switch to ${PLANS[plan].name} (${chosenInterval() === "year" ? "yearly" : "monthly"})? An upgrade starts now and charges the difference; a downgrade starts at your next renewal.`)) return setState("idle");
+        const r = await post("/api/billing/change", { plan, interval: chosenInterval() });
+        setMsg(r.scheduled ? "Done. Your new plan starts at your next renewal." : "Done. Your new plan will show here in a moment.");
+        setState("done");
+        setTimeout(() => router.refresh(), 3000);
+        return;
+      }
+      const { subscriptionId, keyId } = await post("/api/billing/subscribe", { plan, interval: chosenInterval() });
+      await loadCheckout();
+      new window.Razorpay!({
+        key: keyId,
+        subscription_id: subscriptionId,
+        name: BRAND.name,
+        description: `${PLANS[plan].name} plan`,
+        handler: () => {
+          setState("activating");
+          // The webhook usually lands within seconds; re-render the server page until it shows the plan.
+          let n = 0;
+          const t = setInterval(() => { router.refresh(); if (++n >= 10) clearInterval(t); }, 3000);
+        },
+        modal: { ondismiss: () => setState("idle") },
+      }).open();
+    } catch (e) {
+      setMsg((e as Error).message);
+      setState("idle");
+    }
+  }
+
+  return (
+    <>
+      <button type="button" onClick={click} disabled={state !== "idle"} className={`w-full justify-center ${primary ? "btn-primary" : "btn"}`}>
+        {state === "busy" ? "Please wait…" : state === "activating" ? "Activating…" : label}
+      </button>
+      {state === "activating" && <p className="mt-2 text-center text-xs text-muted" role="status">Payment received. Activating your plan, this takes a few seconds.</p>}
+      {msg && <p className="mt-2 text-center text-xs text-muted" role="status">{msg}</p>}
+    </>
+  );
+}
+
+/** One-click cancel at the end of the paid period. */
+export function CancelButton({ until }: { until: string | null }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function click() {
+    if (!confirm(until ? `Cancel your plan? You keep it until ${until}, and you won't be charged again.` : "Cancel your plan? You won't be charged again.")) return;
+    setBusy(true);
+    try {
+      await post("/api/billing/cancel");
+      router.refresh();
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className="btn" onClick={click} disabled={busy}>{busy ? "Cancelling…" : "Cancel plan"}</button>
+      {msg && <p className="mt-2 text-xs text-red" role="alert">{msg}</p>}
+    </>
+  );
+}

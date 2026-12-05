@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { SUPABASE_KEY, SUPABASE_URL } from "./config";
 
 /** Per-request client acting as the signed-in user (RLS applies). Server Components can't set cookies; the proxy refreshes them. */
@@ -16,8 +17,10 @@ export async function supabaseServer() {
   });
 }
 
-/** The verified user (checked with the Auth server, not just read from the cookie), or null. */
-export async function currentUser() {
+/** The verified user (checked with the Auth server, not just read from the cookie), or null.
+ * cache(): one getUser() per server render (layout + page share it); React scopes the memo to that request's render,
+ * so it never crosses requests. Route handlers and server actions aren't a render pass: there every call re-checks. */
+export const currentUser = cache(async () => {
   const { data } = await (await supabaseServer()).auth.getUser();
   return data.user;
-}
+});

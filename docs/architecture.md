@@ -10,7 +10,7 @@ Status as of Stage 1. Stack: Vercel · Supabase (Postgres, Auth, private Storage
 | 4 Data migration | Plan below, not started |
 | 5 Background jobs | Queue, claim function (fair between customers) and worker built (`20261128000000`, `lib/worker.ts`); migration **not applied** to Supabase; Netlify background worker + 5-min scheduled dispatcher built and tested locally only, not deployed (`docs/netlify.md`) |
 | 6 Security | Partly in schema (RLS, private bucket, limits); rest below |
-| Billing | Schema only. No Razorpay code, no live payments |
+| Billing | Razorpay Subscriptions (test mode first): `lib/billing.ts`, `lib/razorpay.ts`, `/api/billing/*`, `/api/webhooks/razorpay` |
 
 ## Access model (enforced in `20261122000000_initial_schema.sql`)
 
@@ -64,7 +64,13 @@ Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup
 
 Pre-existing nit: `friendly()` in `lib/pipeline.ts` falls back to the raw error message, so a missing file shows the server's file path to the user. Fix it when the pipeline moves to the worker.
 
-## Billing: Razorpay Subscriptions (prepared, not built)
+## Billing: Razorpay Subscriptions (built)
+
+Built as below. Plans: `scripts/razorpay-plans.mjs` → `lib/razorpay-plans.json` (one Razorpay plan per priceKey, tagged
+`notes.app = invoicepdf` because the Razorpay account is shared). Page limits: the plan's `monthly_page_limit`, or
+`FREE_MONTHLY_PAGES` without one, passed to the existing database limit (UTC calendar month, not the billing period).
+Plan changes keep the subscription's region and currency; upgrades apply now, downgrades and interval switches at renewal.
+Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel and resubscribe instead).
 
 1. Server creates a Razorpay subscription for a plan → returns `subscription_id` → browser opens Razorpay Checkout.
 2. The browser's success callback grants **nothing**. It only shows "activating…" and may ask the server to re-fetch the subscription from Razorpay's API (server to server).

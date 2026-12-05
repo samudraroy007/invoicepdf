@@ -4,6 +4,7 @@ import { MAX_MB } from "@/lib/extract";
 import { ownerId, unauthorized } from "@/lib/owner";
 import { PAGE_LIMIT, UPLOAD_LIMIT, logRepoError, toRepoError } from "@/lib/repo/errors";
 import { createIntent, rejectIntent, UPLOAD_BUCKET } from "@/lib/uploads";
+import { effectiveLimit, planPageLimit } from "@/lib/billing";
 import { quotaLimits } from "@/lib/usage";
 import { sanitizeFileName } from "@/lib/upload";
 
@@ -33,7 +34,8 @@ export async function POST(req: Request) {
 
   try {
     const sb = client();
-    const intent = await createIntent(sb, owner, sanitizeFileName(fileName), size, sha256, { maxPages: quotaLimits().maxPagesMonth });
+    const maxPages = effectiveLimit(await planPageLimit(() => sb, owner), quotaLimits().maxPagesMonth);
+    const intent = await createIntent(sb, owner, sanitizeFileName(fileName), size, sha256, { maxPages });
     // This owner's identical file was already hash-verified and finalized: no upload URL, finalize returns that document.
     if (intent.finalized) return NextResponse.json({ intentId: intent.id, finalized: true, expiresAt: intent.expiresAt }, { status: 200 });
     const { data, error } = await sb.storage.from(UPLOAD_BUCKET).createSignedUploadUrl(intent.storagePath); // no upsert: one object per path
@@ -46,7 +48,7 @@ export async function POST(req: Request) {
   } catch (e) {
     const err = toRepoError("create_upload_intent", e);
     if (err.code === "quota") {
-      return bad(err.sqlState === PAGE_LIMIT ? "The monthly page limit has been reached." : err.sqlState === UPLOAD_LIMIT ? "Too many uploads are in progress. Wait for some to finish, then try again." : "Too many documents are waiting to be processed. Wait for some to finish.", 429);
+      return bad(err.sqlState === PAGE_LIMIT ? "Your monthly page limit has been reached. Upgrade on the Plan and billing page, or wait until next month." : err.sqlState === UPLOAD_LIMIT ? "Too many uploads are in progress. Wait for some to finish, then try again." : "Too many documents are waiting to be processed. Wait for some to finish.", 429);
     }
     logRepoError(err);
     return err.code === "config" ? bad("File storage is not configured correctly. Contact support.", 500) : bad("Uploads are temporarily unavailable. Try again shortly.", 503);

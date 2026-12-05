@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CloudUpload, FileText, SearchX, Search } from "lucide-react";
+import { statusKey } from "@/lib/autorefresh";
 import { AutoRefresh } from "@/components/bits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
@@ -52,7 +53,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   return (
     <div className="space-y-5">
-      <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} />
+      <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} state={statusKey(all)} />
       <PageHeader
         title="Documents"
         description={all.length ? `${all.length} uploaded` : "Invoices you upload appear here."}

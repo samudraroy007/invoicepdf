@@ -24,7 +24,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
 
   return (
     <div className="space-y-5">
-      <AutoRefresh active={busy} />
+      <AutoRefresh active={busy} state={doc.status} />
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0">
           <Link href="/app/documents" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ChevronLeft className="size-4" /> Documents</Link>

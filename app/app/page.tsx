@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, FileSpreadsheet, FileText, SearchCheck, Sheet, XCircle } from "lucide-react";
+import { statusKey } from "@/lib/autorefresh";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { ExportButton } from "@/components/ExportButton";
 import { exportCheck } from "@/lib/review";
@@ -42,7 +43,7 @@ export default async function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <AutoRefresh active={busy} />
+      <AutoRefresh active={busy} state={statusKey(docs)} />
       <PageHeader
         title="Overview"
         description="Upload supplier invoices, review what was extracted, export to Excel."

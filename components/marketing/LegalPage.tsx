@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { BRAND } from "@/lib/brand";
 
-const DOCS = [["Terms of service", "/terms"], ["Privacy policy", "/privacy"], ["Data processing addendum", "/dpa"]] as const;
+const DOCS = [["Terms of service", "/terms"], ["Privacy policy", "/privacy"], ["Refund and cancellation", "/refund"], ["Data processing addendum", "/dpa"]] as const;
 
 /** Shell for legal pages: title, last-updated date and links between the policies. */
 export function LegalPage({ title, children }: { title: string; children: ReactNode }) {
