@@ -5,9 +5,10 @@ import type { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import * as cancel from "../app/api/billing/cancel/route.ts";
 import * as subscribe from "../app/api/billing/subscribe/route.ts";
 import * as webhook from "../app/api/webhooks/razorpay/route.ts";
-import { handleWebhook, planPageLimit, verifySignature } from "../lib/billing.ts";
+import { cancelSubscription, handleWebhook, planPageLimit, verifySignature, type SubscriptionRow } from "../lib/billing.ts";
 import { createJobQueue } from "../lib/queue.ts";
 import { FREE_MONTHLY_PAGES, PLANS, regionalPricing } from "../lib/pricing.ts";
 import { resolveDisplayPricing } from "../lib/region.ts";
@@ -218,4 +219,31 @@ test("the proxy lets Razorpay reach the webhook without a session; other API rou
   const { gate } = await import("../lib/auth.ts");
   assert.deepEqual(gate("/api/webhooks/razorpay", "", false, true, true), { kind: "next" });
   assert.deepEqual(gate("/api/billing/subscribe", "", false, true, true), { kind: "deny", status: 401 });
+});
+
+test("cancel: the app's button and the owner command share one path that tells Razorpay and shows \"Cancels on\"", async () => {
+  await created();
+  await send(delivery("subscription.activated"));
+  const calls = fakeRazorpay();
+  assert.equal((await cancel.POST()).status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.razorpay.com/v1/subscriptions/sub_A/cancel");
+  assert.deepEqual(calls[0].body, { cancel_at_cycle_end: true }, "an active plan keeps its paid period");
+  assert.equal((await row() as unknown as SubscriptionRow).cancel_at_period_end, true);
+  assert.equal((await cancel.POST()).status, 200);
+  assert.equal(calls.length, 1, "a second cancel doesn't call Razorpay again");
+  // A later renewal-style webhook (Razorpay still says "active") must not clear the flag.
+  await send(delivery("subscription.charged", { at: T0 + 60 }));
+  assert.equal((await row() as unknown as SubscriptionRow).cancel_at_period_end, true);
+
+  // Owner command path: same function, any Razorpay caller. Nothing paid yet = ends now.
+  await created(USER_B, "sub_B");
+  await db.query("update public.subscriptions set status = 'authenticated' where provider_subscription_id = 'sub_B'");
+  // If Razorpay refuses, the app doesn't claim it's cancelled.
+  await assert.rejects(cancelSubscription(client, await row("sub_B") as unknown as SubscriptionRow, async () => { throw new Error("razorpay down"); }));
+  assert.equal((await row("sub_B") as unknown as SubscriptionRow).cancel_at_period_end, false);
+  const sent: unknown[] = [];
+  await cancelSubscription(client, await row("sub_B") as unknown as SubscriptionRow, async (path, body) => void sent.push(path, body));
+  assert.deepEqual(sent, ["/subscriptions/sub_B/cancel", { cancel_at_cycle_end: false }]);
+  assert.equal((await row("sub_B") as unknown as SubscriptionRow).cancel_at_period_end, true);
 });

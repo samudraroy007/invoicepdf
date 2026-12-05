@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { findSubscription, LIVE_STATUSES } from "@/lib/billing";
+import { cancelSubscription, findSubscription, LIVE_STATUSES } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { billingDb, razorpay } from "@/lib/razorpay";
-import { toRepoError } from "@/lib/repo/errors";
 import { authConfigured } from "@/lib/supabase/config";
 import { currentUser } from "@/lib/supabase/server";
 
@@ -16,11 +15,7 @@ export async function POST() {
   try {
     const sub = await findSubscription(billingDb.client, user.id, LIVE_STATUSES);
     if (!sub) return NextResponse.json({ error: "You don't have a plan to cancel." }, { status: 404 });
-    if (sub.cancel_at_period_end) return NextResponse.json({ ok: true });
-    // Only an active plan has a paid period to finish; authenticated (never charged) or pending (renewal unpaid) ends now.
-    await razorpay("POST", `/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: sub.status === "active" });
-    const up = await billingDb.client().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id);
-    if (up.error) throw toRepoError("cancel_subscription", up.error);
+    await cancelSubscription(billingDb.client, sub, (path, body) => razorpay("POST", path, body));
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error(`[billing] cancel failed: ${(e as Error).message}`);
