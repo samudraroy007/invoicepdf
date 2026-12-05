@@ -82,6 +82,21 @@ export async function planPageLimit(client: () => SupabaseClient, userId: string
 /** The stricter of the plan limit and the optional MONTHLY_PAGE_LIMIT env cap (null = no env cap). */
 export const effectiveLimit = (plan: number, env: number | null) => (env === null ? plan : Math.min(plan, env));
 
+/**
+ * Cancels a live subscription at the end of its paid period (at once if nothing is paid yet: authenticated, or pending
+ * with the renewal unpaid) and records cancel_at_period_end. Razorpay reports nothing about a scheduled cancel until the
+ * period ends (checked in test mode: the entity is unchanged and retrieve_scheduled_changes is empty), so a cancel made
+ * in the Razorpay Dashboard can't be shown. Every cancel goes through here: the app's button, the owner command
+ * (scripts/cancel-subscription.mjs) and any admin panel. `call` is the Razorpay POST, passed in to keep this file
+ * framework-neutral.
+ */
+export async function cancelSubscription(client: () => SupabaseClient, sub: SubscriptionRow, call: (path: string, body: unknown) => Promise<unknown>) {
+  if (sub.cancel_at_period_end) return;
+  await call(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: sub.status === "active" });
+  const up = await client().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id);
+  if (up.error) throw toRepoError("cancel_subscription", up.error);
+}
+
 type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> | unknown[] };
 const iso = (s: number | null | undefined) => (typeof s === "number" && s > 0 ? new Date(s * 1000).toISOString() : undefined);
 const AUDITED: Record<string, string> = { "subscription.activated": "subscription.activated", "subscription.cancelled": "subscription.cancelled" };

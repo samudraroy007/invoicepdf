@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AsyncLocalStorage } from "node:async_hooks";
 import { COUNTRY_TIERS, LOCAL_PRICES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, charmPrice, planChange, regionalPricing, tierFor } from "../lib/pricing.ts";
 import fs from "node:fs";
 import { detectCountry, regionLabel, resolveDisplayPricing } from "../lib/region.ts";
@@ -74,27 +75,56 @@ test("plans: proposed limits, recommended plan and upgrade/downgrade labels", ()
 
 const h = (init: Record<string, string>) => new Headers(init);
 
-test("detection: Vercel IP country first, then Cloudflare", () => {
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "IN", "cf-ipcountry": "GB", "accept-language": "en-US" })), { country: "IN", source: "ip" });
-  assert.deepEqual(detectCountry(h({ "CF-IPCountry": "pk", "accept-language": "en-GB" })), { country: "PK", source: "ip" });
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "XX", "cf-ipcountry": "BR" })), { country: "BR", source: "ip" });
-  assert.deepEqual(detectCountry(h({ "x-vercel-ip-country": "garbage", "cf-ipcountry": "MX" })), { country: "MX", source: "ip" });
+/** Runs fn as if inside a Netlify function whose platform geo says `code` (what getContext() reads). */
+function onNetlify<T>(code: string | undefined, fn: () => T): T {
+  const store = (globalThis as Record<symbol, AsyncLocalStorage<unknown>>)[Symbol.for("@netlify/functions/request-context-store")];
+  return store.run({ context: { geo: code ? { country: { code } } : {} } }, fn);
+}
+/** Runs fn with process.env.VERCEL set, as on Vercel. */
+function onVercel<T>(fn: () => T): T {
+  process.env.VERCEL = "1";
+  try { return fn(); } finally { delete process.env.VERCEL; }
+}
+const prod = (init: Record<string, string>) => detectCountry(h(init), undefined, false);
+
+test("detection: Netlify's platform geo sets the country; client headers can't override it", () => {
+  assert.deepEqual(onNetlify("in", () => detectCountry(h({ "x-vercel-ip-country": "PK", "accept-language": "en-US" }))), { country: "IN", source: "ip" });
+  assert.deepEqual(onNetlify("IN", () => resolveDisplayPricing(h({}))).pricing.currency, "INR");
+  assert.deepEqual(onNetlify("XX", () => detectCountry(h({}), undefined, false)), { country: null, source: "default" });
+  assert.deepEqual(onNetlify(undefined, () => detectCountry(h({ "accept-language": "en-PK" }), undefined, false)), { country: null, source: "default" });
 });
 
-test("detection: browser language only when no IP country is available, then Tier 1", () => {
-  assert.deepEqual(detectCountry(h({ "accept-language": "en-GB,en;q=0.9" })), { country: "GB", source: "language" });
-  assert.deepEqual(detectCountry(h({ "cf-ipcountry": "XX", "accept-language": "hi-IN" })), { country: "IN", source: "language" });
-  assert.deepEqual(detectCountry(h({ "accept-language": "zh-Hant-TW" })), { country: "TW", source: "language" });
-  assert.deepEqual(detectCountry(h({ "accept-language": "en, fr" })), { country: null, source: "default" });
-  assert.deepEqual(detectCountry(h({})), { country: null, source: "default" });
+test("detection: spoofed edge headers are ignored off their own host", () => {
+  // Not on Vercel and no Cloudflare in front of us: anyone can send these.
+  assert.deepEqual(prod({ "x-vercel-ip-country": "PK" }), { country: null, source: "default" });
+  assert.deepEqual(prod({ "cf-ipcountry": "PK" }), { country: null, source: "default" });
+  assert.deepEqual(onNetlify("US", () => detectCountry(h({ "x-vercel-ip-country": "PK", "cf-ipcountry": "PK" }))), { country: "US", source: "ip" });
+  // On Vercel, Vercel's own header is trusted.
+  assert.deepEqual(onVercel(() => detectCountry(h({ "x-vercel-ip-country": "in", "accept-language": "en-US" }))), { country: "IN", source: "ip" });
+  assert.deepEqual(onVercel(() => prod({ "x-vercel-ip-country": "garbage", "accept-language": "en-PK" })), { country: null, source: "default" });
+});
+
+test("detection: Accept-Language never changes the production price", () => {
+  for (const lang of ["en-PK", "hi-IN", "en-GB,en;q=0.9"]) {
+    assert.deepEqual(prod({ "accept-language": lang }), { country: null, source: "default" });
+    assert.equal(onNetlify(undefined, () => detectCountry(h({ "accept-language": lang }), undefined, false)).country, null);
+  }
+});
+
+test("detection (development only): browser language when no IP country is available, then Tier 1", () => {
+  assert.deepEqual(detectCountry(h({ "accept-language": "en-GB,en;q=0.9" }), undefined, true), { country: "GB", source: "language" });
+  assert.deepEqual(detectCountry(h({ "accept-language": "hi-IN" }), "XX", true), { country: "IN", source: "language" });
+  assert.deepEqual(detectCountry(h({ "accept-language": "zh-Hant-TW" }), undefined, true), { country: "TW", source: "language" });
+  assert.deepEqual(detectCountry(h({ "accept-language": "en, fr" }), undefined, true), { country: null, source: "default" });
+  assert.deepEqual(detectCountry(h({}), undefined, true), { country: null, source: "default" });
   // Tor exit: no location, and a browser-language guess must not unlock cheaper prices.
-  assert.deepEqual(detectCountry(h({ "cf-ipcountry": "T1", "accept-language": "en-IN" })), { country: null, source: "default" });
+  assert.deepEqual(detectCountry(h({ "accept-language": "en-IN" }), "T1", true), { country: null, source: "default" });
   assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$28.99");
 });
 
 test("no manual override: query strings, cookies and custom headers are ignored", () => {
   const tried = h({
-    cookie: "country=IN; tier=4", "x-country": "IN", "x-pricing-tier": "4",
+    cookie: "country=IN; tier=4", "x-country": "IN", "x-pricing-tier": "4", "x-nf-geo": btoa(JSON.stringify({ country: { code: "IN" } })),
     referer: "https://example.test/pricing?country=IN", "x-forwarded-uri": "/pricing?country=IN",
   });
   const r = resolveDisplayPricing(tried);
@@ -105,13 +135,13 @@ test("no manual override: query strings, cookies and custom headers are ignored"
 });
 
 test("labels: only IP detection names a definite country; currency always shown", () => {
-  const label = (init: Record<string, string>) => resolveDisplayPricing(h(init)).label;
-  assert.equal(label({ "x-vercel-ip-country": "IN" }), "Pricing shown for India (INR)");
-  assert.equal(label({ "cf-ipcountry": "GB" }), "Pricing shown for United Kingdom (GBP)");
-  assert.equal(label({ "x-vercel-ip-country": "PK" }), "Pricing shown for Pakistan (USD)");
-  assert.equal(label({ "x-vercel-ip-country": "JP" }), "Pricing shown for Japan (USD)");
-  assert.equal(label({ "accept-language": "en-IN" }), "Estimated pricing based on your browser region: India (INR)");
-  assert.equal(label({}), "Standard international pricing (USD)");
+  const label = (code: string | undefined, init: Record<string, string> = {}) => onNetlify(code, () => resolveDisplayPricing(h(init))).label;
+  assert.equal(label("IN"), "Pricing shown for India (INR)");
+  assert.equal(label("GB"), "Pricing shown for United Kingdom (GBP)");
+  assert.equal(label("PK"), "Pricing shown for Pakistan (USD)");
+  assert.equal(label("JP"), "Pricing shown for Japan (USD)");
+  assert.equal(regionLabel("IN", "language", "INR"), "Estimated pricing based on your browser region: India (INR)");
+  assert.equal(label(undefined), "Standard international pricing (USD)");
   assert.equal(regionLabel(null, "ip", "USD"), "Standard international pricing (USD)");
 });
 
@@ -125,6 +155,7 @@ test("consistency: landing, /pricing and /app/billing all use the one server-sid
   // Same request headers give identical prices and labels wherever they are rendered.
   const req = { "x-vercel-ip-country": "BD", "accept-language": "en-US" };
   assert.deepEqual(resolveDisplayPricing(h(req)), resolveDisplayPricing(h(req)));
+  assert.match(fs.readFileSync("app/api/billing/subscribe/route.ts", "utf8"), /resolveDisplayPricing\(req\.headers\)/, "checkout must use the display resolver");
 });
 
 test("no country picker or client-side detection anywhere in the UI", () => {

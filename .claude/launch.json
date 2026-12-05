@@ -18,6 +18,17 @@
         "dev:mock"
       ],
       "port": 3010
+    },
+    {
+      "name": "admin-hub",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "admin-hub",
+        "run",
+        "dev"
+      ],
+      "port": 3100
     }
   ]
 }

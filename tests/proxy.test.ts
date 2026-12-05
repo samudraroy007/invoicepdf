@@ -70,3 +70,16 @@ test("refreshed session cookies reach the browser on render, redirect and deny",
   const { res } = await hit("/app", { claims: true, refresh: true });
   assert.equal(res.headers.get("cache-control"), "private, no-store", "setAll's cache headers are kept");
 });
+
+test("an OAuth code that Supabase sent to the landing page goes to /auth/callback, and nothing else is carried", async () => {
+  for (const claims of [false, true]) {
+    const r = await hit("/?code=abc-123&next=//evil.example&redirect=https://evil.example", { claims });
+    assert.equal(r.res.status, 307);
+    assert.equal(r.to, "/auth/callback?code=abc-123");
+    assert.equal(new URL(r.res.headers.get("location")!).origin, "http://app.test");
+  }
+  assert.ok((await hit("/", { claims: false })).rendered, "the landing page without a code renders as before");
+  assert.ok((await hit("/?code=", { claims: false })).rendered, "an empty code is not forwarded");
+  const config = (await import("../proxy.ts")).config;
+  assert.deepEqual(config.matcher[0], { source: "/", has: [{ type: "query", key: "code" }] }, "only / with ?code reaches the proxy");
+});

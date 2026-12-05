@@ -17,9 +17,11 @@
     "test:pg": "node --import ./tests/setup.mjs --test --test-concurrency=1 tests/pg/*.pg.ts",
     "backup": "node scripts/backup-data.mjs",
     "assign-owner": "node scripts/assign-owner.mjs",
-    "sample": "node scripts/make-sample-invoice.mjs"
+    "sample": "node scripts/make-sample-invoice.mjs",
+    "cancel-subscription": "node --env-file=.env.local scripts/cancel-subscription.mjs"
   },
   "dependencies": {
+    "@netlify/functions": "^6.1.2",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "exceljs": "^4.4.0",

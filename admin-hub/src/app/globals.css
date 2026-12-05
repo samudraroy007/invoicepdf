@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+/* Same tokens as the main app's app/globals.css. */
+@theme inline {
+  --color-canvas: #e9ebef;
+  --color-panel: #ffffff;
+  --color-side: #f7f8fa;
+  --color-line: #eceef2;
+  --color-ink: #141a2e;
+  --color-muted: #6b7280;
+  --color-violet: #8b7cf6;
+  --color-violet-soft: #f1effe;
+  --color-orange: #f08a3c;
+  --color-orange-soft: #fff4ec;
+  --color-green: #2fb36d;
+  --color-green-soft: #e8f7ef;
+  --color-red: #e5484d;
+  --color-red-soft: #fdecec;
+  --font-sans: var(--font-geist-sans);
+}
+
+@layer base {
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  body {
+    background: var(--color-side);
+    color: var(--color-ink);
+  }
+}
+
+@utility card {
+  @apply rounded-xl border border-line bg-panel;
+}
+@utility btn {
+  @apply inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn border-violet bg-violet text-white hover:bg-violet/90;
+}
+@utility btn-danger {
+  @apply btn border-red text-red hover:bg-red-soft;
+}
+@utility input {
+  @apply rounded-lg border border-line bg-panel px-2.5 py-1.5 text-sm outline-none focus:border-violet focus:ring-2 focus:ring-violet/20;
+}
+@utility th {
+  @apply px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted;
+}
+@utility td {
+  @apply border-t border-line px-3 py-2 align-top;
+}
