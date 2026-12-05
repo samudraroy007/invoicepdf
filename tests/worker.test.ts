@@ -25,7 +25,7 @@ import { createSupabaseRepo } from "../lib/repo/supabase.ts";
 import { emptyInvoice, type Doc } from "../lib/schema.ts";
 import { retryable, retryDelaySeconds, runWorker, workerAuthorized } from "../lib/worker.ts";
 import { pending } from "./next-server-stub.mjs";
-import { asService, migrate } from "./pglite.ts";
+import { asService, givePlan, migrate } from "./pglite.ts";
 import { pgrest } from "./postgrest.ts";
 import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
 import { buildPdf } from "./synthetic-pdf.ts";
@@ -42,6 +42,7 @@ const fast = { heartbeatMs: 20, leaseSeconds: 30 };
 before(async () => {
   await migrate(db);
   await db.query("insert into auth.users (id) values ($1), ($2)", [USER_A, USER_B]);
+  await givePlan(db, [USER_A, USER_B]); // these tests are about the queue, not plan limits
 });
 beforeEach(async () => {
   await db.exec("delete from public.documents; delete from public.provider_cooldowns;"); // jobs, invoices and line items go by cascade

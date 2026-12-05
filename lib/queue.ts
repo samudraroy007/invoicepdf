@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { RepoError, toRepoError } from "./repo/errors.ts";
 import type { Lease } from "./repo/index.ts";
 import { pgUuid } from "./repo/mappers.ts";
+import { effectiveLimit, planPageLimit } from "./billing.ts";
 import { quotaLimits } from "./usage.ts";
 
 /** A claimed job; userId and documentId come from the database row, never from a caller. */
@@ -51,8 +52,12 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
   return {
     async enqueue(userId, documentId) {
       const op = "enqueue_extraction_job";
-      const { maxQueued, maxPagesMonth } = quotaLimits(); // null = not enforced (no approved limits yet)
-      const r = await rpc(client, op, { p_user_id: id(op, userId), p_document_id: id(op, documentId), p_max_queued: maxQueued, p_max_pages_month: maxPagesMonth });
+      const { maxQueued, maxPagesMonth } = quotaLimits(); // null = no env cap
+      const user = id(op, userId);
+      // The plan's monthly pages (or the free allowance), counted per UTC calendar month by the database, race-free.
+      // shortcut: calendar month, not the subscription's billing period; switch if limits must follow renewal dates.
+      const pages = effectiveLimit(await planPageLimit(client, user), maxPagesMonth);
+      const r = await rpc(client, op, { p_user_id: user, p_document_id: id(op, documentId), p_max_queued: maxQueued, p_max_pages_month: pages });
       return typeof r === "string" ? r : null;
     },
     async claim(worker, leaseSeconds) {

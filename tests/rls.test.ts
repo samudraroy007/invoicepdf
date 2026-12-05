@@ -171,6 +171,8 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   audit_logs: ["INSERT"],
   exports: ["SELECT", "INSERT", "DELETE"], // delete: per-user history trim
   upload_intents: ["SELECT", "INSERT", "UPDATE", "DELETE"], // direct uploads: server-only; delete = cleanup
+  subscriptions: ["SELECT", "INSERT", "UPDATE"], // billing: subscribe route + webhook
+  billing_events: ["SELECT", "INSERT", "UPDATE"], // webhook inbox
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */
@@ -189,7 +191,7 @@ test("service_role: exact table privileges; every other public table stays close
       if ((await db.query<{ ok: boolean }>("select has_table_privilege('service_role', $1, $2) as ok", [`public.${t}`, p])).rows[0].ok) granted.push(p);
     assert.deepEqual(granted, SERVICE_ROLE_MATRIX[t] ?? [], `service_role privileges on ${t}`);
   }
-  for (const t of ["profiles", "subscriptions", "billing_events", "bank_statements", "bank_transactions"]) await denied(svc(`select 1 from public.${t}`));
+  for (const t of ["profiles", "bank_statements", "bank_transactions"]) await denied(svc(`select 1 from public.${t}`));
   assert.equal((await db.query<{ ok: boolean }>("select has_schema_privilege('service_role', 'public', 'USAGE') as ok")).rows[0].ok, true);
 });
 

@@ -19,7 +19,7 @@ export default function TermsPage() {
 
       <section><h2>2. Eligibility and accounts</h2>
         <ul>
-          <li>You must be at least 18 and able to form a binding contract. The Service is for business and professional use, not for consumers acting outside a trade or profession.</li>
+          <li>You must be at least 18 and able to form a binding contract. Individuals and businesses can both use the Service.</li>
           <li>Give accurate account details and keep your password secure. You are responsible for everything done under your account. Tell us at <a href={`mailto:${email}`}>{email}</a> if you suspect unauthorized access.</li>
           <li>One person per login. Do not share accounts.</li>
         </ul>
@@ -46,7 +46,10 @@ export default function TermsPage() {
       </section>
 
       <section><h2>6. Plans, fees and payment</h2>
-        <p>Some features are free and others require a paid plan. Prices are shown before you buy and may vary by region. Paid plans renew automatically for the same period until cancelled. You can cancel at any time, and the cancellation takes effect at the end of the current period. Fees already paid are non-refundable except where the law requires a refund or we say otherwise in writing. Taxes are added where applicable. We may change prices for future periods with at least 30 days&apos; notice. If a payment fails, we may limit paid features until it is resolved.</p>
+        <p>Some features are free and others require a paid plan. Prices are shown before you buy and may vary by region. Payments are processed by Razorpay; we do not see or store your full card details.</p>
+        <p><strong>Automatic renewal.</strong> Paid plans are subscriptions, billed monthly or yearly. When you subscribe, you authorize us, through Razorpay, to charge your chosen payment method at the start of each new period at the then-current price for your plan, until you cancel. Each renewal is for the same period as the one before.</p>
+        <p><strong>How to cancel.</strong> Cancel anytime in one click from <strong>Plan and billing → Manage subscription → Cancel plan</strong> in the app, or by emailing <a href={`mailto:${email}`}>{email}</a>. Cancellation stops all future charges. You keep your paid plan until the end of the period you already paid for; it then ends and is not renewed. Refunds are covered by our <a href="/refund">Refund and cancellation policy</a>.</p>
+        <p>We may change prices for future periods with at least 30 days&apos; notice, and you can cancel before the new price applies. If a renewal payment fails, Razorpay retries it for a short time and your plan stays active meanwhile; if it still fails, the plan ends and your account returns to the free allowance.</p>
         <p>Free plans, trials and beta features are provided as they are and may change or end at any time.</p>
       </section>
 

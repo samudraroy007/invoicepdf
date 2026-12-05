@@ -40,3 +40,9 @@ export const asUser = <T>(db: PGlite, user: string | null, sql: string, params: 
     await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [user ?? ""]);
     return tx.query<T>(sql, params);
   });
+
+/** Gives users an active paid plan with a high page limit, for tests that queue more than the free allowance. */
+export const givePlan = (db: PGlite, users: string[], pages = 1_000_000) =>
+  Promise.all(users.map((u) => db.query(
+    "insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit, current_period_end) values ($1::uuid, 'business', 'active', 'sub_test_' || $1::text, 'plan_test', $2, now() + interval '30 days')",
+    [u, pages])));

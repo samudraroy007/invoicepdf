@@ -6,7 +6,7 @@ import {
 import { ProductPreview } from "@/components/marketing/ProductPreview";
 import { BRAND } from "@/lib/brand";
 import { MAX_MB, MAX_PAGES } from "@/lib/extract";
-import { BillingNotice, PlanCards, RegionNote } from "@/components/Pricing";
+import { CancelAnytime, PlanCards, RegionNote } from "@/components/Pricing";
 import { getDisplayPricing } from "@/lib/display-pricing";
 
 function SectionHeading({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
@@ -152,8 +152,8 @@ export default async function LandingPage() {
 
       {/* Pricing */}
       <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 lg:py-24">
-        <SectionHeading eyebrow="Pricing" title="Simple monthly plans" text="Every plan includes the full product. Plans differ only in how many pages you can process each month." />
-        <div className="mx-auto mt-8 max-w-3xl"><BillingNotice /></div>
+        <SectionHeading eyebrow="Pricing" title="Three simple plans" text="Every plan includes the full product. Plans differ only in how many pages you can process each month." />
+        <div className="mx-auto mt-8 max-w-3xl"><CancelAnytime /></div>
         <div className="mt-10 space-y-3">
           <RegionNote label={label} />
           <PlanCards pricing={pricing} />

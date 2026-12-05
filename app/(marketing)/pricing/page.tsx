@@ -1,25 +1,25 @@
 import type { Metadata } from "next";
 import { ChevronDown } from "lucide-react";
-import { BillingNotice, ComparisonTable, PlanCards, RegionNote, pages } from "@/components/Pricing";
+import { CancelAnytime, ComparisonTable, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { BRAND } from "@/lib/brand";
 import { getDisplayPricing } from "@/lib/display-pricing";
-import { LOCAL_PRICES, PLAN_IDS, PLANS, countryName } from "@/lib/pricing";
+import { FREE_MONTHLY_PAGES, LOCAL_PRICES, PLAN_IDS, PLANS, YEARLY_MONTHS_CHARGED, countryName } from "@/lib/pricing";
 
-export const metadata: Metadata = { title: "Pricing", description: `${BRAND.name} plans and regional monthly pricing.` };
+export const metadata: Metadata = { title: "Pricing", description: `${BRAND.name} plans and regional pricing, billed monthly or yearly.` };
 
 const localCountries = Object.keys(LOCAL_PRICES).map(countryName).join(" and ");
 const limits = PLAN_IDS.map((id) => `${PLANS[id].name} ${pages(PLANS[id].monthlyPages)}`).join(", ");
 
 const FAQ = [
-  { q: "Can I subscribe now?", a: "Not yet. Billing is not available, so no plan can be bought and no payment is taken. These prices show what we plan to charge when billing launches." },
-  { q: "How will billing work?", a: "Plans are billed monthly. Payment methods, invoices and cancellation will be handled from your account once billing launches." },
+  { q: "Can I subscribe now?", a: "Yes. Create an account, then choose a plan on the Plan and billing page. Payments are handled by Razorpay." },
+  { q: "How does billing work?", a: `Plans are billed monthly, or yearly for the price of ${YEARLY_MONTHS_CHARGED} months (${12 - YEARLY_MONTHS_CHARGED} months free), and renew automatically. Cancel anytime in one click on the Plan and billing page: you keep your plan until the end of the period you paid for and are not charged again.` },
   { q: "What counts towards my monthly limit?", a: `Pages, not files: a three-page invoice uses three pages. Proposed monthly allowances are ${limits}. These limits are early estimates and may change before launch.` },
-  { q: "What happens if I reach my limit?", a: "That hasn't been decided yet. During the preview nothing is limited or charged." },
+  { q: "What happens if I reach my limit?", a: `New uploads are refused until the next calendar month, or until you upgrade. Without a paid plan you can process ${FREE_MONTHLY_PAGES} pages a month for free.` },
   { q: "Why do prices differ by country?", a: "We price by region so the product is affordable for accounting teams in lower-cost markets. The plans and features are the same everywhere; only the price differs." },
-  { q: "How is my region chosen?", a: "Automatically, from the approximate location of your internet connection. If that isn't available, we estimate it from your browser's region setting, and otherwise show standard international pricing. Prices shown here are a guide: when billing launches, your billing country will be verified at checkout and that decides your price." },
-  { q: "Can I choose a different country?", a: "No. Regional prices are based on where you are, not on a country you pick. If the region shown looks wrong, your billing country will still be verified at checkout when billing launches." },
-  { q: "Which currencies are shown?", a: `Prices are shown in local currency for ${localCountries}, and in US dollars everywhere else. The currency you are actually charged in will be confirmed when billing launches.` },
-  { q: "Do prices include tax?", a: "Not decided yet. How taxes such as GST or VAT apply will be shown at checkout when billing launches." },
+  { q: "How is my region chosen?", a: "Automatically, from the approximate location of your internet connection. If that isn't available, we estimate it from your browser's region setting, and otherwise show standard international pricing. The same region decides the price at checkout." },
+  { q: "Can I choose a different country?", a: "No. Regional prices are based on where you are, not on a country you pick. If the region shown looks wrong, contact us before you subscribe." },
+  { q: "Which currencies are shown?", a: `Prices are shown in local currency for ${localCountries}, and in US dollars everywhere else. You are charged in the currency shown.` },
+
 ];
 
 export default async function PricingPage() {
@@ -30,10 +30,10 @@ export default async function PricingPage() {
       <section className="space-y-8">
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-sm font-medium text-violet">Pricing</p>
-          <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Monthly plans, priced for your region</h1>
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Simple plans, priced for your region</h1>
           <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan includes the full product. Plans differ only in how many pages you can process each month.</p>
         </div>
-        <div className="mx-auto max-w-3xl"><BillingNotice /></div>
+        <div className="mx-auto max-w-3xl"><CancelAnytime /></div>
         <div className="space-y-3">
           <RegionNote label={label} />
           <PlanCards pricing={pricing} />

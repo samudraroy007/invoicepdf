@@ -13,7 +13,9 @@ export type PlanId = (typeof PLAN_IDS)[number];
 export type Tier = 1 | 2 | 3 | 4;
 export type Currency = "USD" | "INR" | "GBP";
 
-export const BILLING_INTERVAL = "month" as const; // monthly billing only for now
+export const BILLING_INTERVAL = "month" as const;
+/** Yearly plans charge this many months up front: "2 months free". Shown as a toggle on the same three cards. */
+export const YEARLY_MONTHS_CHARGED = 10;
 export const RECOMMENDED_PLAN: PlanId = "pro";
 
 /** Proposed monthly page allowances: initial hypotheses, not final commercial commitments. */
@@ -67,12 +69,24 @@ export function tierFor(country?: string | null): Tier {
 }
 
 export function formatPrice(amount: number, currency: Currency) {
+  const cents = !Number.isInteger(amount);
   return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
-    style: "currency", currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 0,
+    style: "currency", currency, currencyDisplay: "narrowSymbol", minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0,
   }).format(amount);
 }
 
-export type PlanPrice = { plan: PlanId; amount: number; currency: Currency; label: string; priceKey: string };
+/** Charged prices end in .99 and are never rounded up: 9 → 8.99, 95.88 → 94.99. Rounded to cents to drop float noise. */
+export const charmPrice = (n: number) => Math.round((Math.floor(n) - 0.01) * 100) / 100;
+
+/** Effective price per page, e.g. "$0.029" or "₹1.5", so the bigger plans' better value is visible at a glance. */
+export function perPageLabel(amount: number, pages: number, currency: Currency) {
+  return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
+    style: "currency", currency, currencyDisplay: "narrowSymbol", maximumSignificantDigits: 2,
+  }).format(amount / pages);
+}
+
+export type YearlyPrice = { amount: number; label: string; perMonthLabel: string; perPage: string; priceKey: string };
+export type PlanPrice = { plan: PlanId; amount: number; currency: Currency; label: string; perPage: string; priceKey: string; yearly: YearlyPrice };
 export type RegionalPricing = { country: string | null; tier: Tier; currency: Currency; localCurrency: boolean; prices: Record<PlanId, PlanPrice> };
 
 /** Prices to display for a country (unknown or missing country = Tier 1 in USD). */
@@ -82,12 +96,27 @@ export function regionalPricing(country?: string | null): RegionalPricing {
   const local = code ? LOCAL_PRICES[code] : undefined;
   const currency = local?.currency ?? "USD";
   const prices = Object.fromEntries(PLAN_IDS.map((plan) => {
-    const amount = local ? local.prices[plan] : USD_PRICES[plan][tier];
+    const list = local ? local.prices[plan] : USD_PRICES[plan][tier];
+    const amount = charmPrice(list);
     // Stable key per distinct price, e.g. "pro-t4-usd-month" or "pro-in-inr-month".
-    const priceKey = `${plan}-${local ? code!.toLowerCase() : `t${tier}`}-${currency.toLowerCase()}-${BILLING_INTERVAL}`;
-    return [plan, { plan, amount, currency, label: formatPrice(amount, currency), priceKey }];
+    const keyBase = `${plan}-${local ? code!.toLowerCase() : `t${tier}`}-${currency.toLowerCase()}`;
+    const pages = PLANS[plan].monthlyPages;
+    const exactYear = list * YEARLY_MONTHS_CHARGED; // 12 months minus the free ones, from the list price
+    const year = charmPrice(exactYear);
+    // Per-month equivalent is shown exact (no .99), e.g. 90 / 12 = 7.50.
+    const yearly = { amount: year, label: formatPrice(year, currency), perMonthLabel: formatPrice(Math.round((exactYear / 12) * 100) / 100, currency), perPage: perPageLabel(exactYear, pages * 12, currency), priceKey: `${keyBase}-year` };
+    return [plan, { plan, amount, currency, label: formatPrice(amount, currency), perPage: perPageLabel(amount, pages, currency), priceKey: `${keyBase}-${BILLING_INTERVAL}`, yearly }];
   })) as Record<PlanId, PlanPrice>;
   return { country: code, tier, currency, localCurrency: Boolean(local), prices };
+}
+
+/** Pages a month for signed-in users with no live paid plan. */
+export const FREE_MONTHLY_PAGES = 10;
+
+/** One RegionalPricing per distinct price region (each tier in USD, plus each local currency): every priceKey sold. */
+export function allRegionalPricing(): RegionalPricing[] {
+  const tierCountries = Object.values(COUNTRY_TIERS).map((codes) => codes.find((c) => !LOCAL_PRICES[c])!);
+  return [...tierCountries, ...Object.keys(LOCAL_PRICES)].map((c) => regionalPricing(c));
 }
 
 /** How moving from `current` to `target` reads on a button. */

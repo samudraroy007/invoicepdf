@@ -1,0 +1,162 @@
+// Razorpay subscriptions: plan lookup, entitlements and the webhook. Framework-neutral (no Next.js or server-only import)
+// because lib/queue.ts, which standalone workers load, reads the page limit from here. Callers pass the service-role client.
+// Only a signature-verified webhook changes a subscription's status, plan or period (docs/architecture.md, Billing).
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { FREE_MONTHLY_PAGES, PLAN_IDS, PLANS, type PlanId } from "./pricing.ts";
+import plans from "./razorpay-plans.json" with { type: "json" };
+import { toRepoError } from "./repo/errors.ts";
+
+/** Tag on everything this app creates in the Razorpay account, which is shared with another project. */
+export const APP_TAG = "invoicepdf";
+export type Interval = "month" | "year";
+type Mode = keyof typeof plans;
+
+/** Statuses that count as "has a plan": subscribe refuses a second one (subscriptions_one_live_per_user). */
+export const LIVE_STATUSES = ["authenticated", "active", "pending"] as const;
+/** Statuses shown as the current plan on the billing page. */
+export const SHOWN_STATUSES = [...LIVE_STATUSES, "halted", "paused"] as const;
+const STATUSES = new Set(["created", "authenticated", "active", "pending", "halted", "cancelled", "completed", "expired", "paused"]);
+
+export type SubscriptionRow = {
+  id: string; user_id: string; plan: PlanId; status: string; provider_subscription_id: string; provider_plan_id: string;
+  monthly_page_limit: number; current_period_start: string | null; current_period_end: string | null;
+  cancel_at_period_end: boolean; last_event_at: string | null; created_at: string;
+};
+
+export const modeOf = (keyId: string | undefined): Mode | null =>
+  keyId?.startsWith("rzp_test_") ? "test" : keyId?.startsWith("rzp_live_") ? "live" : null;
+
+/** The Razorpay plan id for a priceKey in the key's mode (test or live), or null when the plan script hasn't run. */
+export function providerPlanId(priceKey: string, keyId: string | undefined): string | null {
+  const mode = modeOf(keyId);
+  return (mode && (plans[mode] as Record<string, string>)[priceKey]) || null;
+}
+
+/** Reverse lookup: which priceKey (and so plan and interval) a Razorpay plan id is, in either mode. */
+export function priceKeyOf(planId: string): { priceKey: string; plan: PlanId; interval: Interval } | null {
+  for (const section of Object.values(plans) as Record<string, string>[]) {
+    const priceKey = Object.keys(section).find((k) => section[k] === planId);
+    const plan = priceKey?.split("-")[0] as PlanId | undefined;
+    if (priceKey && plan && PLAN_IDS.includes(plan)) return { priceKey, plan, interval: priceKey.endsWith("-year") ? "year" : "month" };
+  }
+  return null;
+}
+
+/** X-Razorpay-Signature: hex HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. */
+export function verifySignature(raw: string, signature: string | null, secret: string | undefined): boolean {
+  if (!signature || !secret) return false;
+  const expected = Buffer.from(createHmac("sha256", secret).update(raw).digest("hex"));
+  const got = Buffer.from(signature);
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+async function rows<T>(op: string, q: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+  const r = await q;
+  if (r.error) throw toRepoError(op, r.error);
+  return (r.data ?? []) as T[];
+}
+
+/** The user's newest subscription in one of `statuses`, or null. */
+export async function findSubscription(client: () => SupabaseClient, userId: string, statuses: readonly string[]) {
+  const [row] = await rows<SubscriptionRow>("find_subscription", client().from("subscriptions").select("*")
+    .eq("user_id", userId).in("status", [...statuses]).order("created_at", { ascending: false }).limit(1));
+  return row ?? null;
+}
+
+/**
+ * The subscription that grants access now: active with its period not yet over, or pending (Razorpay is retrying a
+ * failed renewal, so access continues until it halts).
+ */
+export async function entitledSubscription(client: () => SupabaseClient, userId: string, now = new Date()) {
+  const list = await rows<SubscriptionRow>("entitled_subscription", client().from("subscriptions").select("*")
+    .eq("user_id", userId).in("status", ["active", "pending"]).order("created_at", { ascending: false }).limit(5));
+  return list.find((s) => s.status === "pending" || (s.current_period_end !== null && Date.parse(s.current_period_end) > now.getTime())) ?? null;
+}
+
+/** Pages a month this user may process: their plan's limit, or the free allowance without one. */
+export async function planPageLimit(client: () => SupabaseClient, userId: string): Promise<number> {
+  return (await entitledSubscription(client, userId))?.monthly_page_limit ?? FREE_MONTHLY_PAGES;
+}
+
+/** The stricter of the plan limit and the optional MONTHLY_PAGE_LIMIT env cap (null = no env cap). */
+export const effectiveLimit = (plan: number, env: number | null) => (env === null ? plan : Math.min(plan, env));
+
+type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> | unknown[] };
+const iso = (s: number | null | undefined) => (typeof s === "number" && s > 0 ? new Date(s * 1000).toISOString() : undefined);
+const AUDITED: Record<string, string> = { "subscription.activated": "subscription.activated", "subscription.cancelled": "subscription.cancelled" };
+
+/**
+ * Handles one Razorpay webhook delivery and returns the HTTP status to answer with. 400: bad signature or body.
+ * 200: applied, duplicate, stale, not ours, or a permanent problem (recorded on the billing_events row so it isn't retried
+ * for 24 hours and disabled). A database failure throws: the route answers 503 and Razorpay retries; the event row stays
+ * unprocessed, so the retry is applied rather than treated as a duplicate.
+ */
+export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined): Promise<{ status: number; result: string }> {
+  if (!verifySignature(raw, headers.get("x-razorpay-signature"), secret)) return { status: 400, result: "bad_signature" };
+  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity } } };
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { status: 400, result: "bad_json" };
+  }
+  const eventId = headers.get("x-razorpay-event-id");
+  const event = typeof body.event === "string" ? body.event : "";
+  if (!eventId || !event) return { status: 400, result: "missing_event" };
+
+  const sub = body.payload?.subscription?.entity;
+  const notes = sub?.notes && !Array.isArray(sub.notes) ? sub.notes : {};
+  // The account is shared: never store or act on another project's events.
+  if (!sub?.id || notes.app !== APP_TAG) return { status: 200, result: "ignored" };
+
+  const db = client();
+  const ins = await db.from("billing_events").insert({ provider_event_id: eventId, event_type: event, payload: body });
+  if (ins.error) {
+    if (toRepoError("billing_event", ins.error).sqlState !== "23505") throw toRepoError("billing_event", ins.error);
+    const [seen] = await rows<{ processed_at: string | null }>("billing_event", db.from("billing_events").select("processed_at").eq("provider", "razorpay").eq("provider_event_id", eventId).limit(1));
+    if (seen?.processed_at) return { status: 200, result: "duplicate" };
+  }
+  const done = async (result: string, userId: string | null = null, error: string | null = null) => {
+    const r = await db.from("billing_events").update({ processed_at: new Date().toISOString(), user_id: userId, error }).eq("provider", "razorpay").eq("provider_event_id", eventId);
+    if (r.error) throw toRepoError("billing_event", r.error);
+    return { status: 200, result };
+  };
+
+  const [row] = await rows<SubscriptionRow>("webhook_subscription", db.from("subscriptions").select("*").eq("provider_subscription_id", sub.id).limit(1));
+  if (!row) return done("unknown_subscription", null, "unknown_subscription");
+
+  const at = typeof body.created_at === "number" ? body.created_at * 1000 : NaN;
+  if (!Number.isFinite(at)) return done("bad_created_at", row.user_id, "bad_created_at");
+  // Out of order: an older event never overwrites a newer one. Same second is applied (activated + charged often share it).
+  if (row.last_event_at && at < Date.parse(row.last_event_at)) return done("stale", row.user_id);
+
+  const patch: Record<string, unknown> = { last_event_at: new Date(at).toISOString() };
+  // "authenticated" can share a second with "activated"; it must never move a live subscription back.
+  if (sub.status && STATUSES.has(sub.status) && !(sub.status === "authenticated" && row.status !== "created")) patch.status = sub.status;
+  if (iso(sub.current_start)) patch.current_period_start = iso(sub.current_start);
+  if (iso(sub.current_end)) patch.current_period_end = iso(sub.current_end);
+  if (sub.customer_id) patch.provider_customer_id = sub.customer_id;
+  let note: string | null = null;
+  if (sub.plan_id && sub.plan_id !== row.provider_plan_id) {
+    const p = priceKeyOf(sub.plan_id);
+    if (p) Object.assign(patch, { plan: p.plan, provider_plan_id: sub.plan_id, monthly_page_limit: PLANS[p.plan].monthlyPages });
+    else note = "unknown_plan_id";
+  }
+  // shortcut: read-then-write, so two deliveries for one subscription in the same instant could both pass the age check; add a conditional update if that is ever seen.
+  const up = await db.from("subscriptions").update(patch).eq("id", row.id);
+  if (up.error) {
+    const err = toRepoError("apply_subscription", up.error);
+    // A second live subscription for the user (they paid twice): keep the event, flag it for a manual refund.
+    if (err.sqlState === "23505") {
+      console.error(`[billing] ${JSON.stringify({ event: "second_live_subscription", subscription: row.id })}`);
+      return done("conflict", row.user_id, "second_live_subscription");
+    }
+    throw err;
+  }
+  const action = AUDITED[event];
+  if (action) {
+    const a = await db.from("audit_logs").insert({ user_id: row.user_id, actor: "webhook", action, entity_type: "subscription", entity_id: row.id, metadata: { provider_subscription_id: sub.id, status: sub.status ?? null } });
+    if (a.error) throw toRepoError("audit_log", a.error);
+  }
+  return done("applied", row.user_id, note);
+}

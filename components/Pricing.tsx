@@ -1,20 +1,15 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Check, Info, MapPin } from "lucide-react";
+import { Check, MapPin } from "lucide-react";
 import {
-  BILLING_INTERVAL, FEATURES, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
+  BILLING_INTERVAL, FEATURES, YEARLY_MONTHS_CHARGED, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
 } from "@/lib/pricing";
 
 export const pages = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "page" : "pages"}`;
 
-/** Plain statement that nothing here can be bought yet. */
-export function BillingNotice({ children }: { children?: ReactNode }) {
-  return (
-    <p className="flex items-start gap-2 rounded-lg border border-orange/30 bg-orange-soft/60 px-3 py-2 text-sm text-orange">
-      <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-      <span>{children ?? "Billing is not yet available. Prices and page limits are proposed and may change before launch. No payment is taken."}</span>
-    </p>
-  );
+/** Shown next to every set of plan cards. */
+export function CancelAnytime() {
+  return <p className="text-center text-sm font-medium">Cancel anytime in one click. Plans renew automatically until you cancel.</p>;
 }
 
 /** Subtle, read-only note saying which region's prices are shown. There is intentionally no way to change it. */
@@ -27,9 +22,20 @@ export function RegionNote({ label }: { label: string }) {
   );
 }
 
-/** The three plan cards. `action` renders each card's button; marketing pages default to sign-up. */
+// CSS-only toggle (radio + :has) so PlanCards stays a server component and `action` can stay a render prop.
+const showYearly = "hidden group-has-[[value=yearly]:checked]:inline";
+const showMonthly = "group-has-[[value=yearly]:checked]:hidden";
+const toggleOption = "cursor-pointer rounded-full px-4 py-1.5 text-sm font-medium text-muted transition has-[:checked]:bg-violet has-[:checked]:text-white has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-violet has-[:focus-visible]:ring-offset-2";
+
+/** The three plan cards with a Monthly | Yearly toggle that only changes the prices. `action` renders each card's button; marketing pages default to sign-up. */
 export function PlanCards({ pricing, action }: { pricing: RegionalPricing; action?: (plan: PlanId) => ReactNode }) {
   return (
+    <div className="group space-y-6">
+    <fieldset className="mx-auto flex w-fit gap-1 rounded-full border border-line bg-panel p-1">
+      <legend className="sr-only">Billing period</legend>
+      <label className={toggleOption}><input type="radio" name="billing-period" value="monthly" defaultChecked className="sr-only" />Monthly</label>
+      <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" className="sr-only" />Yearly <span className="opacity-80">· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
+    </fieldset>
     <div className="grid gap-4 lg:grid-cols-3">
       {PLAN_IDS.map((id) => {
         const plan = PLANS[id];
@@ -41,11 +47,16 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
             <h3 className="font-semibold">{plan.name}</h3>
             <p className="mt-1 text-sm text-muted">{plan.blurb}</p>
             <p className="mt-5">
-              <span className="text-4xl font-semibold tracking-tight tabular-nums">{price.label}</span>
+              <s className={`${showYearly} mr-2 text-xl font-medium text-muted tabular-nums`}><span className="sr-only">Was </span>{price.label}</s>
+              <span className="text-4xl font-semibold tracking-tight tabular-nums">
+                <span className={showMonthly}>{price.label}</span><span className={showYearly}>{price.yearly.perMonthLabel}</span>
+              </span>
               <span className="text-sm text-muted">/{BILLING_INTERVAL}</span>
+              <span className="hidden text-xs text-muted group-has-[[value=yearly]:checked]:block">Billed annually ({price.yearly.label}/year)</span>
             </p>
             <p className="mt-3 rounded-lg bg-side px-3 py-2 text-sm">
               <span className="font-medium">{pages(plan.monthlyPages)}</span> per month <span className="text-xs text-muted">(proposed)</span>
+              <span className="block text-xs text-muted">That&apos;s <span className={showMonthly}>{price.perPage}</span><span className={showYearly}>{price.yearly.perPage}</span> per page</span>
             </p>
             <ul className="mt-5 flex-1 space-y-2.5 text-sm">
               {FEATURES.filter((f) => f.plans.includes(id)).map((f) => (
@@ -58,6 +69,7 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
           </div>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -83,6 +95,10 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
           <tr className="border-b border-line">
             <th scope="row" className="px-4 py-3 text-left font-medium">Pages per month <span className="font-normal text-muted">(proposed)</span></th>
             {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{PLANS[id].monthlyPages.toLocaleString("en-US")}</td>)}
+          </tr>
+          <tr className="border-b border-line">
+            <th scope="row" className="px-4 py-3 text-left font-medium">Price per page</th>
+            {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{pricing.prices[id].perPage}</td>)}
           </tr>
           {FEATURES.map((f) => (
             <tr key={f.label} className="border-b border-line last:border-0">

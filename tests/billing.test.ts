@@ -1,0 +1,199 @@
+// Razorpay billing: webhook signature, dedupe, ordering and tagging; the subscribe route; page limits. Real migrations
+// on PGlite through the PostgREST stand-in; Razorpay's API is a fake fetch. Never the network or a real account.
+import assert from "node:assert/strict";
+import { createHmac, randomUUID } from "node:crypto";
+import { after, before, beforeEach, test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import * as subscribe from "../app/api/billing/subscribe/route.ts";
+import * as webhook from "../app/api/webhooks/razorpay/route.ts";
+import { handleWebhook, planPageLimit, verifySignature } from "../lib/billing.ts";
+import { createJobQueue } from "../lib/queue.ts";
+import { FREE_MONTHLY_PAGES, PLANS } from "../lib/pricing.ts";
+import { billingDb } from "../lib/razorpay.ts";
+import plans from "../lib/razorpay-plans.json" with { type: "json" };
+import { migrate } from "./pglite.ts";
+import { pgrest } from "./postgrest.ts";
+import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
+
+const SECRET = "whsec_test";
+const db = new PGlite();
+const client = () => pgrest(db);
+billingDb.client = client;
+const realFetch = globalThis.fetch;
+// Test plan ids for the keys used here (the real ones come from scripts/razorpay-plans.mjs).
+const testPlans = plans.test as Record<string, string>;
+Object.assign(testPlans, { "pro-in-inr-month": "plan_PROININR0001", "pro-t1-usd-month": "plan_PROT1USD0001", "starter-in-inr-year": "plan_STARTINYEAR1" });
+
+before(async () => {
+  await migrate(db);
+  await db.query("insert into auth.users (id) values ($1), ($2)", [USER_A, USER_B]);
+  Object.assign(process.env, { RAZORPAY_KEY_ID: "rzp_test_abc", RAZORPAY_KEY_SECRET: "sk_test", RAZORPAY_WEBHOOK_SECRET: SECRET });
+});
+after(() => {
+  for (const k of ["pro-in-inr-month", "pro-t1-usd-month", "starter-in-inr-year"]) delete testPlans[k];
+});
+beforeEach(async () => {
+  await db.exec("delete from public.billing_events; delete from public.subscriptions; delete from public.audit_logs; delete from public.documents; delete from public.usage_records;");
+  globalThis.fetch = realFetch;
+  signInAs(USER_A);
+});
+
+const sign = (raw: string, secret = SECRET) => createHmac("sha256", secret).update(raw).digest("hex");
+const T0 = 1_800_000_000; // seconds
+function delivery(event: string, o: { id?: string; status?: string; at?: number; app?: string; start?: number; end?: number; planId?: string; eventId?: string } = {}) {
+  const raw = JSON.stringify({
+    entity: "event", event, created_at: o.at ?? T0,
+    payload: { subscription: { entity: { id: o.id ?? "sub_A", status: o.status ?? "active", plan_id: o.planId ?? "plan_PROININR0001", customer_id: "cust_1", current_start: o.start ?? T0, current_end: o.end ?? T0 + 30 * 86400, notes: { app: o.app ?? "invoicepdf", user_id: USER_A } } } },
+  });
+  return { raw, headers: new Headers({ "x-razorpay-signature": sign(raw), "x-razorpay-event-id": o.eventId ?? randomUUID() }) };
+}
+const send = (d: { raw: string; headers: Headers }) => handleWebhook(client, d.raw, d.headers, SECRET);
+const row = async (id = "sub_A") => (await db.query<{ status: string; current_period_end: Date; plan: string; monthly_page_limit: number; last_event_at: Date }>("select * from public.subscriptions where provider_subscription_id = $1", [id])).rows[0];
+const created = (user = USER_A, id = "sub_A", planId = "plan_PROININR0001") =>
+  db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1, 'pro', 'created', $2, $3, 1000)", [user, id, planId]);
+
+test("signature: good passes; a bad signature or a tampered body fails", () => {
+  const raw = '{"event":"subscription.activated"}';
+  assert.equal(verifySignature(raw, sign(raw), SECRET), true);
+  assert.equal(verifySignature(raw, sign(raw, "other"), SECRET), false);
+  assert.equal(verifySignature(raw.replace("activated", "charged"), sign(raw), SECRET), false);
+  assert.equal(verifySignature(raw, null, SECRET), false);
+  assert.equal(verifySignature(raw, sign(raw), undefined), false, "no secret configured = nothing verifies");
+  assert.equal(verifySignature(raw, "abc", SECRET), false, "wrong length");
+});
+
+test("webhook route: bad signature is 400 and changes nothing; a good one activates the plan with an audit row", async () => {
+  await created();
+  const d = delivery("subscription.activated");
+  const bad = await webhook.POST(new Request("http://t/api/webhooks/razorpay", { method: "POST", body: d.raw.replace("active", "halted"), headers: d.headers }));
+  assert.equal(bad.status, 400);
+  assert.equal((await row()).status, "created");
+  const ok = await webhook.POST(new Request("http://t/api/webhooks/razorpay", { method: "POST", body: d.raw, headers: d.headers }));
+  assert.equal(ok.status, 200);
+  const r = await row();
+  assert.equal(r.status, "active");
+  assert.equal(r.current_period_end.getTime(), (T0 + 30 * 86400) * 1000);
+  const audit = (await db.query<{ action: string; metadata: object }>("select action, metadata from public.audit_logs")).rows;
+  assert.deepEqual(audit, [{ action: "subscription.activated", metadata: { provider_subscription_id: "sub_A", status: "active" } }]);
+});
+
+test("webhook: the same event id twice is applied once", async () => {
+  await created();
+  const d = delivery("subscription.activated", { eventId: "evt_1" });
+  assert.equal((await send(d)).result, "applied");
+  await db.query("update public.subscriptions set status = 'pending'"); // would be undone by a second apply
+  assert.equal((await send(d)).result, "duplicate");
+  assert.equal((await row()).status, "pending");
+  assert.equal((await db.query("select 1 from public.billing_events")).rows.length, 1);
+});
+
+test("webhook: an older event arriving late never overwrites a newer one", async () => {
+  await created();
+  assert.equal((await send(delivery("subscription.halted", { status: "halted", at: T0 + 100 }))).result, "applied");
+  assert.equal((await send(delivery("subscription.activated", { status: "active", at: T0 }))).result, "stale");
+  assert.equal((await row()).status, "halted");
+});
+
+test("webhook: events of the other project on the shared account are ignored and not stored", async () => {
+  await created();
+  for (const app of ["lilcosmo", ""]) assert.deepEqual(await send(delivery("subscription.activated", { app })), { status: 200, result: "ignored" });
+  assert.equal((await row()).status, "created");
+  assert.equal((await db.query("select 1 from public.billing_events")).rows.length, 0);
+});
+
+test("webhook: charged moves the period on; authenticated never moves a live plan back; halted revokes access", async () => {
+  await created();
+  await send(delivery("subscription.activated", { at: T0 }));
+  await send(delivery("subscription.authenticated", { status: "authenticated", at: T0 }));
+  assert.equal((await row()).status, "active");
+  const next = T0 + 60 * 86400;
+  await send(delivery("subscription.charged", { at: T0 + 30 * 86400, start: T0 + 30 * 86400, end: next }));
+  assert.equal((await row()).current_period_end.getTime(), next * 1000);
+  // Period far in the future so it counts now.
+  await send(delivery("subscription.charged", { at: T0 + 40 * 86400, end: Math.floor(Date.now() / 1000) + 86400 }));
+  assert.equal(await planPageLimit(client, USER_A), PLANS.pro.monthlyPages);
+  await send(delivery("subscription.pending", { status: "pending", at: T0 + 41 * 86400 }));
+  assert.equal(await planPageLimit(client, USER_A), PLANS.pro.monthlyPages, "pending keeps access while Razorpay retries");
+  await send(delivery("subscription.halted", { status: "halted", at: T0 + 50 * 86400 }));
+  assert.equal(await planPageLimit(client, USER_A), FREE_MONTHLY_PAGES);
+});
+
+test("webhook: a plan change from Razorpay updates plan and page limit", async () => {
+  await created();
+  await send(delivery("subscription.updated", { planId: "plan_STARTINYEAR1" }));
+  const r = await row();
+  assert.deepEqual([r.plan, r.monthly_page_limit], ["starter", PLANS.starter.monthlyPages]);
+});
+
+/** Fake Razorpay: records each call's body and answers like POST /v1/subscriptions. */
+function fakeRazorpay() {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init.body)) });
+    return Response.json({ id: `sub_${calls.length}`, status: "created" });
+  }) as typeof fetch;
+  return calls;
+}
+const sub = (body: unknown, country = "IN") =>
+  subscribe.POST(new Request("http://t/api/billing/subscribe", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-vercel-ip-country": country } }));
+
+test("subscribe: unknown plans and intervals are refused before anything is created", async () => {
+  const calls = fakeRazorpay();
+  for (const body of [{ plan: "enterprise", interval: "month" }, { plan: "pro", interval: "week" }, { plan: "pro" }, null, "x"])
+    assert.equal((await sub(body)).status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test("subscribe: price, plan id and country come from the server; the browser's are ignored", async () => {
+  const calls = fakeRazorpay();
+  const res = await sub({ plan: "pro", interval: "month", country: "US", priceKey: "pro-t4-usd-month", plan_id: "plan_EVIL", amount: 1 }, "IN");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { subscriptionId: "sub_1", keyId: "rzp_test_abc" });
+  assert.equal(calls[0].url, "https://api.razorpay.com/v1/subscriptions");
+  assert.equal(calls[0].body.plan_id, "plan_PROININR0001");
+  assert.equal(calls[0].body.total_count, 120);
+  assert.deepEqual(calls[0].body.notes, { app: "invoicepdf", user_id: USER_A, plan: "pro", price_key: "pro-in-inr-month" });
+  assert.equal(calls[0].body.amount, undefined);
+  const r = await row("sub_1");
+  assert.deepEqual([r.status, r.plan, r.monthly_page_limit], ["created", "pro", PLANS.pro.monthlyPages]);
+});
+
+test("subscribe: refused while the user already has a live plan; signed-out users get 401", async () => {
+  const calls = fakeRazorpay();
+  await created();
+  await db.query("update public.subscriptions set status = 'active'");
+  assert.equal((await sub({ plan: "pro", interval: "month" })).status, 409);
+  assert.equal(calls.length, 0);
+  signInAs(null);
+  assert.equal((await sub({ plan: "pro", interval: "month" })).status, 401);
+});
+
+test("page limit: no plan gets the free allowance; over it the job is refused; a plan raises it; an ended period doesn't", async () => {
+  const queue = createJobQueue(client);
+  const doc = async (pages: number) => {
+    const id = randomUUID();
+    await db.query("insert into public.documents (id, user_id, kind, file_name, storage_path, size_bytes, pages, status) values ($1::uuid, $2::uuid, 'invoice', 'a.pdf', $2::text || '/' || $1::text, 1, $3, 'queued')", [id, USER_A, pages]);
+    return id;
+  };
+  const enqueue = (id: string) => queue.enqueue(USER_A, id).then(() => "ok", (e) => e.sqlState);
+  assert.equal(await enqueue(await doc(FREE_MONTHLY_PAGES + 1)), "QP001");
+  assert.equal(await enqueue(await doc(FREE_MONTHLY_PAGES)), "ok");
+  await created();
+  await db.query("update public.subscriptions set status = 'active', current_period_end = now() - interval '1 day'");
+  assert.equal(await enqueue(await doc(5)), "QP001", "period over: back to the free allowance");
+  await db.query("update public.subscriptions set current_period_end = now() + interval '1 day'");
+  assert.equal(await enqueue(await doc(500)), "ok");
+  assert.equal(await enqueue(await doc(PLANS.pro.monthlyPages)), "QP001", `${FREE_MONTHLY_PAGES} + 500 + 1000 > 1000`);
+  process.env.MONTHLY_PAGE_LIMIT = "100";
+  try {
+    assert.equal(await enqueue(await doc(1)), "QP001", "the env cap still applies when stricter");
+  } finally {
+    delete process.env.MONTHLY_PAGE_LIMIT;
+  }
+});
+
+test("the proxy lets Razorpay reach the webhook without a session; other API routes still need one", async () => {
+  const { gate } = await import("../lib/auth.ts");
+  assert.deepEqual(gate("/api/webhooks/razorpay", "", false, true, true), { kind: "next" });
+  assert.deepEqual(gate("/api/billing/subscribe", "", false, true, true), { kind: "deny", status: 401 });
+});

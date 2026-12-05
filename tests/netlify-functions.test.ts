@@ -20,7 +20,7 @@ import type { Doc } from "../lib/schema.ts";
 import { runWorker, type WorkerOptions } from "../lib/worker.ts";
 import dispatchHandler, { deps as dispatchDeps } from "../netlify/dispatch.ts";
 import workerHandler, { deps as workerDeps, FINISH_MARGIN_MS, INVOCATION_MS } from "../netlify/worker.ts";
-import { migrate } from "./pglite.ts";
+import { givePlan, migrate } from "./pglite.ts";
 import { pgrest } from "./postgrest.ts";
 import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
 
@@ -48,6 +48,7 @@ let triggerImpl: (n: number) => Promise<number> = async (n) => n;
 before(async () => {
   await migrate(db);
   await db.query("insert into auth.users (id) values ($1), ($2)", [USER_A, USER_B]);
+  await givePlan(db, [USER_A, USER_B]); // these tests are about the queue, not plan limits
 });
 beforeEach(async () => {
   await db.exec("delete from public.documents; delete from public.provider_cooldowns;");

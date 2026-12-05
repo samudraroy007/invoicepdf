@@ -6,8 +6,8 @@ import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
 import { PageHeader, PreviewNote } from "@/components/ui";
-import { MOCK_SUBSCRIPTION } from "@/lib/placeholders";
 import { PLANS } from "@/lib/pricing";
+import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { RETENTION_DAYS } from "@/lib/retention";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -42,11 +42,13 @@ async function account() {
   const { data } = await sb.auth.getUser();
   if (!data.user) return null;
   const { data: profile, error } = await sb.from("profiles").select("full_name, email, created_at").eq("user_id", data.user.id).maybeSingle();
-  return { email: data.user.email ?? "", profile, error: Boolean(error) };
+  return { id: data.user.id, email: data.user.email ?? "", profile, error: Boolean(error) };
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
   const me = await account();
+  const sub = me ? await shownSubscription(me.id) : null;
+  const end = billingDate(sub?.current_period_end ?? null);
   const passwordUpdated = (await searchParams).password === "updated";
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -129,8 +131,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       <Section icon={CreditCard} title="Subscription" description="Your plan and monthly usage.">
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4">
           <div>
-            <div className="font-medium">{MOCK_SUBSCRIPTION.planId ? PLANS[MOCK_SUBSCRIPTION.planId].name : "No plan"}</div>
-            <div className="text-sm text-muted">Billing is not yet available</div>
+            <div className="font-medium">{sub ? PLANS[sub.plan].name : "Free"}</div>
+            <div className="text-sm text-muted">{!sub ? "No paid plan" : sub.cancel_at_period_end ? `Cancels on ${end ?? "the end of the period"}` : end ? `Renews on ${end}` : "Activating"}</div>
           </div>
           <Link href="/app/billing" className="btn ml-auto">Plan and billing</Link>
         </div>
