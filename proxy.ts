@@ -36,11 +36,17 @@ export async function proxy(req: NextRequest) {
   if (g.kind === "next") return res;
   const out = g.kind === "deny"
     ? NextResponse.json({ error: g.status === 401 ? "Log in to use this." : "Accounts are not configured on this server." }, { status: g.status })
-    : NextResponse.redirect(new URL(g.kind === "app" ? "/app" : `/login?next=${encodeURIComponent(g.next)}`, req.url));
+    : NextResponse.redirect(new URL(
+      g.kind === "app" ? "/app" : g.kind === "callback" ? `/auth/callback?code=${encodeURIComponent(g.code)}` : `/login?next=${encodeURIComponent(g.next)}`,
+      req.url,
+    ));
   res.cookies.getAll().forEach((c) => out.cookies.set(c)); // keep a refreshed session
   return out;
 }
 
 export const config = {
-  matcher: ["/app/:path*", "/api/:path*", "/auth/:path*", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"],
+  matcher: [
+    { source: "/", has: [{ type: "query", key: "code" }] }, // OAuth code that Supabase sent to the Site URL
+    "/app/:path*", "/api/:path*", "/auth/:path*", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email",
+  ],
 };

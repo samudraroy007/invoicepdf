@@ -62,3 +62,6 @@ next-env.d.ts
 
 # local Netlify build output (netlify build)
 /.netlify
+
+# Windows shell crash dumps
+*.stackdump

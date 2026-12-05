@@ -20,6 +20,7 @@
     "sample": "node scripts/make-sample-invoice.mjs"
   },
   "dependencies": {
+    "@netlify/functions": "^6.1.2",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "exceljs": "^4.4.0",

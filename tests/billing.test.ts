@@ -1,6 +1,7 @@
 // Razorpay billing: webhook signature, dedupe, ordering and tagging; the subscribe route; page limits. Real migrations
 // on PGlite through the PostgREST stand-in; Razorpay's API is a fake fetch. Never the network or a real account.
 import assert from "node:assert/strict";
+import type { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
@@ -8,7 +9,8 @@ import * as subscribe from "../app/api/billing/subscribe/route.ts";
 import * as webhook from "../app/api/webhooks/razorpay/route.ts";
 import { handleWebhook, planPageLimit, verifySignature } from "../lib/billing.ts";
 import { createJobQueue } from "../lib/queue.ts";
-import { FREE_MONTHLY_PAGES, PLANS } from "../lib/pricing.ts";
+import { FREE_MONTHLY_PAGES, PLANS, regionalPricing } from "../lib/pricing.ts";
+import { resolveDisplayPricing } from "../lib/region.ts";
 import { billingDb } from "../lib/razorpay.ts";
 import plans from "../lib/razorpay-plans.json" with { type: "json" };
 import { migrate } from "./pglite.ts";
@@ -134,8 +136,28 @@ function fakeRazorpay() {
   }) as typeof fetch;
   return calls;
 }
-const sub = (body: unknown, country = "IN") =>
-  subscribe.POST(new Request("http://t/api/billing/subscribe", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-vercel-ip-country": country } }));
+/** Runs fn inside a Netlify request whose platform geo says `country` (what getContext() reads). */
+const onNetlify = <T>(country: string | undefined, fn: () => T): T =>
+  (globalThis as Record<symbol, AsyncLocalStorage<unknown>>)[Symbol.for("@netlify/functions/request-context-store")]
+    .run({ context: { geo: country ? { country: { code: country } } : {} } }, fn);
+const sub = (body: unknown, country: string | undefined = "IN", headers: Record<string, string> = {}) =>
+  onNetlify(country, () => subscribe.POST(new Request("http://t/api/billing/subscribe", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } })));
+
+test("subscribe: a spoofed edge header or browser language can't lower the price; checkout matches the shown price", async () => {
+  const env = process.env as Record<string, string | undefined>;
+  const was = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  try {
+    const calls = fakeRazorpay();
+    const res = await sub({ plan: "starter", interval: "month" }, "", { "x-vercel-ip-country": "PK", "cf-ipcountry": "PK", "accept-language": "en-PK" });
+    assert.equal(res.status, 200);
+    const shown = resolveDisplayPricing(new Headers({ "x-vercel-ip-country": "PK", "accept-language": "en-PK" })).pricing.prices.starter.priceKey;
+    assert.equal(calls[0].body.notes && (calls[0].body.notes as { price_key: string }).price_key, shown);
+    assert.equal(regionalPricing(null).prices.starter.priceKey, shown, "no trusted country: Tier 1 for display and checkout");
+  } finally {
+    env.NODE_ENV = was;
+  }
+});
 
 test("subscribe: unknown plans and intervals are refused before anything is created", async () => {
   const calls = fakeRazorpay();
