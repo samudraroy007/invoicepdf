@@ -12,7 +12,7 @@ const B = randomUUID();
 
 function doc(userId: string, p: Partial<Doc> = {}): Doc {
   const at = new Date().toISOString();
-  return { id: randomUUID(), userId, fileName: "a.pdf", size: 1, pages: 1, status: "ready", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at, ...p };
+  return { id: randomUUID(), userId, fileName: "a.pdf", size: 1, pages: 1, status: "ready", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at, expiresAt: new Date(Date.parse(at) + 7 * 86_400_000).toISOString(), ...p };
 }
 const exp = (userId: string, at = new Date().toISOString()): ExportRecord => ({ id: randomUUID(), userId, at, format: "csv", docIds: [] });
 

@@ -6,9 +6,9 @@
 // No Next.js module is in this file's import graph (tests/standalone-worker.test.ts).
 //
 // Timing (the code's upper limits in lib/extract.ts, not measurements; PDF parsing is extra). Gemini: 120 s per attempt.
-//   No OpenRouter key (production default, OPENROUTER_ALLOW_CUSTOMER_DATA=false): up to 3 attempts on 429/5xx with
+//   No OpenRouter key (production default: free models are refused there): up to 3 attempts on 429/5xx with
 //     6 s + 18 s backoff = 384 s (~6.4 min), the longest one extraction can take.
-//   OpenRouter key set (development, or production only with that flag): ONE Gemini attempt (120 s), then on an outage
+//   OpenRouter key set (development, or production with a paid model): ONE Gemini attempt (120 s), then on an outage
 //     OpenRouter, up to 2 x 90 s + 3 s = 183 s: 303 s in all. The fallback replaces Gemini's retries, it doesn't add to them.
 //   LEASE_SECONDS 150   longer than one whole Gemini attempt, so even a heartbeat stalled for a full provider call
 //                       doesn't expire the lease; 5 heartbeats fit in it.

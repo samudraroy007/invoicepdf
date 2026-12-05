@@ -45,6 +45,13 @@ export function mockStorage() {
             const o = objects.get(key);
             return o ? { data: { size: o.bytes.length }, error: null } : { data: null, error: { status: 400, message: "Object not found" } };
           },
+          // Files directly under `prefix/`, like storage-js list().
+          async list(prefix: string, opts: { limit?: number } = {}) {
+            const error = take();
+            if (error) return { data: null, error };
+            const names = [...objects.keys()].filter((k) => k.startsWith(`${prefix}/`)).map((k) => k.slice(prefix.length + 1));
+            return { data: names.slice(0, opts.limit ?? 100).map((name) => ({ name })), error: null };
+          },
           async remove(keys: string[]) {
             const error = take();
             if (error) return { data: null, error };

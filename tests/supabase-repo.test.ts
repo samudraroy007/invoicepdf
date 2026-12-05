@@ -51,7 +51,7 @@ const doc = (o: Partial<Doc> = {}): Doc => {
   return {
     id: randomUUID(), userId: A, fileName: "invoice.pdf", size: 1000, pages: 2, status: "ready", extractor: null, error: null,
     invoice: null, issues: [], quality: { kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null },
-    createdAt: at, updatedAt: at, ...o,
+    createdAt: at, updatedAt: at, expiresAt: new Date(Date.parse(at) + 7 * 86_400_000).toISOString(), ...o,
   };
 };
 const noTime = (d: Doc | undefined) => d && { ...d, updatedAt: "" };

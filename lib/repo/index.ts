@@ -39,8 +39,12 @@ export interface Repo {
   listInvoiceSuppliers(userId: string): Promise<{ id: string; supplierName: string | null }[]>;
   /** Ids of the owner's documents with an issue whose relatedId is `id`. */
   listFlagging(userId: string, id: string): Promise<string[]>;
-  /** Removes the owner's documents among `ids`; returns the ids actually removed. */
-  deleteDocuments(userId: string, ids: string[]): Promise<string[]>;
+  /** Removes the owner's documents among `ids` (only those expiring before `expiredBefore`, when given); returns the ids actually removed. */
+  deleteDocuments(userId: string, ids: string[], expiredBefore?: string): Promise<string[]>;
+  /** Sets the expiry of the owner's documents among `ids` to `until`; returns the ids changed. Never bumps their version. */
+  extendDocuments(userId: string, ids: string[], until: string): Promise<string[]>;
+  /** For the retention sweep only (server-side, across owners): up to `limit` documents that expired before `before`. */
+  listExpired(before: string, limit: number): Promise<{ userId: string; id: string }[]>;
   /** The owner's exports, newest first. */
   listExports(userId: string): Promise<ExportRecord[]>;
   addExport(record: ExportRecord): Promise<void>;

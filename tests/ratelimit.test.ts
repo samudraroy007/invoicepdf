@@ -191,9 +191,9 @@ const realFetch = globalThis.fetch;
 const saved = { ...process.env };
 /** Production-style config read from process.env; `fallback` turns the (off by default) OpenRouter fallback on. */
 function providers(fallback: boolean, gemini: () => Response, openrouter: () => Response = () => Response.json({}, { status: 500 })) {
-  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "g-key" });
+  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "g-key", GEMINI_PAID_TIER: "true" });
   delete process.env.EXTRACTOR; // tests/setup.mjs forces the heuristic extractor
-  if (fallback) Object.assign(process.env, { OPENROUTER_ALLOW_CUSTOMER_DATA: "true", OPENROUTER_API_KEY: "or-key" });
+  if (fallback) Object.assign(process.env, { OPENROUTER_MODEL: "vendor/paid-model", OPENROUTER_API_KEY: "or-key" });
   const calls: string[] = [];
   globalThis.fetch = (async (url: string) => {
     const host = new URL(url).host;

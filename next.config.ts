@@ -13,6 +13,15 @@ const nextConfig: NextConfig = {
       { source: "/exports", destination: "/app/exports", permanent: false },
     ];
   },
+  // Per-user responses must never be stored by a CDN or shared cache, even if a route forgets its own header.
+  headers() {
+    const noStore = [{ key: "Cache-Control", value: "private, no-store" }];
+    return Promise.resolve([
+      { source: "/app/:path*", headers: noStore },
+      { source: "/app", headers: noStore },
+      { source: "/api/:path*", headers: noStore },
+    ]);
+  },
   // Every page reads per-request local data, so Cache Components (default on) stays off.
   turbopack: {
     rules: {

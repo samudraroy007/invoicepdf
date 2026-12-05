@@ -1,0 +1,15 @@
+-- Read-only: shows which files in supabase/migrations are already applied to this project. Changes nothing.
+-- Paste into Supabase Dashboard > SQL Editor and run. Apply every "missing" file, in order, oldest first.
+select migration, case when applied then 'applied' else 'MISSING' end as status from (values
+  ('20261122000000_initial_schema',                 to_regclass('public.documents') is not null),
+  ('20261126000000_auth_profiles',                  to_regprocedure('public.handle_user_email_change()') is not null),
+  ('20261126010000_explicit_table_grants',          to_regclass('public.documents') is not null and has_table_privilege('authenticated', 'public.documents', 'select')),
+  ('20261127000000_phase0_service_role_and_schema', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'version')),
+  ('20261127010000_exports_and_save_document_state', to_regclass('public.exports') is not null),
+  ('20261127020000_allow_openrouter_extractor',     exists (select 1 from pg_constraint where conname = 'documents_extractor_check' and pg_get_constraintdef(oid) like '%openrouter%')),
+  ('20261128000000_durable_extraction_jobs',        to_regclass('public.provider_cooldowns') is not null),
+  ('20261201000000_direct_uploads',                 to_regclass('public.upload_intents') is not null),
+  ('20261202000000_upload_content_hash',            exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'upload_intents' and column_name = 'content_sha256')),
+  ('20261205000000_document_retention',             exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'expires_at' and is_nullable = 'NO'))
+) as m(migration, applied)
+order by migration;

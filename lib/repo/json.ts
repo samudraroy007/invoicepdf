@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isId } from "../db.ts";
+import { expiryFrom } from "../retention.ts";
 import type { Doc, ExportRecord } from "../schema.ts";
 import { RepoError } from "./errors.ts";
 import type { Repo } from "./index.ts";
@@ -73,7 +74,7 @@ export const jsonRepo: Repo = {
     requireOwner(doc.userId);
     mutate((db) => {
       if (db.documents.some((d) => d.id === doc.id)) throw new Error("duplicate document id");
-      db.documents.push(doc);
+      db.documents.push({ ...doc, expiresAt: doc.expiresAt ?? expiryFrom() });
     });
   },
   async updateDocuments(userId, fn, lease) {
@@ -92,13 +93,24 @@ export const jsonRepo: Repo = {
   async listFlagging(userId, id) {
     return load().documents.filter((d) => d.userId === userId && d.issues.some((i) => i.relatedId === id)).map((d) => d.id);
   },
-  async deleteDocuments(userId, ids) {
+  async deleteDocuments(userId, ids, expiredBefore) {
     requireOwner(userId);
     return mutate((db) => {
-      const gone = db.documents.filter((d) => d.userId === userId && ids.includes(d.id)).map((d) => d.id);
+      const due = (d: Doc) => !expiredBefore || (!!d.expiresAt && d.expiresAt < expiredBefore);
+      const gone = db.documents.filter((d) => d.userId === userId && ids.includes(d.id) && due(d)).map((d) => d.id);
       db.documents = db.documents.filter((d) => !gone.includes(d.id));
       return gone;
     });
+  },
+  async extendDocuments(userId, ids, until) {
+    requireOwner(userId);
+    return mutate((db) => db.documents.filter((d) => d.userId === userId && ids.includes(d.id)).map((d) => ((d.expiresAt = until), d.id)));
+  },
+  async listExpired(before, limit) {
+    let docs = load().documents;
+    // Documents stored before retention existed get a full period from now, like the database migration gives them.
+    if (docs.some((d) => !d.expiresAt)) docs = mutate((db) => (db.documents.forEach((d) => void (d.expiresAt ??= expiryFrom())), db.documents));
+    return docs.filter((d) => d.userId && d.expiresAt! < before).slice(0, limit).map((d) => ({ userId: d.userId, id: d.id }));
   },
   async listExports(userId) {
     return load().exports.filter((e) => e.userId === userId);

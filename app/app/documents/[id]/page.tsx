@@ -5,6 +5,7 @@ import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { InvoiceEditor } from "@/components/InvoiceEditor";
 import { DocumentActions } from "@/components/DocumentActions";
 import { QualityHold } from "@/components/QualityHold";
+import { RetentionNotice } from "@/components/Retention";
 import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
@@ -35,6 +36,8 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
         </div>
         <div className="ml-auto"><DocumentActions id={doc.id} fileName={doc.fileName} hasData={!!doc.invoice} processing={busy || !!hold} corrections={doc.review?.corrections.length ?? 0} /></div>
       </div>
+
+      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} />
 
       {doc.status === "failed" && (
         <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red">

@@ -1,10 +1,12 @@
 import { extractInvoice } from "./extract.ts";
 import { files } from "./files.ts";
-import { blocking, pageList } from "./quality-messages.ts";
 import { RepoError, type RepoErrorCode } from "./repo/errors.ts";
 import { repo, type Lease } from "./repo/index.ts";
-import type { Doc, Invoice, Issue } from "./schema.ts";
-import { dupKey, validateInvoice } from "./validate.ts";
+import type { Invoice } from "./schema.ts";
+import { recheck, revalidateAll } from "./revalidate.ts";
+import { dupKey } from "./validate.ts";
+
+export { revalidate, revalidateAll } from "./revalidate.ts";
 
 const now = () => new Date().toISOString();
 
@@ -19,40 +21,9 @@ export function logSafe(e: unknown): string {
   return status ? `${e.message} (status ${status})` : e.message;
 }
 
-/** Scan or handwriting concerns the user continued past stay visible as review items. */
-function qualityIssues(doc: Doc): Issue[] {
-  return blocking(doc.quality).map((w) => ({
-    field: "document", kind: "quality", severity: "warning", page: w.pages.length === 1 ? w.pages[0] : null,
-    message: `${w.message}${w.pages.length > 1 ? ` (${pageList(w.pages)})` : ""}. Verify the values against the PDF.`,
-  }));
-}
-
-export function revalidate(doc: Doc, all: Doc[]) {
-  // Duplicates are looked for only among the same owner's documents.
-  const others = all.filter((d) => d.id !== doc.id && d.userId === doc.userId && d.invoice).map((d) => ({ ...d.invoice!, fileName: d.fileName, id: d.id }));
-  doc.issues = doc.invoice ? [...qualityIssues(doc), ...validateInvoice(doc.invoice, others)] : [];
-}
-
 /** Nothing that identifies or values the invoice was read: don't present it as a successful extraction. */
 export const nothingRead = (i: Invoice) =>
   i.total === null && i.subtotal === null && i.amountDue === null && !i.invoiceNumber && !i.lineItems.some((l) => l.lineTotal !== null);
-
-/**
- * Re-checks every document against the others, so duplicate flags appear on both copies and disappear when one
- * is removed or changed. An unreviewed "ready" invoice that gains a flag goes back to "needs_review".
- * Only the given owner's documents are read or changed.
- */
-export function revalidateAll(all: Doc[], userId: string) {
-  const mine = all.filter((d) => d.userId === userId);
-  for (const d of mine) if (d.invoice) recheck(d, mine);
-}
-
-/** One invoice's checks against the owner's others, and the status that follows from them. */
-function recheck(d: Doc, mine: Doc[]) {
-  revalidate(d, mine);
-  if (d.status === "needs_review" && !d.issues.length) d.status = "ready";
-  else if (d.status === "ready" && d.issues.length && !d.review?.reviewedAt) d.status = "needs_review";
-}
 
 /**
  * The owner's documents whose checks a change to `id` (its invoice becoming `next`) can affect: it, every invoice with

@@ -45,8 +45,8 @@ export function assertProductionConfig() {
   if (process.env.NODE_ENV !== "production") return;
   const problems = productionConfigProblems();
   if (problems.length) throw new Error(`Production configuration is incomplete:\n- ${problems.join("\n- ")}`);
-  if (process.env.OPENROUTER_ALLOW_CUSTOMER_DATA === "true")
-    console.warn("[config] OPENROUTER_ALLOW_CUSTOMER_DATA=true: customer invoices may be sent to a free model that can log and train on them.");
+  if (process.env.GEMINI_API_KEY && process.env.GEMINI_PAID_TIER !== "true")
+    console.warn("[config] GEMINI_API_KEY is set but GEMINI_PAID_TIER is not \"true\": Gemini is off, because its free tier may train on customer invoices. Enable billing on the Google project, then set GEMINI_PAID_TIER=true.");
 }
 
 /**

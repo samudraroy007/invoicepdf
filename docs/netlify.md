@@ -87,7 +87,7 @@ A local `netlify build` from this working directory once packaged `data/db.json`
 | `SUPABASE_SERVICE_ROLE_KEY` | | ✓ | ✓ | ✓ |
 | `EXTRACTION_WORKER_SECRET` | | ✓ | ✓ | ✓ |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | | | ✓ | |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_ALLOW_CUSTOMER_DATA` | | | ✓ (off in production unless allowed) | |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | | | ✓ (production refuses `:free` models) | |
 | `EXTRACTOR`, `MAX_PAGES`, `MAX_UPLOAD_MB`, `MAX_FILES_PER_UPLOAD` | | ✓ | ✓ | |
 | `AWS_LAMBDA_JS_RUNTIME` (= `nodejs24.x`) | | | Netlify setting | Netlify setting |
 
