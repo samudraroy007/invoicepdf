@@ -35,7 +35,7 @@ const at = (m: number) => new Date(Date.UTC(2026, 10, 20, 9, m)).toISOString();
 const doc = (o: Partial<Doc> = {}): Doc => ({
   id: newId(), userId: A, fileName: "invoice.pdf", size: 1000, pages: 2, status: "queued", extractor: null, error: null,
   invoice: null, issues: [], quality: { kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null },
-  createdAt: at(0), updatedAt: at(0), ...o,
+  createdAt: at(0), updatedAt: at(0), expiresAt: at(9), ...o,
 });
 
 /** An uploaded document: the plain insert the repository does before any extraction. */

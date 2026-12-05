@@ -20,6 +20,10 @@ export const deps = {
     const [{ runUploadCleanup }, { supabaseAdmin }] = await Promise.all([import("../lib/uploads.ts"), import("../lib/supabase/admin.ts")]);
     return runUploadCleanup(supabaseAdmin());
   },
+  /** Retention: deletes documents past their expiry (lib/sweep.ts). Best effort, like cleanup. */
+  async sweep(): Promise<number> {
+    return (await import("../lib/sweep.ts")).sweepExpired();
+  },
 };
 
 export default async function handler(): Promise<Response> {
@@ -37,6 +41,8 @@ export default async function handler(): Promise<Response> {
     log("dispatched", { ...s, started });
     const cleaned = await deps.cleanup().catch((e) => (log("cleanup_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" }), 0));
     if (cleaned) log("upload_cleanup", { removed: cleaned });
+    const expired = await deps.sweep().catch((e) => (log("retention_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" }), 0));
+    if (expired) log("retention", { removed: expired });
     return Response.json({ ...s, started });
   } catch (e) {
     log("dispatch_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" });

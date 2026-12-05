@@ -24,6 +24,8 @@ export type DocumentRow = {
   updated_at: Ts;
   /** Read-only: the database bumps it on every update. Never written by the app. */
   version?: number | string;
+  /** Written on insert when the Doc has one (else the database default applies); afterwards only extendDocuments changes it. */
+  expires_at?: Ts;
 };
 
 export type InvoiceRow = {
@@ -103,7 +105,7 @@ export const stripNul = <T>(value: T): T => mapStrings(value, (s) => s.replaceAl
  */
 export const wellFormed = <T>(value: T): T => mapStrings(value, (s) => s.toWellFormed());
 
-function iso(v: Ts): string {
+export function iso(v: Ts): string {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) throw new Error(`Invalid timestamp ${JSON.stringify(v)}`);
   return d.toISOString();
@@ -159,6 +161,7 @@ export function docToRows(input: Doc): DocRows {
     quality: doc.quality ?? null,
     created_at: iso(doc.createdAt),
     updated_at: iso(doc.updatedAt),
+    ...(doc.expiresAt && { expires_at: iso(doc.expiresAt) }),
   };
   const inv = doc.invoice;
   const review = doc.review ?? { reviewedAt: null, corrections: [] };
@@ -212,6 +215,7 @@ export function rowsToDoc(d: DocumentRow, inv: InvoiceRow | null, items: LineIte
     createdAt: iso(d.created_at),
     updatedAt: iso(d.updated_at),
   };
+  if (d.expires_at) doc.expiresAt = iso(d.expires_at);
   if (inv) doc.review = { reviewedAt: inv.reviewed_at === null ? null : iso(inv.reviewed_at), corrections: inv.corrections ?? [] };
   return doc;
 }

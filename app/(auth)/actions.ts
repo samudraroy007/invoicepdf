@@ -1,7 +1,9 @@
 "use server";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { deleteAccount as removeAccount } from "@/lib/account";
 import * as auth from "@/lib/auth";
+import { logRepoError, toRepoError } from "@/lib/repo/errors";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -44,4 +46,26 @@ export async function updateProfile(_: auth.AuthState, form: FormData): Promise<
   const { data: rows, error } = await sb.from("profiles").update({ full_name: p.data.name }).eq("user_id", data.user.id).select("user_id");
   if (error || !rows?.length) return { error: "Couldn't save your profile. Try again." };
   return { message: "Profile saved." };
+}
+
+/**
+ * Permanently deletes the signed-in user's account and data. The user is the verified session user, never anything the
+ * browser sends; typing the account's email is the confirmation (works for password and Google sign-ins alike).
+ */
+export async function deleteAccount(_: auth.AuthState, form: FormData): Promise<auth.AuthState> {
+  if (!authConfigured()) return NOT_CONFIGURED;
+  const sb = await supabaseServer();
+  const { data } = await sb.auth.getUser();
+  const user = data.user;
+  if (!user) return { error: "Your session has ended. Log in again." };
+  const typed = String(form.get("confirm") ?? "").trim().toLowerCase();
+  if (!user.email || typed !== user.email.toLowerCase()) return { fields: { confirm: "Type your account email exactly to confirm." } };
+  try {
+    await removeAccount(user.id);
+  } catch (e) {
+    logRepoError(toRepoError("delete_account", e));
+    return { error: "Your account couldn't be fully deleted. Try again shortly, or contact support if this keeps happening." };
+  }
+  await sb.auth.signOut().catch(() => {}); // the user is gone; only the session cookie is left to clear
+  redirect("/login?account_deleted=1");
 }

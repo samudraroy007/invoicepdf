@@ -26,12 +26,18 @@ export function aiConfig() {
     }
   }
   const val = (k: string) => env[k]?.trim() || undefined;
+  // Customer invoices never go to a provider that may log or train on them. In production a provider is used only when
+  // it is declared private: Gemini only on a billed project (GEMINI_PAID_TIER=true: Google doesn't train on paid-tier
+  // content), OpenRouter only with a paid model, and every OpenRouter request also forbids data collection
+  // (see withOpenRouter). Free tiers stay available in development, for synthetic invoices.
+  const prod = process.env.NODE_ENV === "production";
+  const openrouterModel = val("OPENROUTER_MODEL") ?? "nvidia/nemotron-3.5-super-vl:free";
   return {
-    geminiKey: val("GEMINI_API_KEY"), geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
-    // The free OpenRouter model may log requests and train on them (see withOpenRouter), so in production it stays off
-    // unless the host sets OPENROUTER_ALLOW_CUSTOMER_DATA=true.
-    openrouterKey: process.env.NODE_ENV !== "production" || val("OPENROUTER_ALLOW_CUSTOMER_DATA") === "true" ? val("OPENROUTER_API_KEY") : undefined,
-    openrouterModel: val("OPENROUTER_MODEL") ?? "nvidia/nemotron-3.5-super-vl:free",
+    geminiKey: !prod || val("GEMINI_PAID_TIER") === "true" ? val("GEMINI_API_KEY") : undefined,
+    geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
+    openrouterKey: !prod || !openrouterModel.endsWith(":free") ? val("OPENROUTER_API_KEY") : undefined,
+    openrouterModel,
+    privateOnly: prod,
   };
 }
 
@@ -218,7 +224,8 @@ async function withGemini(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
 
 // ---------- OpenRouter (free Nemotron model; fallback after Gemini, for testing before launch) ----------
 // PRIVACY: OpenRouter's free endpoint may log requests and use them to improve NVIDIA products. Use synthetic invoices
-// only. It is off in production unless OPENROUTER_ALLOW_CUSTOMER_DATA=true, and the document page names the extractor.
+// only. Production refuses ":free" models (aiConfig) and sends data_collection "deny", so OpenRouter routes only to
+// providers that don't store or train on prompts, and fails rather than fall back to one that does.
 // The PDF is sent as its own text layer (all pages, "--- Page N ---" markers), not as a file part: a file part lets
 // OpenRouter pick its paid OCR engine, which would break the zero-cost rule. A PDF with any page lacking text is
 // refused rather than sent partially.
@@ -233,7 +240,7 @@ type OpenRouterReply = {
 };
 
 async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
-  const { openrouterKey, openrouterModel: model, geminiKey } = aiConfig();
+  const { openrouterKey, openrouterModel: model, geminiKey, privateOnly } = aiConfig();
   const { text: pages } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: false });
   const blank = pages.flatMap((t, i) => (t.replace(/\s/g, "").length < MIN_TEXT_CHARS ? [i + 1] : []));
   // Without Gemini, a retry would hit this same text-only model, so don't promise it will help.
@@ -250,6 +257,7 @@ async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoic
       { role: "user", content: `Extract this invoice. Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(INVOICE_JSON_SCHEMA)}\n\nInvoice text, page by page:\n${text}` },
     ],
     response_format: { type: "json_schema", json_schema: { name: "invoice", strict: true, schema: INVOICE_JSON_SCHEMA } },
+    ...(privateOnly && { provider: { data_collection: "deny" } }),
   });
 
   let res!: Response;

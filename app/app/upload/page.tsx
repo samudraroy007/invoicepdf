@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { FileCheck2, Layers, ScanLine } from "lucide-react";
 import { PageHeader } from "@/components/ui";
+import { RETENTION_DAYS } from "@/lib/retention";
 import { UploadFlow } from "@/components/UploadFlow";
 import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
@@ -21,7 +22,7 @@ export default async function UploadPage() {
   ];
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader title="Upload invoices" description="Drop supplier invoice PDFs. Get clean rows back, ready for your books." />
+      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs. Get clean rows back, ready for your books. For your privacy, each document is deleted ${RETENTION_DAYS} days after upload unless you keep it longer.`} />
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
           <div key={t.title} className="flex gap-3 rounded-xl border border-line p-3">

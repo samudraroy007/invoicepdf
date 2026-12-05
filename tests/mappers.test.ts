@@ -73,7 +73,7 @@ const invoice = (o: Partial<Invoice> = {}): Invoice => ({
 const doc = (o: Partial<Doc> = {}): Doc => ({
   id: newId(), userId: A, fileName: "invoice.pdf", size: 52_431, pages: 2, status: "ready", extractor: "claude",
   error: null, invoice: invoice(), issues: [], quality: { kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null },
-  review: { reviewedAt: null, corrections: [] }, createdAt: at(0), updatedAt: at(5), ...o,
+  review: { reviewedAt: null, corrections: [] }, createdAt: at(0), updatedAt: at(5), expiresAt: at(9), ...o,
 });
 /** db.json documents omit optional keys rather than storing undefined. */
 const without = (d: Doc, ...keys: (keyof Doc)[]) => Object.fromEntries(Object.entries(d).filter(([k]) => !keys.includes(k as keyof Doc))) as Doc;

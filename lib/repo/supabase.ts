@@ -15,7 +15,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Doc, ExportRecord } from "../schema.ts";
 import { logRepoError, RepoError, toRepoError } from "./errors.ts";
 import type { Lease, Repo } from "./index.ts";
-import { docToRows, pgUuid, rowsToDoc, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
+import { docToRows, iso, pgUuid, rowsToDoc, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
 
 const PAGE = 1000; // rows asked per request; paging continues until an empty page, so a lower server max-rows is safe
 const STALE_MS = 15 * 60 * 1000;
@@ -321,17 +321,38 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
     },
 
 
-    async deleteDocuments(userId, ids) {
+    async deleteDocuments(userId, ids, expiredBefore) {
       const op = "delete_documents";
       const u = uuid(op, userId);
       const valid = validIds(ids);
       const removed = new Set<string>();
       for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
-        const gone = await run<Row[]>(op, db().from("documents").delete()
-          .eq("user_id", u).eq("kind", "invoice").in("id", valid.slice(i, i + DELETE_CHUNK)).select("id"));
+        let q = db().from("documents").delete().eq("user_id", u).eq("kind", "invoice").in("id", valid.slice(i, i + DELETE_CHUNK));
+        if (expiredBefore) q = q.lt("expires_at", iso(expiredBefore)); // an extension that landed after the sweep listed it wins
+        const gone = await run<Row[]>(op, q.select("id"));
         for (const r of gone ?? []) removed.add(r.id);
       }
       return valid.filter((id) => removed.has(id)); // invoices and line items go by ON DELETE CASCADE; exports stay
+    },
+
+    async extendDocuments(userId, ids, until) {
+      const op = "extend_documents";
+      const u = uuid(op, userId);
+      const valid = validIds(ids);
+      const changed = new Set<string>();
+      for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
+        const rows = await run<Row[]>(op, db().from("documents").update({ expires_at: iso(until) })
+          .eq("user_id", u).eq("kind", "invoice").in("id", valid.slice(i, i + DELETE_CHUNK)).select("id"));
+        for (const r of rows ?? []) changed.add(r.id);
+      }
+      return valid.filter((id) => changed.has(id));
+    },
+
+    async listExpired(before, limit) {
+      const op = "list_expired"; // the one query across owners: it only feeds the sweep, which deletes per owner
+      const rows = await run<{ id: string; user_id: string }[]>(op, db().from("documents").select("id,user_id")
+        .lt("expires_at", iso(before)).limit(limit));
+      return (rows ?? []).map((r) => ({ userId: r.user_id, id: r.id }));
     },
 
     async listExports(userId) {

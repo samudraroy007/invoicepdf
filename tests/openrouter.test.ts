@@ -169,18 +169,24 @@ test("an Anthropic key never takes priority and api.anthropic.com is never calle
   assert.deepEqual(calls, []);
 });
 
-test("in production OpenRouter stays off unless customer data is explicitly allowed", async () => {
+test("in production OpenRouter refuses free models and forbids data collection", async () => {
   process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "or-")));
-  Object.assign(process.env, { NODE_ENV: "production", OPENROUTER_API_KEY: KEY, GEMINI_API_KEY: "g" });
+  Object.assign(process.env, { NODE_ENV: "production", OPENROUTER_API_KEY: KEY, GEMINI_API_KEY: "g", GEMINI_PAID_TIER: "true" });
   delete process.env.EXTRACTOR;
-  assert.equal(aiConfig().openrouterKey, undefined);
+  delete process.env.OPENROUTER_MODEL;
+  assert.equal(aiConfig().openrouterKey, undefined, "the default model is :free");
   delete process.env.GEMINI_API_KEY;
   assert.equal(activeExtractor(), "heuristic");
   process.env.GEMINI_API_KEY = "g";
-  process.env.OPENROUTER_ALLOW_CUSTOMER_DATA = "true";
-  const allowed = providers(() => Response.json({}, { status: 503 }));
-  assert.equal((await extractInvoice(SAMPLE)).extractor, "openrouter");
-  assert.deepEqual(hosts(allowed), [GEMINI, OPENROUTER]);
+  process.env.OPENROUTER_MODEL = "vendor/paid-model";
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (new URL(url).host === OPENROUTER) bodies.push(JSON.parse(String(init.body)));
+    return Response.json({}, { status: 503 });
+  }) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE));
+  assert.ok(bodies.length);
+  for (const b of bodies) assert.deepEqual((b as { provider?: unknown }).provider, { data_collection: "deny" });
 });
 
 // ---- through the pipeline ----

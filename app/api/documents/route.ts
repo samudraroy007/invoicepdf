@@ -10,6 +10,7 @@ import { holdSummary, needsConfirmation } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { isDefinitive, logRepoError, RepoError, toRepoError } from "@/lib/repo/errors";
 import type { Doc } from "@/lib/schema";
+import { removePdfs } from "@/lib/sweep";
 import { sanitizeFileName } from "@/lib/upload";
 
 export async function GET() {
@@ -144,18 +145,4 @@ export async function DELETE(req: Request) {
     await removePdfs(owner, removed);
   }
   return NextResponse.json({ removed: removed.length });
-}
-
-/**
- * Best-effort cleanup of PDFs whose records are already gone; never throws. The key comes from the signed-in owner and
- * a confirmed-deleted UUID only. A failure leaves an orphan and logs ids, time and category for later reconciliation.
- */
-async function removePdfs(owner: string, ids: string[]) {
-  const results = await Promise.allSettled(ids.map(async (id) => pdfs.remove(owner, id)));
-  const at = new Date().toISOString();
-  results.forEach((r, i) => {
-    if (r.status === "fulfilled") return;
-    const category = r.reason instanceof RepoError ? r.reason.code : "unknown"; // never the raw provider message
-    console.error(`[delete] PDF cleanup failed: ${JSON.stringify({ documentId: ids[i], userId: owner, at, category })}; an orphaned PDF may remain`);
-  });
 }

@@ -58,6 +58,9 @@ test("production uses the host environment", () => {
   fs.writeFileSync(".env.local", "GEMINI_API_KEY=ignored\n");
   Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "host-key" });
   delete process.env.GEMINI_MODEL;
+  delete process.env.GEMINI_PAID_TIER;
+  assert.equal(aiConfig().geminiKey, undefined, "the free tier may train on invoices: off in production");
+  process.env.GEMINI_PAID_TIER = "true";
   assert.equal(aiConfig().geminiKey, "host-key");
   assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
 });

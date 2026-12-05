@@ -86,6 +86,8 @@ export type Doc = {
   /** Pre-extraction quality assessment (absent on documents uploaded before it existed). */
   quality?: Quality | null;
   review?: ReviewRecord;
+  /** When the document and its PDF are permanently deleted unless extended (lib/retention.ts). Set by the store on insert. */
+  expiresAt?: string;
   createdAt: string;
   updatedAt: string;
 };

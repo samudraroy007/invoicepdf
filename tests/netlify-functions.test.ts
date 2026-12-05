@@ -58,6 +58,7 @@ beforeEach(async () => {
   const stats = () => queueStats(client);
   workerDeps.load = async () => (loads++, { run: (o) => ((lastOptions = o), runWorker(queue, { ...o, ...fast, ...(runClock && { now: runClock }) })), stats });
   dispatchDeps.load = async () => (loads++, { stats });
+  dispatchDeps.sweep = async () => 0; // retention has its own tests (tests/retention.test.ts)
   workerDeps.trigger = dispatchDeps.trigger = jobs.trigger = (n) => (triggered.push(n), triggerImpl(n));
   workerDeps.now = readClock;
 });
