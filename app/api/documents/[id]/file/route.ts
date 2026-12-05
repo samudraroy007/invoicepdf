@@ -12,7 +12,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const { id } = await params;
   let doc, body: ReadableStream<Uint8Array>;
   try {
-    doc = await repo.getDocument(owner, id); // ownership is checked before any bytes are fetched
+    doc = (await repo.getDocument(owner, id)) ?? (await repo.getStatement(owner, id)); // ownership is checked before any bytes are fetched
     if (!doc) return fail(404, "Not found");
     // Streamed, not buffered. The key/path is derived server-side from the two ids; no fallback between backends.
     body = await files.stream(owner, id);

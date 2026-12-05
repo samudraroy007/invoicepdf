@@ -2,11 +2,13 @@
 // it. Pure values only: safe for client components. The database default in
 // supabase/migrations/20261205000000_document_retention.sql must match RETENTION_DAYS.
 
+// RETENTION_DAYS is the free allowance and the database default; paid plans keep documents longer (Perks.retentionDays
+// in lib/pricing.ts), applied by the server right after upload and on every "keep longer".
 export const RETENTION_DAYS = 7;
 const DAY_MS = 86_400_000;
 
-/** The expiry for a document uploaded, or extended, at `now`: RETENTION_DAYS later. Extending never stacks. */
-export const expiryFrom = (now = Date.now()) => new Date(now + RETENTION_DAYS * DAY_MS).toISOString();
+/** The expiry for a document uploaded, or extended, at `now`: `days` later. Extending never stacks. */
+export const expiryFrom = (now = Date.now(), days = RETENTION_DAYS) => new Date(now + days * DAY_MS).toISOString();
 
 /** "6 days", "23 hours", "40 minutes" or "less than a minute" until `expiresAt`; "now" once it has passed. */
 export function timeLeft(expiresAt: string, now = Date.now()) {

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { money, shortDate } from "@/lib/format";
-import type { Doc } from "@/lib/schema";
+import type { Client, Doc } from "@/lib/schema";
 import { Dropzone } from "./Dropzone";
 import type { Uploaded } from "@/lib/upload";
 import { exportCheck } from "@/lib/review";
@@ -40,7 +40,13 @@ const toRows = (docs: Doc[]): Row[] =>
       : [{ ...base, description: "(no line items)", qty: null, price: null, total: i.total }];
   });
 
-export function UploadFlow({ maxMb, maxFiles, uploaded, directKey }: { maxMb: number; maxFiles: number; uploaded: Uploaded[]; directKey?: string }) {
+export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { maxMb: number; maxFiles: number; uploaded: Uploaded[]; directKey?: string; clients?: Client[] }) {
+  const [client, setClient] = useState("");
+  const [fileError, setFileError] = useState<string | null>(null);
+  /** Files new uploads under the chosen client folder; the upload itself has already succeeded either way. */
+  const file = (next: string[]) => client && next.length && fetch("/api/documents/client", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: next, clientId: client }) })
+    .then((r) => setFileError(r.ok ? null : "Uploaded, but couldn't file them under the client. Move them from the Documents page."))
+    .catch(() => setFileError("Uploaded, but couldn't file them under the client. Move them from the Documents page."));
   const [ids, setIds] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [polled, setPolled] = useState(false);
@@ -67,7 +73,17 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey }: { maxMb: nu
 
   return (
     <div className="space-y-0">
-      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} directKey={directKey} onUploaded={(next) => (setPolled(false), setIds((prev) => [...prev, ...next]))} />
+      {clients && clients.length > 0 && (
+        <label className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">Client folder</span>
+          <select className="input w-auto" value={client} onChange={(e) => setClient(e.target.value)}>
+            <option value="">None</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
+      {fileError && <p role="alert" className="mb-3 rounded-lg bg-orange-soft px-3 py-2 text-sm text-orange">{fileError}</p>}
+      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} directKey={directKey} onUploaded={(next) => (file(next), setPolled(false), setIds((prev) => [...prev, ...next]))} />
 
       {/* connector between the two boxes */}
       <div className="flex flex-col items-center py-4" aria-live="polite">

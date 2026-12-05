@@ -101,9 +101,18 @@ Exact env var names are fixed when code first reads them, then added to `.env.ex
 
 Set them in `.env.local` locally and in Vercel project env vars. Never commit them.
 
-## Proposal: bank statements, then reconciliation (not built)
+## Bank statements (built, paid add-on), then reconciliation (not built)
 
-Nothing below is implemented. No schema or infrastructure changes were made for it.
+Built (`20261210000000_bank_statements.sql`, `lib/statement.ts`, `extractStatement`, `/api/statements`, `/app/statements`):
+a statement is a `documents` row of kind `bank_statement` with its data in `documents.statement` (jsonb), sharing the
+PDF storage, retention, job queue, lease fencing and monthly pages with invoices. The text-layer reader runs first and is
+kept only when the balance chain reconciles; otherwise the AI reads it. Only the account number's last 4 digits are
+stored. Sold as plan variants (`pro-bank-t1-usd-month` price keys), so one subscription carries plan and add-on.
+The `bank_statements` / `bank_transactions` tables stay unused. The rest of this section is still a proposal.
+
+Plan features (`20261209000000_plan_features.sql`): client folders, saved export templates, Business team members
+(resolved in `lib/owner.ts`: a member works as the owner's user_id), Tally/Zoho/QuickBooks/Xero exports
+(`lib/export-formats.ts`), GSTIN/VAT/HSN checks (`lib/tax-ids.ts`) and per-plan retention (`PERKS` in `lib/pricing.ts`).
 
 ### What the current pipeline already gives us
 - `inspectPdf` + `lib/quality.ts` (page count, text layer, scan/handwriting quality gate, hold-before-extract) is

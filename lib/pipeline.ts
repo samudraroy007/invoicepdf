@@ -1,4 +1,5 @@
-import { extractInvoice } from "./extract.ts";
+import { extractInvoice, extractStatement } from "./extract.ts";
+import { validateStatement } from "./statement.ts";
 import { files } from "./files.ts";
 import { RepoError, type RepoErrorCode } from "./repo/errors.ts";
 import { repo, type Lease } from "./repo/index.ts";
@@ -172,4 +173,42 @@ export async function processMany(userId: string, ids: string[], concurrency = 3
       for (let id; (id = queue.shift()); ) await processDocument(userId, id);
     }),
   );
+}
+
+/**
+ * Bank statements: extracts one claimed statement and saves it (with a lease, completing its job). Same contract as
+ * extractAndSave; statements have no duplicate checks, so only this document is read and written.
+ */
+export async function extractStatementAndSave(userId: string, id: string, lease?: Lease, signal?: AbortSignal): Promise<"extracted" | "empty" | "gone"> {
+  const pdf = await readPdf(userId, id);
+  signal?.throwIfAborted();
+  const { statement, extractor } = await extractStatement(pdf, signal);
+  signal?.throwIfAborted();
+  const saved = await repo.updateStatement(userId, id, (d) => {
+    if (!statement.transactions.length && statement.openingBalance === null) {
+      Object.assign(d, { status: "failed", extractor, statement: null, issues: [], updatedAt: now(), error: "No transactions could be read from this PDF. Check that it is a bank statement, or upload a clearer copy." });
+      return "empty" as const;
+    }
+    Object.assign(d, { status: "needs_review", extractor, statement, issues: validateStatement(statement), error: null, updatedAt: now() });
+    return "extracted" as const;
+  }, lease);
+  return saved ?? "gone";
+}
+
+/** Local store only (no job queue): runs statements in this process, recording failures on the document. */
+export async function processStatements(userId: string, ids: string[]) {
+  for (const id of ids) {
+    const claimed = await repo.updateStatement(userId, id, (d) => {
+      if (d.status === "processing") return false;
+      Object.assign(d, { status: "processing", error: null, updatedAt: now() });
+      return true;
+    });
+    if (!claimed) continue;
+    try {
+      await extractStatementAndSave(userId, id);
+    } catch (e) {
+      console.error(`[pipeline] statement ${id} failed: ${logSafe(e)}`);
+      await repo.updateStatement(userId, id, (d) => void Object.assign(d, { status: "failed", error: friendly(e as Error), updatedAt: now() })).catch(() => {});
+    }
+  }
 }

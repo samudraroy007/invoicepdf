@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CheckCircle2, CreditCard, Database, KeyRound, LogOut, SlidersHorizontal, UserRound } from "lucide-react";
+import { CheckCircle2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, SlidersHorizontal, UserRound, Users } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
+import { ClientsManager, TeamManager, TemplatesManager } from "@/components/WorkspaceSettings";
+import { pageWorkspace } from "@/lib/owner";
+import { repo } from "@/lib/repo";
+import { listMembers } from "@/lib/team";
 import { PageHeader, PreviewNote } from "@/components/ui";
 import { PLANS } from "@/lib/pricing";
 import { MANUAL_PLAN_ID } from "@/lib/billing";
 import { billingDate, shownSubscription } from "@/lib/razorpay";
-import { RETENTION_DAYS } from "@/lib/retention";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -48,7 +51,14 @@ async function account() {
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
   const me = await account();
+  const ws = await pageWorkspace();
   const sub = me ? await shownSubscription(me.id) : null;
+  const [clients, templates, members] = await Promise.all([
+    ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
+    ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
+    ws.perks.users > 1 && !ws.member && me ? listMembers(ws.ownerId).catch(() => null) : [],
+  ]);
+  const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-violet hover:underline">See plans</Link></p>;
   const end = billingDate(sub?.current_period_end ?? null);
   const passwordUpdated = (await searchParams).password === "updated";
   return (
@@ -110,9 +120,24 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       </Section>
       )}
 
+      <Section icon={Users} title="Team" description="Business plan: up to 5 people share one workspace.">
+        {ws.member ? <p className="text-sm text-muted">You&apos;re a member of a team. Your team owner manages members and billing.</p>
+          : !me ? <p className="text-sm text-muted">Teams need accounts, which aren&apos;t connected on this server.</p>
+          : ws.perks.users > 1 ? (members ? <TeamManager members={members} seats={ws.perks.users} /> : <p role="alert" className="text-sm text-red">The team couldn&apos;t be loaded. Reload to try again.</p>)
+          : upsell("Add up to 4 colleagues with the Business plan.")}
+      </Section>
+
+      <Section icon={FolderOpen} title="Client folders" description="Sort invoices by client. Pro and Business.">
+        {ws.perks.clientFolders ? <ClientsManager clients={clients} /> : upsell("Keep each client's invoices in their own folder with the Pro or Business plan.")}
+      </Section>
+
+      <Section icon={FileSpreadsheet} title="Export templates" description="Your own columns and column names, saved for every export. Pro and Business.">
+        {ws.perks.templates ? <TemplatesManager templates={templates} /> : upsell("Save your column order and names once with the Pro or Business plan.")}
+      </Section>
+
       <Section icon={Database} title="Your data" description="Documents and exports stored by this workspace.">
         <p className="text-sm text-muted">
-          For your privacy, each uploaded PDF and its extracted data are permanently deleted {RETENTION_DAYS} days after upload,
+          For your privacy, each uploaded PDF and its extracted data are permanently deleted {ws.perks.retentionDays} days after upload on your plan,
           unless you choose to keep them longer. Select documents on the{" "}
           <Link href="/app/documents" className="text-violet hover:underline">Documents</Link> page to export or permanently delete them.
           Exported files you&apos;ve downloaded are not affected.

@@ -12,7 +12,7 @@ const inv = (p: Partial<Invoice>): Invoice => ({
   ...emptyInvoice(), supplierName: "Acme", invoiceNumber: "A-1", invoiceDate: "2026-01-05", currency: "USD", ...p,
 });
 const item = (quantity: number, unitPrice: number, lineTotal: number) => ({
-  description: "x", sku: null, quantity, unit: null, unitPrice, discount: null, taxRate: null, taxAmount: null, lineTotal, sourcePage: 1,
+  description: "x", sku: null, quantity, unit: null, unitPrice, discount: null, taxRate: null, taxAmount: null, lineTotal, sourcePage: 1, hsnCode: null,
 });
 
 test("consistent invoice has no issues", () => {

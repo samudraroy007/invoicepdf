@@ -134,7 +134,7 @@ test("extractor page numbers: positive whole pages kept, anything else becomes u
   globalThis.fetch = reply(pages.map((sourcePage) => ({ ...line, sourcePage })));
   const { invoice } = await extractInvoice(SAMPLE);
   assert.deepEqual(invoice.lineItems.map((l) => l.sourcePage), [1, 3, null, null, null, null]);
-  assert.deepEqual(invoice.lineItems[2], { ...line, sourcePage: null }, "only the page changes");
+  assert.deepEqual(invoice.lineItems[2], { ...line, sourcePage: null, hsnCode: null }, "only the page changes");
 
   // A line with no sourcePage key at all breaks the output contract: the extraction fails and nothing is stored.
   globalThis.fetch = reply([line]);

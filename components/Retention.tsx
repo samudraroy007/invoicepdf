@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Clock, LoaderCircle } from "lucide-react";
-import { expiresSoon, RETENTION_DAYS, timeLeft } from "@/lib/retention";
+import { expiresSoon, timeLeft } from "@/lib/retention";
 
 /** Asks the server to keep these documents a full retention period from now; null on success, else a message. */
 export async function extendDocuments(ids: string[]): Promise<string | null> {
@@ -26,7 +26,7 @@ export function DeletesIn({ expiresAt, prefix = "" }: { expiresAt?: string; pref
 }
 
 /** The review page's notice: when this document is deleted, and a button to keep it longer. */
-export function RetentionNotice({ id, expiresAt }: { id: string; expiresAt?: string }) {
+export function RetentionNotice({ id, expiresAt, days }: { id: string; expiresAt?: string; days: number }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function RetentionNotice({ id, expiresAt }: { id: string; expiresAt?: str
       </p>
       {error && <span role="alert" className="text-red">{error}</span>}
       <button type="button" className="btn" onClick={keep} disabled={busy}>
-        {busy && <LoaderCircle className="size-4 animate-spin" aria-hidden />} Keep {RETENTION_DAYS} more days
+        {busy && <LoaderCircle className="size-4 animate-spin" aria-hidden />} Keep {days} more days
       </button>
     </div>
   );

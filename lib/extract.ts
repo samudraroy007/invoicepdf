@@ -6,6 +6,7 @@ import * as z from "zod/v4";
 import { assessQuality, MIN_TEXT_CHARS } from "./quality.ts";
 import type { Quality } from "./quality-messages.ts";
 import { dropInvalidPages, emptyInvoice, InvoiceSchema,type Invoice, type LineItem } from "./schema.ts";
+import { maskAccount, parseStatementText, STATEMENT_PROMPT, StatementSchema, type Statement } from "./statement.ts";
 
 // "claude" stays only so documents extracted before it was removed still type-check; nothing can select it now.
 export type Extractor = "claude" | "gemini" | "openrouter" | "heuristic";
@@ -111,6 +112,36 @@ export async function extractInvoice(buf: Buffer, signal?: AbortSignal): Promise
   return { invoice: dropInvalidPages(invoice), extractor };
 }
 
+/**
+ * Bank statements: the text-layer reader first (no AI cost, and accepted only when its balance chain reconciles), then
+ * the AI with the same fallback rules as invoices. The account number is cut to its last 4 digits before anything is saved.
+ */
+export async function extractStatement(buf: Buffer, signal?: AbortSignal): Promise<{ statement: Statement; extractor: Extractor }> {
+  signal?.throwIfAborted();
+  const { text: pages } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: false }).catch(() => ({ text: [] as string[] }));
+  const parsed = parseStatementText(pages);
+  if (parsed) return { statement: parsed, extractor: "heuristic" };
+  let extractor = activeExtractor();
+  if (extractor === "heuristic") throw new Error("This statement's layout needs the AI reader, which isn't set up on this server.");
+  let statement: Statement;
+  try {
+    statement = extractor === "gemini" ? await withGemini(buf, signal, STATEMENT) : await withOpenRouter(buf, signal, STATEMENT);
+  } catch (e) {
+    signal?.throwIfAborted();
+    if (extractor !== "gemini" || !aiConfig().openrouterKey || !isOutage(e)) throw e;
+    extractor = "openrouter";
+    try {
+      statement = await withOpenRouter(buf, signal, STATEMENT);
+    } catch (f) {
+      signal?.throwIfAborted();
+      throw (e as { status?: number }).status === 429 ? e : f;
+    }
+  }
+  signal?.throwIfAborted();
+  const page = (n: number | null) => (Number.isInteger(n) && n! > 0 ? n : null);
+  return { statement: maskAccount({ ...statement, transactions: statement.transactions.map((t) => ({ ...t, sourcePage: page(t.sourcePage) })) }), extractor };
+}
+
 /** The provider call's own timeout, cut short when `signal` aborts. */
 const timeout = (ms: number, signal?: AbortSignal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
@@ -158,8 +189,15 @@ Rules:
 /** Per attempt, including the reply body. Was 5 min, which let one document run ~15 min across retries. */
 const GEMINI_TIMEOUT_MS = 120_000;
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
-const INVOICE_JSON_SCHEMA = z.toJSONSchema(InvoiceSchema); // nullable fields come out as ["string","null"], which Gemini accepts
-delete INVOICE_JSON_SCHEMA.$schema;
+/** What a provider is asked to read: the prompt, the reply's schema and what the document is called. */
+type Spec<T> = { noun: string; system: string; schema: { parse(v: unknown): T }; json: Record<string, unknown> };
+const jsonSchema = (schema: z.ZodType) => {
+  const j = z.toJSONSchema(schema); // nullable fields come out as ["string","null"], which Gemini accepts
+  delete j.$schema;
+  return j;
+};
+const INVOICE: Spec<Invoice> = { noun: "invoice", system: SYSTEM, schema: InvoiceSchema, json: jsonSchema(InvoiceSchema) };
+const STATEMENT: Spec<Statement> = { noun: "bank statement", system: STATEMENT_PROMPT, schema: StatementSchema, json: jsonSchema(StatementSchema) };
 
 type GeminiInteraction = {
   status?: string;
@@ -168,17 +206,17 @@ type GeminiInteraction = {
   error?: { message?: string };
 };
 
-async function withGemini(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
+async function withGemini<T = Invoice>(buf: Buffer, signal?: AbortSignal, spec: Spec<T> = INVOICE as Spec<T>): Promise<T> {
   const { geminiKey, geminiModel: model } = aiConfig();
   const body = JSON.stringify({
     model,
     store: false, // don't keep invoices on Google's side
-    system_instruction: SYSTEM,
+    system_instruction: spec.system,
     input: [
       { type: "document", data: buf.toString("base64"), mime_type: "application/pdf" },
-      { type: "text", text: "Extract this invoice." },
+      { type: "text", text: `Extract this ${spec.noun}.` },
     ],
-    response_format: { type: "text", mime_type: "application/json", schema: INVOICE_JSON_SCHEMA },
+    response_format: { type: "text", mime_type: "application/json", schema: spec.json },
   });
 
   // Worst case without a fallback: 3 attempts of up to 120 s + 24 s backoff = 384 s; with one: a single Gemini attempt (120 s), then OpenRouter (up to 183 s).
@@ -219,7 +257,7 @@ async function withGemini(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
     .map((c) => (c.type === "text" ? (c.text ?? "") : ""))
     .join("");
   if (!text) throw new Error("Empty response from AI provider.");
-  return InvoiceSchema.parse(JSON.parse(text));
+  return spec.schema.parse(JSON.parse(text));
 }
 
 // ---------- OpenRouter (free Nemotron model; fallback after Gemini, for testing before launch) ----------
@@ -239,7 +277,7 @@ type OpenRouterReply = {
   error?: { code?: number | string };
 };
 
-async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
+async function withOpenRouter<T = Invoice>(buf: Buffer, signal?: AbortSignal, spec: Spec<T> = INVOICE as Spec<T>): Promise<T> {
   const { openrouterKey, openrouterModel: model, geminiKey, privateOnly } = aiConfig();
   const { text: pages } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: false });
   const blank = pages.flatMap((t, i) => (t.replace(/\s/g, "").length < MIN_TEXT_CHARS ? [i + 1] : []));
@@ -253,10 +291,10 @@ async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoic
   const body = JSON.stringify({
     model, temperature: 0, max_tokens: 8000,
     messages: [
-      { role: "system", content: SYSTEM },
-      { role: "user", content: `Extract this invoice. Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(INVOICE_JSON_SCHEMA)}\n\nInvoice text, page by page:\n${text}` },
+      { role: "system", content: spec.system },
+      { role: "user", content: `Extract this ${spec.noun}. Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(spec.json)}\n\nDocument text, page by page:\n${text}` },
     ],
-    response_format: { type: "json_schema", json_schema: { name: "invoice", strict: true, schema: INVOICE_JSON_SCHEMA } },
+    response_format: { type: "json_schema", json_schema: { name: spec.noun.replace(/ /g, "_"), strict: true, schema: spec.json } },
     ...(privateOnly && { provider: { data_collection: "deny" } }),
   });
 
@@ -291,7 +329,7 @@ async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoic
   const content = choice?.message?.content;
   if (!content) throw new Error("Empty response from AI provider.");
   // Free models sometimes wrap the JSON in a code fence or a sentence; take the outermost braces, then validate as usual.
-  return InvoiceSchema.parse(JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)));
+  return spec.schema.parse(JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)));
 }
 
 // ---------- Heuristic fallback: regexes over the PDF text layer. No AI, digital PDFs only. ----------
@@ -359,7 +397,7 @@ export function parseInvoiceText(text: string): Invoice {
     if (!m || /total|tax/i.test(m[1])) continue;
     const item: LineItem = {
       description: m[1], sku: null, quantity: +m[2], unit: null, unitPrice: num(m[3]),
-      discount: null, taxRate: null, taxAmount: null, lineTotal: num(m[4]), sourcePage: null,
+      discount: null, taxRate: null, taxAmount: null, lineTotal: num(m[4]), sourcePage: null, hsnCode: null,
     };
     inv.lineItems.push(item);
   }

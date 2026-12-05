@@ -1,7 +1,7 @@
 // Metadata storage behind one async interface, so a Postgres repository can replace the JSON file later.
 // Persistence and owner scoping only: duplicate checks, review rules and status decisions stay with the callers.
 import { defaultStore } from "../env.ts";
-import type { Doc, ExportRecord } from "../schema.ts";
+import type { Client, Doc, ExportRecord, ExportTemplate, TemplateColumn } from "../schema.ts";
 import { checkAdminConfig, supabaseAdmin } from "../supabase/admin.ts";
 import { SUPABASE_URL } from "../supabase/config.ts";
 import { RepoError } from "./errors.ts";
@@ -48,6 +48,28 @@ export interface Repo {
   /** The owner's exports, newest first. */
   listExports(userId: string): Promise<ExportRecord[]>;
   addExport(record: ExportRecord): Promise<void>;
+  /** Files the owner's documents among `ids` under `clientId` (one of the owner's clients) or none; returns the ids changed. */
+  setDocumentsClient(userId: string, ids: string[], clientId: string | null): Promise<string[]>;
+  /** The owner's client folders, by name. */
+  listClients(userId: string): Promise<Client[]>;
+  /** RepoError "conflict" when the owner already has a client with that name (ignoring case and outer spaces). */
+  addClient(userId: string, name: string): Promise<Client>;
+  /** Its documents stay, unfiled. */
+  deleteClient(userId: string, id: string): Promise<void>;
+  /** The owner's saved export templates, by name. */
+  listTemplates(userId: string): Promise<ExportTemplate[]>;
+  /** Creates (no id) or replaces one of the owner's templates. RepoError "conflict" on a duplicate name, "not_found" for another owner's id. */
+  saveTemplate(userId: string, t: { id?: string; name: string; columns: TemplateColumn[] }): Promise<ExportTemplate>;
+  deleteTemplate(userId: string, id: string): Promise<void>;
+  /** The owner's bank statements (documents of kind "bank_statement"), newest first. Invoice methods never see them. */
+  listStatements(userId: string): Promise<Doc[]>;
+  getStatement(userId: string, id: string): Promise<Doc | undefined>;
+  /**
+   * Read-modify-write of one statement with a version check (retried on a concurrent change; `fn` must be synchronous
+   * and may run more than once). undefined when it doesn't exist. With a lease (Postgres only) the save completes the
+   * job, fenced like an invoice's; a lost lease throws RepoError "lease_lost".
+   */
+  updateStatement<T>(userId: string, id: string, fn: (doc: Doc) => T, lease?: Lease): Promise<T | undefined>;
 }
 
 /**

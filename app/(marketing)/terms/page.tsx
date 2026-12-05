@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
-import { RETENTION_DAYS } from "@/lib/retention";
+import { RETENTION_SUMMARY } from "@/lib/pricing";
 
 export const metadata: Metadata = { title: "Terms of service" };
 
@@ -58,7 +58,7 @@ export default function TermsPage() {
       </section>
 
       <section><h2>8. Automatic deletion</h2>
-        <p>To limit how much of your data we hold, each document (the PDF and its extracted data) is <strong>permanently deleted {RETENTION_DAYS} days after upload</strong> unless you choose to keep it longer in the app. Keeping it sets its deletion to {RETENTION_DAYS} days from that moment. The app shows how long each document has left. Deleted documents cannot be recovered. You are responsible for exporting or keeping your own copies of anything you need, and we are not liable for data deleted under this section.</p>
+        <p>To limit how much of your data we hold, each document (the PDF and its extracted data) is <strong>permanently deleted after a period that depends on your plan</strong> ({RETENTION_SUMMARY}), unless you choose to keep it longer in the app. Keeping it restarts that period from that moment. The app shows how long each document has left. Deleted documents cannot be recovered. You are responsible for exporting or keeping your own copies of anything you need, and we are not liable for data deleted under this section.</p>
       </section>
 
       <section><h2>9. Privacy and security</h2>

@@ -23,7 +23,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Job, JobQueue } from "./queue.ts";
-import { extractAndSave, friendly, logSafe } from "./pipeline.ts";
+import { extractAndSave, extractStatementAndSave, friendly, logSafe } from "./pipeline.ts";
 import { RepoError } from "./repo/errors.ts";
 import type { Lease } from "./repo/index.ts";
 
@@ -143,7 +143,7 @@ async function runJob(queue: JobQueue, job: Job, worker: string, claimSent: numb
   beat.unref?.();
 
   try {
-    const result = await extractAndSave(job.userId, job.documentId, lease, cancel.signal);
+    const result = await (job.kind === "bank_statement" ? extractStatementAndSave : extractAndSave)(job.userId, job.documentId, lease, cancel.signal);
     log("completed", { ...ids, result, ms: Date.now() - started });
     return "completed";
   } catch (e) {

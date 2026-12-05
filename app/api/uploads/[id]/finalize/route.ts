@@ -5,7 +5,8 @@ import { direct } from "@/lib/direct-upload";
 import { inspectPdf, MAX_MB } from "@/lib/extract";
 import { files } from "@/lib/files";
 import { startExtraction } from "@/lib/jobs";
-import { ownerId, unauthorized } from "@/lib/owner";
+import { unauthorized, workspace } from "@/lib/owner";
+import { expiryFrom, RETENTION_DAYS } from "@/lib/retention";
 import { holdSummary, needsConfirmation, type Quality } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { logRepoError, RepoError, toRepoError } from "@/lib/repo/errors";
@@ -23,8 +24,9 @@ const UNFINISHED = "The file hasn't finished uploading. Try again.";
  * transaction and the existing durable job is enqueued. The result is one entry of POST /api/documents' results.
  */
 export async function POST(_: Request, { params }: Ctx) {
-  const owner = await ownerId();
-  if (!owner) return unauthorized();
+  const ws = await workspace();
+  if (!ws) return unauthorized();
+  const owner = ws.ownerId;
   const client = direct.client;
   if (!client) return fail("Direct uploads need the Supabase storage backend.", 404);
   const { id } = await params;
@@ -72,6 +74,10 @@ export async function POST(_: Request, { params }: Ctx) {
 
     const held = needsConfirmation(check.quality);
     const r = await finalizeIntent(sb, owner, intent.id, { size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", quality: check.quality });
+    // The database gives every upload the free RETENTION_DAYS; a paid plan keeps it longer. Best effort: on failure the
+    // document simply keeps the shorter period, which the user can extend.
+    if (r.outcome === "created" && ws.perks.retentionDays !== RETENTION_DAYS)
+      await repo.extendDocuments(owner, [r.documentId ?? intent.documentId], expiryFrom(Date.now(), ws.perks.retentionDays)).catch((e) => logRepoError(toRepoError("extend_documents", e)));
     if (r.outcome === "created" || r.outcome === "already_finalized") return respond(owner, r.documentId ?? intent.documentId, intent.fileName, r.outcome === "created" ? 201 : 200);
     if (r.outcome === "expired") return fail("This upload expired. Choose the file again.", 410);
     return fail("This upload can't be completed. Choose the file again.", 409);

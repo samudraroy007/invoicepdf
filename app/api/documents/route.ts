@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isId } from "@/lib/db";
 import { inspectPdf, MAX_FILES } from "@/lib/extract";
-import { files as pdfs, putOutcome } from "@/lib/files";
+import { store } from "@/lib/store-upload";
 import { startExtraction } from "@/lib/jobs";
 import { revalidateAll } from "@/lib/pipeline";
-import { ownerId, unauthorized } from "@/lib/owner";
+import { ownerId, unauthorized, workspace } from "@/lib/owner";
+import { expiryFrom } from "@/lib/retention";
 import { holdSummary, needsConfirmation } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
-import { isDefinitive, logRepoError, RepoError, toRepoError } from "@/lib/repo/errors";
+import { logRepoError, toRepoError } from "@/lib/repo/errors";
 import type { Doc } from "@/lib/schema";
 import { removePdfs } from "@/lib/sweep";
 import { sanitizeFileName } from "@/lib/upload";
@@ -23,8 +24,9 @@ export async function GET() {
  * Files with quality warnings are stored "on_hold" and extracted only after the user continues.
  */
 export async function POST(req: Request) {
-  const owner = await ownerId();
-  if (!owner) return unauthorized();
+  const ws = await workspace();
+  if (!ws) return unauthorized();
+  const owner = ws.ownerId;
   const files = (await req.formData()).getAll("files").filter((f): f is File => f instanceof File);
   if (!files.length) return NextResponse.json({ error: "No files uploaded" }, { status: 400 });
   if (files.length > MAX_FILES) return NextResponse.json({ error: `Upload at most ${MAX_FILES} files at once` }, { status: 400 });
@@ -43,7 +45,7 @@ export async function POST(req: Request) {
     const id = randomUUID();
     const at = new Date().toISOString();
     const held = needsConfirmation(check.quality);
-    const doc: Doc = { id, userId: owner, fileName, size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", extractor: null, error: null, invoice: null, issues: [], quality: check.quality, createdAt: at, updatedAt: at };
+    const doc: Doc = { id, userId: owner, fileName, size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", extractor: null, error: null, invoice: null, issues: [], quality: check.quality, createdAt: at, updatedAt: at, expiresAt: expiryFrom(Date.parse(at), ws.perks.retentionDays) };
     const failed = await store(doc, buf);
     if (failed) {
       misconfigured ||= failed.config;
@@ -60,63 +62,6 @@ export async function POST(req: Request) {
   await startExtraction(owner, accepted);
   const status = results.some((r) => r.id) ? 201 : misconfigured ? 500 : results.some((r) => r.retry) ? 503 : 400;
   return NextResponse.json({ results }, { status });
-}
-
-const STORE_FAILED = "The file couldn't be saved. Try again.";
-const PUT_FAILED = {
-  invalid: { error: "The file was rejected by storage. Check its size and type.", retry: false },
-  conflict: { error: STORE_FAILED, retry: true },
-  config: { error: "File storage is not configured correctly. Contact support.", retry: false },
-  ambiguous: { error: "Storage is temporarily unavailable. Try again shortly.", retry: true },
-} as const;
-type StoreFailure = { error: string; retry: boolean; config: boolean };
-
-/**
- * Saves one upload's PDF (files.put on the DATA_STORE backend; on Supabase the key is pdfKey(owner, id) =
- * storage_path), then its record. Returns null when both are stored, else a safe failure; never throws, so one
- * file's failure can't stop the rest of the batch. The owner is always the signed-in user and the id a fresh UUID.
- */
-async function store(doc: Doc, buf: Buffer): Promise<StoreFailure | null> {
-  try {
-    await pdfs.put(doc.userId, doc.id, buf);
-  } catch (e) {
-    // No record without a stored PDF, and never a cleanup here: an ambiguous upload may have stored the object, and
-    // a conflict is someone else's object. Leftovers are for a future reconciliation job.
-    const outcome = putOutcome(e);
-    const category = e instanceof RepoError ? e.code : "unknown"; // never the raw provider message
-    console.error(`[upload] PDF store failed: ${JSON.stringify({ documentId: doc.id, userId: doc.userId, at: new Date().toISOString(), category, outcome })}`);
-    return { ...PUT_FAILED[outcome], config: outcome === "config" };
-  }
-  try {
-    await repo.insertDocument(doc);
-    return null;
-  } catch (e) {
-    const err = toRepoError("insert_document", e); // category and SQLSTATE only, never raw database or file text
-    logRepoError(err);
-    const failed = { error: e instanceof RepoError ? e.message : STORE_FAILED, retry: true, config: false };
-    // A lost reply can hide a committed insert: keep the PDF of a record that exists, and of one we can't check.
-    let exists: boolean | null;
-    try {
-      exists = !!(await repo.getDocument(doc.userId, doc.id));
-    } catch {
-      exists = null;
-    }
-    if (exists) return null;
-    if (exists === null) {
-      console.error(`[upload] doc ${doc.id} store failed and its record could not be checked; its PDF may be orphaned`);
-    } else if (!isDefinitive(err)) {
-      // No row yet proves nothing: an insert still in flight may commit after this lookup, so its PDF must stay.
-      console.error(`[upload] doc ${doc.id} insert outcome unknown and no record found yet; its PDF is kept and may be orphaned`);
-    } else {
-      try {
-        await pdfs.remove(doc.userId, doc.id); // best effort: this upload's own PDF, its insert definitely not committed
-      } catch (c) {
-        const category = c instanceof RepoError ? c.code : "unknown";
-        console.error(`[upload] PDF cleanup failed: ${JSON.stringify({ documentId: doc.id, userId: doc.userId, at: new Date().toISOString(), category })}; an orphaned PDF may remain`);
-      }
-    }
-    return failed;
-  }
 }
 
 /** Bulk delete: { ids: string[] } */

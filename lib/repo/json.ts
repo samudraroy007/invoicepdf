@@ -3,9 +3,10 @@
 // shortcut: single JSON file, fine for one server process; replace with the Postgres repository before multi-instance hosting.
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { isId } from "../db.ts";
 import { expiryFrom } from "../retention.ts";
-import type { Doc, ExportRecord } from "../schema.ts";
+import type { Client, Doc, ExportRecord, ExportTemplate } from "../schema.ts";
 import { RepoError } from "./errors.ts";
 import type { Repo } from "./index.ts";
 
@@ -14,7 +15,13 @@ const DB_FILE = path.join(DATA_DIR, "db.json");
 const STALE_MS = 15 * 60 * 1000;
 const EXPORTS_PER_USER = 200;
 
-type Db = { documents: Doc[]; exports: ExportRecord[] };
+type Owned<T> = T & { userId: string };
+// clients and templates were added later; older files don't have them.
+type Db = { documents: Doc[]; exports: ExportRecord[]; clients?: Owned<Client>[]; templates?: Owned<ExportTemplate>[] };
+const nameKey = (s: string) => s.trim().toLowerCase();
+const byName = <T extends { name: string }>(list: T[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const strip = <T extends { userId: string }>({ userId, ...rest }: T) => rest;
 
 function load(): Db {
   try {
@@ -53,7 +60,7 @@ function listDocuments(userId: string): Doc[] {
         if (isStale(d)) Object.assign(d, { status: "failed", error: "Processing was interrupted. Click Reprocess to try again.", updatedAt: new Date().toISOString() });
       return db.documents;
     });
-  return sortDocs(docs.filter((d) => d.userId === userId));
+  return sortDocs(docs.filter((d) => d.userId === userId && !d.kind));
 }
 
 const requireOwner = (userId: string) => {
@@ -80,12 +87,12 @@ export const jsonRepo: Repo = {
   async updateDocuments(userId, fn, lease) {
     requireOwner(userId);
     if (lease) throw new RepoError("config", "update_documents", undefined, "Extraction jobs need DATA_STORE=supabase."); // never an unfenced worker save
-    return mutate((db) => fn(db.documents.filter((d) => d.userId === userId))); // same objects: in-place edits are saved
+    return mutate((db) => fn(db.documents.filter((d) => d.userId === userId && !d.kind))); // same objects: in-place edits are saved
   },
   async updateDocumentsIn(userId, ids, fn, lease) {
     requireOwner(userId);
     if (lease) throw new RepoError("config", "update_documents", undefined, "Extraction jobs need DATA_STORE=supabase.");
-    return mutate((db) => fn(db.documents.filter((d) => d.userId === userId && ids.includes(d.id))));
+    return mutate((db) => fn(db.documents.filter((d) => d.userId === userId && !d.kind && ids.includes(d.id))));
   },
   async listInvoiceSuppliers(userId) {
     return load().documents.filter((d) => d.userId === userId && d.invoice).map((d) => ({ id: d.id, supplierName: d.invoice!.supplierName }));
@@ -123,5 +130,64 @@ export const jsonRepo: Repo = {
       let n = 0;
       db.exports = db.exports.filter((e) => e.userId !== record.userId || ++n <= EXPORTS_PER_USER);
     });
+  },
+  async setDocumentsClient(userId, ids, clientId) {
+    requireOwner(userId);
+    return mutate((db) => {
+      if (clientId && !db.clients?.some((c) => c.userId === userId && c.id === clientId)) throw new RepoError("not_found", "set_documents_client");
+      return db.documents.filter((d) => d.userId === userId && ids.includes(d.id)).map((d) => ((d.clientId = clientId), d.id));
+    });
+  },
+  async listClients(userId) {
+    return byName((load().clients ?? []).filter((c) => c.userId === userId).map(strip));
+  },
+  async addClient(userId, name) {
+    requireOwner(userId);
+    return mutate((db) => {
+      db.clients ??= [];
+      if (db.clients.some((c) => c.userId === userId && nameKey(c.name) === nameKey(name))) throw new RepoError("conflict", "add_client");
+      const c = { id: randomUUID(), name: name.trim(), userId };
+      db.clients.push(c);
+      return strip(c);
+    });
+  },
+  async deleteClient(userId, id) {
+    requireOwner(userId);
+    mutate((db) => {
+      db.clients = (db.clients ?? []).filter((c) => !(c.userId === userId && c.id === id));
+      for (const d of db.documents) if (d.userId === userId && d.clientId === id) d.clientId = null;
+    });
+  },
+  async listTemplates(userId) {
+    return byName((load().templates ?? []).filter((t) => t.userId === userId).map(strip));
+  },
+  async saveTemplate(userId, t) {
+    requireOwner(userId);
+    return mutate((db) => {
+      db.templates ??= [];
+      if (t.id && !db.templates.some((x) => x.userId === userId && x.id === t.id)) throw new RepoError("not_found", "save_template");
+      if (db.templates.some((x) => x.userId === userId && x.id !== t.id && nameKey(x.name) === nameKey(t.name))) throw new RepoError("conflict", "save_template");
+      const saved = { id: t.id ?? randomUUID(), name: t.name.trim(), columns: t.columns, userId };
+      db.templates = [...db.templates.filter((x) => x.id !== saved.id), saved];
+      return strip(saved);
+    });
+  },
+  async listStatements(userId) {
+    return sortDocs(load().documents.filter((d) => d.userId === userId && d.kind === "bank_statement"));
+  },
+  async getStatement(userId, id) {
+    return load().documents.find((d) => d.userId === userId && d.kind === "bank_statement" && d.id === id);
+  },
+  async updateStatement(userId, id, fn, lease) {
+    requireOwner(userId);
+    if (lease) throw new RepoError("config", "update_statement", undefined, "Extraction jobs need DATA_STORE=supabase.");
+    return mutate((db) => {
+      const d = db.documents.find((x) => x.userId === userId && x.kind === "bank_statement" && x.id === id);
+      return d ? fn(d) : undefined;
+    });
+  },
+  async deleteTemplate(userId, id) {
+    requireOwner(userId);
+    mutate((db) => void (db.templates = (db.templates ?? []).filter((t) => !(t.userId === userId && t.id === id))));
   },
 };

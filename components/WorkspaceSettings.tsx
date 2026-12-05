@@ -1,0 +1,164 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { ArrowDown, ArrowUp, LoaderCircle, Plus, Trash2, X } from "lucide-react";
+import { TEMPLATE_FIELDS } from "@/lib/export-formats";
+import type { Client, ExportTemplate, TemplateColumn } from "@/lib/schema";
+
+/** Sends JSON to one of the workspace routes; the server's error text, or null when it worked. */
+async function send(url: string, method: "POST" | "DELETE", body: unknown): Promise<string | null> {
+  try {
+    const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return res.ok ? null : ((await res.json().catch(() => null))?.error ?? "That didn't work. Try again.");
+  } catch {
+    return "Couldn't reach the server. Check your connection and try again.";
+  }
+}
+
+/** Runs a request, shows its error and refreshes the page data. */
+function useAction() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    const e = await fn();
+    setError(e);
+    setBusy(false);
+    router.refresh();
+    return !e;
+  };
+  return { busy, error, run };
+}
+
+const Err = ({ error }: { error: string | null }) => (error ? <p role="alert" className="rounded-lg bg-red-soft px-3 py-2 text-sm text-red">{error}</p> : null);
+
+export function ClientsManager({ clients }: { clients: Client[] }) {
+  const { busy, error, run } = useAction();
+  const [name, setName] = useState("");
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (await run(() => send("/api/clients", "POST", { name }))) setName("");
+  }
+  return (
+    <div className="space-y-3">
+      <form onSubmit={add} className="flex gap-2">
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Client name, e.g. Sharma Traders" aria-label="New client name" maxLength={120} required />
+        <button className="btn-primary shrink-0" disabled={busy}><Plus className="size-4" aria-hidden /> Add client</button>
+      </form>
+      <Err error={error} />
+      {clients.length ? (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {clients.map((c) => (
+            <li key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{c.name}</span>
+              <button type="button" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" disabled={busy} aria-label={`Delete client ${c.name}`} title="Delete folder (its documents stay, unfiled)"
+                onClick={() => run(() => send("/api/clients", "DELETE", { id: c.id }))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-muted">No clients yet. Add one, then file documents under it from the Documents page or when you upload.</p>}
+    </div>
+  );
+}
+
+const FIELD_KEYS = Object.keys(TEMPLATE_FIELDS);
+
+function TemplateEditor({ initial, onDone }: { initial?: ExportTemplate; onDone: () => void }) {
+  const { busy, error, run } = useAction();
+  const [name, setName] = useState(initial?.name ?? "");
+  const [cols, setCols] = useState<TemplateColumn[]>(initial?.columns ?? [
+    { field: "invoiceDate", header: "Date" }, { field: "supplier", header: "Supplier" }, { field: "invoiceNumber", header: "Invoice No" }, { field: "total", header: "Amount" },
+  ]);
+  const [pick, setPick] = useState(FIELD_KEYS.find((k) => !cols.some((c) => c.field === k)) ?? FIELD_KEYS[0]);
+  const move = (i: number, d: -1 | 1) => setCols((c) => { const n = [...c]; [n[i], n[i + d]] = [n[i + d], n[i]]; return n; });
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (await run(() => send("/api/templates", "POST", { id: initial?.id, name, columns: cols }))) onDone();
+  }
+  return (
+    <form onSubmit={save} className="space-y-3 rounded-xl border border-line p-4">
+      <label className="block text-sm"><span className="mb-1.5 block font-medium">Template name</span>
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required placeholder="e.g. My Tally columns" /></label>
+      <p className="text-xs text-muted">Columns, in file order. Rename each column the way your software expects it. Adding a line field gives one row per line item.</p>
+      <ol className="space-y-1.5">
+        {cols.map((c, i) => (
+          <li key={i} className="flex items-center gap-2 text-sm">
+            <span className="w-40 shrink-0 truncate text-muted" title={TEMPLATE_FIELDS[c.field]?.label}>{TEMPLATE_FIELDS[c.field]?.label}</span>
+            <input className="input" value={c.header} aria-label={`Column name for ${TEMPLATE_FIELDS[c.field]?.label}`} maxLength={80} required
+              onChange={(e) => setCols((all) => all.map((x, j) => (j === i ? { ...x, header: e.target.value } : x)))} />
+            <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-side disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up"><ArrowUp className="size-4" aria-hidden /></button>
+            <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-side disabled:opacity-30" disabled={i === cols.length - 1} onClick={() => move(i, 1)} aria-label="Move down"><ArrowDown className="size-4" aria-hidden /></button>
+            <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" onClick={() => setCols((all) => all.filter((_, j) => j !== i))} aria-label="Remove column"><X className="size-4" aria-hidden /></button>
+          </li>
+        ))}
+      </ol>
+      <div className="flex gap-2">
+        <select className="input w-auto" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Field to add">
+          {FIELD_KEYS.map((k) => <option key={k} value={k}>{TEMPLATE_FIELDS[k].label}</option>)}
+        </select>
+        <button type="button" className="btn" disabled={cols.length >= 60} onClick={() => setCols((c) => [...c, { field: pick, header: TEMPLATE_FIELDS[pick].label }])}><Plus className="size-4" aria-hidden /> Add column</button>
+      </div>
+      <Err error={error} />
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+        <button className="btn-primary" disabled={busy || !cols.length}>{busy && <LoaderCircle className="size-4 animate-spin" aria-hidden />} Save template</button>
+      </div>
+    </form>
+  );
+}
+
+export function TemplatesManager({ templates }: { templates: ExportTemplate[] }) {
+  const { busy, error, run } = useAction();
+  const [editing, setEditing] = useState<ExportTemplate | "new" | null>(null);
+  if (editing) return <TemplateEditor key={editing === "new" ? "new" : editing.id} initial={editing === "new" ? undefined : editing} onDone={() => setEditing(null)} />;
+  return (
+    <div className="space-y-3">
+      {templates.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {templates.map((t) => (
+            <li key={t.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate"><span className="font-medium">{t.name}</span> <span className="text-muted">· {t.columns.length} column{t.columns.length === 1 ? "" : "s"}</span></span>
+              <button type="button" className="btn" onClick={() => setEditing(t)}>Edit</button>
+              <button type="button" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" disabled={busy} aria-label={`Delete template ${t.name}`}
+                onClick={() => run(() => send("/api/templates", "DELETE", { id: t.id }))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Err error={error} />
+      <button type="button" className="btn" onClick={() => setEditing("new")}><Plus className="size-4" aria-hidden /> New template</button>
+    </div>
+  );
+}
+
+export function TeamManager({ members, seats }: { members: string[]; seats: number }) {
+  const { busy, error, run } = useAction();
+  const [email, setEmail] = useState("");
+  const full = members.length >= seats - 1;
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (await run(() => send("/api/team", "POST", { email }))) setEmail("");
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">{members.length + 1} of {seats} users. Members work in your documents, clients and templates and use your monthly pages. They sign up or log in with the email you add here; billing stays with you.</p>
+      <form onSubmit={add} className="flex gap-2">
+        <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="colleague@yourfirm.com" aria-label="Team member email" required disabled={full} />
+        <button className="btn-primary shrink-0" disabled={busy || full}><Plus className="size-4" aria-hidden /> Add member</button>
+      </form>
+      <Err error={error} />
+      {members.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {members.map((m) => (
+            <li key={m} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{m}</span>
+              <button type="button" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" disabled={busy} aria-label={`Remove ${m}`}
+                onClick={() => run(() => send("/api/team", "DELETE", { email: m }))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CreditCard, Gauge, Receipt, Settings2 } from "lucide-react";
-import { CancelButton, PlanButton } from "@/components/BillingActions";
+import { Landmark, CreditCard, Gauge, Receipt, Settings2 } from "lucide-react";
+import { BankAddOnButton, CancelButton, PlanButton } from "@/components/BillingActions";
 import { CancelAnytime, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { PageHeader } from "@/components/ui";
 import { repo } from "@/lib/repo";
-import { pageOwner } from "@/lib/owner";
+import { pageWorkspace } from "@/lib/owner";
 import { MANUAL_PLAN_ID, priceKeyOf } from "@/lib/billing";
 import { billingDate, pageLimit, recordedPagesThisMonth, shownSubscription } from "@/lib/razorpay";
 import { getDisplayPricing } from "@/lib/display-pricing";
@@ -35,10 +35,21 @@ const STATUS_LABEL: Record<string, string> = {
 
 export default async function BillingPage() {
   const { pricing, label } = await getDisplayPricing();
-  const owner = await pageOwner();
+  const ws = await pageWorkspace();
+  if (ws.member) return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <PageHeader title="Plan and billing" description="Your team's plan." />
+      <Card icon={CreditCard} title="Team plan">
+        <p className="text-sm text-muted">You&apos;re a member of a {ws.plan ? PLANS[ws.plan].name : ""} team. Your team owner manages the plan and billing, and your uploads use the team&apos;s monthly pages.</p>
+      </Card>
+    </div>
+  );
+  const owner = ws.ownerId;
   const sub = await shownSubscription(owner);
   const current: PlanId | null = sub?.plan ?? null;
-  const interval = sub ? priceKeyOf(sub.provider_plan_id)?.interval ?? "month" : null;
+  const priced = sub ? priceKeyOf(sub.provider_plan_id) : null;
+  const interval = sub ? priced?.interval ?? "month" : null;
+  const bank = !!priced?.bank;
   const limit = await pageLimit(owner);
   const canSubscribe = !sub || sub.status === "halted" || sub.status === "paused";
   const canChange = sub && (sub.status === "active" || sub.status === "authenticated") && !sub.cancel_at_period_end;
@@ -87,6 +98,12 @@ export default async function BillingPage() {
         </div>
         <RegionNote label={label} />
         <CancelAnytime />
+        {canSubscribe && (
+          <label className="mx-auto flex w-fit items-center gap-2 rounded-xl border border-line bg-panel px-4 py-2 text-sm">
+            <input type="checkbox" name="bank-addon" className="accent-violet" />
+            <span><span className="font-medium">Add bank statements to Excel</span> <span className="text-muted">+{pricing.bankAddOn.label}/month on any plan</span></span>
+          </label>
+        )}
         <PlanCards
           pricing={pricing}
           action={(id) => {
@@ -98,6 +115,14 @@ export default async function BillingPage() {
           }}
         />
       </section>
+
+      {sub && !canSubscribe && !manual && (
+        <Card icon={Landmark} title="Bank statements add-on" aside={<span className="rounded-full bg-side px-2.5 py-0.5 text-xs font-medium text-muted">{bank ? "On" : "Off"}</span>}>
+          <p className="mb-4 text-sm text-muted">Turn bank statement PDFs into Excel, with every running balance checked. Statement pages use your monthly pages.</p>
+          {canChange ? <BankAddOnButton plan={current!} interval={interval ?? "month"} on={bank} price={`${pricing.bankAddOn.label}`} />
+            : <p className="text-sm text-muted">The add-on can be changed while your plan is active.</p>}
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card icon={Receipt} title="Receipts">

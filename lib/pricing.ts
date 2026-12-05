@@ -22,33 +22,54 @@ export const RECOMMENDED_PLAN: PlanId = "pro";
 export const LIMITS_ARE_PROPOSED = true;
 
 export const PLANS: Record<PlanId, { name: string; blurb: string; monthlyPages: number }> = {
-  starter: { name: "Starter", blurb: "For independent bookkeepers with a few clients.", monthlyPages: 100 },
+  starter: { name: "Starter", blurb: "For independent bookkeepers with a few clients.", monthlyPages: 200 },
   pro: { name: "Pro", blurb: "For accountants handling invoices for many clients.", monthlyPages: 1_000 },
-  business: { name: "Business", blurb: "For accounting firms and accounts-payable teams.", monthlyPages: 5_000 },
+  business: { name: "Business", blurb: "For accounting firms and accounts-payable teams.", monthlyPages: 4_000 },
 };
+
+/** What a plan unlocks beyond pages. Checked on the server (lib/workspace.ts); the pricing pages show the same values. */
+export type Perks = { users: number; retentionDays: number; clientFolders: boolean; templates: boolean; integrations: boolean };
+export const FREE_PERKS: Perks = { users: 1, retentionDays: 7, clientFolders: false, templates: false, integrations: false };
+export const PERKS: Record<PlanId, Perks> = {
+  starter: { users: 1, retentionDays: 30, clientFolders: false, templates: false, integrations: false },
+  pro: { users: 1, retentionDays: 90, clientFolders: true, templates: true, integrations: true },
+  business: { users: 5, retentionDays: 365, clientFolders: true, templates: true, integrations: true },
+};
+export const perksOf = (plan: PlanId | null): Perks => (plan ? PERKS[plan] : FREE_PERKS);
+const keptFor = (d: number) => (d % 365 === 0 ? `${d / 365 === 1 ? "1 year" : `${d / 365} years`}` : `${d} days`);
+/** "7 days without a paid plan, 30 days on Starter, …": the legal pages quote it. */
+export const RETENTION_SUMMARY = `${keptFor(FREE_PERKS.retentionDays)} without a paid plan, ` +
+  PLAN_IDS.map((p, i) => `${i === PLAN_IDS.length - 1 ? "and " : ""}${keptFor(PERKS[p].retentionDays)} on ${p[0].toUpperCase() + p.slice(1)}`).join(", ");
 
 /** What each plan includes. Only list things the product actually does today. */
 export const FEATURES: { label: string; plans: readonly PlanId[] }[] = [
   { label: "Invoice and line-item extraction", plans: PLAN_IDS },
   { label: "Digital and scanned PDFs (AI extraction)", plans: PLAN_IDS },
-  { label: "Validation flags for totals, dates and duplicates", plans: PLAN_IDS },
+  { label: "Checks for totals, dates and duplicates", plans: PLAN_IDS },
+  { label: "GSTIN, VAT number, HSN and GST rate checks", plans: PLAN_IDS },
   { label: "Review and correct before export", plans: PLAN_IDS },
   { label: "Excel and CSV exports", plans: PLAN_IDS },
   { label: "Batch uploads", plans: PLAN_IDS },
-  { label: "Document and export history", plans: PLAN_IDS },
+  { label: "Client folders", plans: ["pro", "business"] },
+  { label: "Saved export templates", plans: ["pro", "business"] },
+  { label: "Tally, Zoho Books, QuickBooks and Xero exports", plans: ["pro", "business"] },
 ];
 
 /** Monthly price in whole US dollars, by plan and tier. */
 export const USD_PRICES: Record<PlanId, Record<Tier, number>> = {
-  starter: { 1: 9, 2: 7, 3: 5, 4: 4 },
-  pro: { 1: 29, 2: 21, 3: 16, 4: 12 },
-  business: { 1: 79, 2: 55, 3: 43, 4: 32 },
+  starter: { 1: 29, 2: 21, 3: 16, 4: 12 },
+  pro: { 1: 69, 2: 49, 3: 39, 4: 29 },
+  business: { 1: 179, 2: 129, 3: 99, 4: 75 },
 };
+
+/** Bank statements add-on, per month, added to any plan. Sold as a plan variant ("pro-bank-…" price keys), so one subscription carries both. */
+export const BANK_ADDON_USD: Record<Tier, number> = { 1: 25, 2: 18, 3: 14, 4: 10 };
+export const BANK_ADDON_LOCAL: Partial<Record<string, number>> = { IN: 1_299, GB: 20 };
 
 /** Countries with set local-currency display prices. Everyone else sees their tier's USD price (no exchange rates). */
 export const LOCAL_PRICES: Partial<Record<string, { currency: Currency; prices: Record<PlanId, number> }>> = {
-  IN: { currency: "INR", prices: { starter: 499, pro: 1_499, business: 3_999 } },
-  GB: { currency: "GBP", prices: { starter: 8, pro: 25, business: 69 } },
+  IN: { currency: "INR", prices: { starter: 1_499, pro: 3_999, business: 9_999 } },
+  GB: { currency: "GBP", prices: { starter: 25, pro: 59, business: 149 } },
 };
 
 /** ISO 3166-1 alpha-2 codes per tier. Countries not listed use DEFAULT_TIER. */
@@ -86,8 +107,10 @@ export function perPageLabel(amount: number, pages: number, currency: Currency) 
 }
 
 export type YearlyPrice = { amount: number; label: string; perMonthLabel: string; perPage: string; priceKey: string };
-export type PlanPrice = { plan: PlanId; amount: number; currency: Currency; label: string; perPage: string; priceKey: string; yearly: YearlyPrice };
-export type RegionalPricing = { country: string | null; tier: Tier; currency: Currency; localCurrency: boolean; prices: Record<PlanId, PlanPrice> };
+/** The plan with the bank statements add-on: what is charged, and its own price keys. */
+export type BankVariant = { amount: number; label: string; priceKey: string; yearly: { amount: number; label: string; priceKey: string } };
+export type PlanPrice = { plan: PlanId; amount: number; currency: Currency; label: string; perPage: string; priceKey: string; yearly: YearlyPrice; bank: BankVariant };
+export type RegionalPricing = { country: string | null; tier: Tier; currency: Currency; localCurrency: boolean; prices: Record<PlanId, PlanPrice>; bankAddOn: { amount: number; label: string } };
 
 /** Prices to display for a country (unknown or missing country = Tier 1 in USD). */
 export function regionalPricing(country?: string | null): RegionalPricing {
@@ -95,6 +118,7 @@ export function regionalPricing(country?: string | null): RegionalPricing {
   const tier = tierFor(code);
   const local = code ? LOCAL_PRICES[code] : undefined;
   const currency = local?.currency ?? "USD";
+  const addOn = (local ? BANK_ADDON_LOCAL[code!] : undefined) ?? BANK_ADDON_USD[tier];
   const prices = Object.fromEntries(PLAN_IDS.map((plan) => {
     const list = local ? local.prices[plan] : USD_PRICES[plan][tier];
     const amount = charmPrice(list);
@@ -105,13 +129,17 @@ export function regionalPricing(country?: string | null): RegionalPricing {
     const year = charmPrice(exactYear);
     // Per-month equivalent is shown exact (no .99), e.g. 90 / 12 = 7.50.
     const yearly = { amount: year, label: formatPrice(year, currency), perMonthLabel: formatPrice(Math.round((exactYear / 12) * 100) / 100, currency), perPage: perPageLabel(exactYear, pages * 12, currency), priceKey: `${keyBase}-year` };
-    return [plan, { plan, amount, currency, label: formatPrice(amount, currency), perPage: perPageLabel(amount, pages, currency), priceKey: `${keyBase}-${BILLING_INTERVAL}`, yearly }];
+    const bankBase = keyBase.replace(`${plan}-`, `${plan}-bank-`);
+    const withBank = charmPrice(list + addOn), withBankYear = charmPrice((list + addOn) * YEARLY_MONTHS_CHARGED);
+    const bank = { amount: withBank, label: formatPrice(withBank, currency), priceKey: `${bankBase}-${BILLING_INTERVAL}`,
+      yearly: { amount: withBankYear, label: formatPrice(withBankYear, currency), priceKey: `${bankBase}-year` } };
+    return [plan, { plan, amount, currency, label: formatPrice(amount, currency), perPage: perPageLabel(amount, pages, currency), priceKey: `${keyBase}-${BILLING_INTERVAL}`, yearly, bank }];
   })) as Record<PlanId, PlanPrice>;
-  return { country: code, tier, currency, localCurrency: Boolean(local), prices };
+  return { country: code, tier, currency, localCurrency: Boolean(local), prices, bankAddOn: { amount: addOn, label: formatPrice(addOn, currency) } };
 }
 
-/** Pages a month for signed-in users with no live paid plan. */
-export const FREE_MONTHLY_PAGES = 10;
+/** Pages a month for signed-in users with no live paid plan. More than Parseur's 20, so the free trial compares well. */
+export const FREE_MONTHLY_PAGES = 25;
 
 /** One RegionalPricing per distinct price region (each tier in USD, plus each local currency): every priceKey sold. */
 export function allRegionalPricing(): RegionalPricing[] {

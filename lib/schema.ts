@@ -1,5 +1,6 @@
 import * as z from "zod/v4";
 import type { Quality } from "./quality-messages.ts";
+import type { Statement } from "./statement.ts";
 
 // null = not present on the document. 0 = the document says zero. Never conflate.
 const money = z.number().nullable();
@@ -16,6 +17,7 @@ export const LineItemSchema = z.object({
   taxAmount: money,
   lineTotal: money,
   sourcePage: z.number().nullable().describe("1-based page number the line appears on"),
+  hsnCode: text.default(null).describe("HSN or SAC code (Indian GST invoices), digits only"),
 });
 
 export const InvoiceSchema = z.object({
@@ -86,13 +88,26 @@ export type Doc = {
   /** Pre-extraction quality assessment (absent on documents uploaded before it existed). */
   quality?: Quality | null;
   review?: ReviewRecord;
+  /** Absent = an invoice. Bank statements (the add-on) live beside invoices but are never listed, checked or exported as invoices. */
+  kind?: "bank_statement";
+  /** A bank statement's extracted data (kind "bank_statement" only). */
+  statement?: Statement | null;
+  /** Client folder (Pro and Business); absent or null = not filed. */
+  clientId?: string | null;
   /** When the document and its PDF are permanently deleted unless extended (lib/retention.ts). Set by the store on insert. */
   expiresAt?: string;
   createdAt: string;
   updatedAt: string;
 };
 
-export type ExportRecord = { id: string; userId: string; at: string; format: "xlsx" | "csv"; docIds: string[] };
+export const EXPORT_FORMATS = ["xlsx", "csv", "tally", "zoho", "quickbooks", "xero", "template"] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+export type ExportRecord = { id: string; userId: string; at: string; format: ExportFormat; docIds: string[] };
+
+export type Client = { id: string; name: string };
+/** A saved export layout: which fields, in which order, under which column names. */
+export type TemplateColumn = { field: string; header: string };
+export type ExportTemplate = { id: string; name: string; columns: TemplateColumn[] };
 
 export const emptyInvoice = (): Invoice => ({
   supplierName: null, supplierAddress: null, supplierTaxId: null,

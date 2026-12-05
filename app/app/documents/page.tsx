@@ -6,7 +6,7 @@ import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { repo } from "@/lib/repo";
-import { pageOwner } from "@/lib/owner";
+import { pageWorkspace } from "@/lib/owner";
 import { issueKind } from "@/lib/review";
 
 const TABS = [
@@ -27,8 +27,16 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const status = typeof sp.status === "string" ? sp.status : "";
   const sort = sp.sort === "date" || sp.sort === "total" ? sp.sort : "uploaded";
 
-  const all = await repo.listDocuments(await pageOwner());
+  const ws = await pageWorkspace();
+  const [all, clients, templates] = await Promise.all([
+    repo.listDocuments(ws.ownerId),
+    ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
+    ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
+  ]);
+  // "none" = not filed; an unknown id (a deleted folder) shows everything.
+  const client = typeof sp.client === "string" && (sp.client === "none" || clients.some((c) => c.id === sp.client)) ? sp.client : "";
   let docs = all.filter((d) => {
+    if (client && (d.clientId ?? "none") !== client) return false;
     // Files held for quality warnings wait on the user, so they're listed under "Needs review".
     const group: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };
     if (status === "duplicates") { if (!d.issues.some((i) => issueKind(i) === "duplicate")) return false; }
@@ -46,7 +54,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   // Changing tab or search resets to page 1 (page is only kept when explicitly passed).
   const href = (p: Record<string, string>) => {
-    const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(sort !== "uploaded" && { sort }), ...p });
+    const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(client && { client }), ...(sort !== "uploaded" && { sort }), ...p });
     [...s].forEach(([k, v]) => !v && s.delete(k));
     return `/app/documents${s.size ? `?${s}` : ""}`;
   };
@@ -88,6 +96,13 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
       <form className="flex flex-wrap gap-2">
         {status && <input type="hidden" name="status" value={status} />}
+        {clients.length > 0 && (
+          <AutoSubmitSelect name="client" defaultValue={client} aria-label="Client folder" className="input w-auto">
+            <option value="">All clients</option>
+            <option value="none">Not filed</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </AutoSubmitSelect>
+        )}
         <div className="relative w-full sm:w-72">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
           <input name="q" defaultValue={q} placeholder="Search supplier, invoice #, file" aria-label="Search" className="input pl-9" />
@@ -102,6 +117,10 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
       <DocumentsTable
         docs={shown}
+        days={ws.perks.retentionDays}
+        clients={ws.perks.clientFolders ? clients : null}
+        templates={templates}
+        integrations={ws.perks.integrations}
         empty={
           <EmptyState icon={SearchX} title="No documents match" action={<Link href="/app/documents" className="btn">Clear search and filters</Link>}>
             {q ? <>Nothing matches &ldquo;{q}&rdquo;{status ? " in this tab" : ""}. </> : status === "duplicates" ? "No possible duplicates found. " : "No documents have this status. "}

@@ -3,6 +3,7 @@
 // numbers and ISO strings.
 import type { Quality } from "../quality-messages.ts";
 import type { Correction, Doc, DocStatus, Invoice, Issue, LineItem } from "../schema.ts";
+import type { Statement } from "../statement.ts";
 
 type Ts = string | Date;
 type Num = number | string | null;
@@ -10,7 +11,7 @@ type Num = number | string | null;
 export type DocumentRow = {
   id: string;
   user_id: string;
-  kind: "invoice";
+  kind: "invoice" | "bank_statement";
   file_name: string;
   storage_path: string;
   size_bytes: number | string;
@@ -26,6 +27,10 @@ export type DocumentRow = {
   version?: number | string;
   /** Written on insert when the Doc has one (else the database default applies); afterwards only extendDocuments changes it. */
   expires_at?: Ts;
+  /** Bank statements only: the extracted statement (documents.statement jsonb). */
+  statement?: Statement | null;
+  /** Client folder; only setDocumentsClient changes it after insert. */
+  client_id?: string | null;
 };
 
 export type InvoiceRow = {
@@ -73,6 +78,7 @@ export type LineItemRow = {
   tax_amount: Num;
   line_total: Num;
   source_page: number | null;
+  hsn_code: string | null;
 };
 
 // Lowercase only: Postgres prints uuids lowercase, so anything else would not come back as the same string.
@@ -149,7 +155,8 @@ export function docToRows(input: Doc): DocRows {
   const user_id = pgUuid(doc.userId, "user id");
   const id = pgUuid(doc.id, "document id");
   const document: DocumentRow = {
-    id, user_id, kind: "invoice",
+    id, user_id, kind: doc.kind ?? "invoice",
+    ...(doc.kind === "bank_statement" && { statement: doc.statement ?? null }),
     file_name: doc.fileName,
     storage_path: storagePath(user_id, id),
     size_bytes: positive(doc.size, "size"),
@@ -162,6 +169,7 @@ export function docToRows(input: Doc): DocRows {
     created_at: iso(doc.createdAt),
     updated_at: iso(doc.updatedAt),
     ...(doc.expiresAt && { expires_at: iso(doc.expiresAt) }),
+    ...(doc.clientId && { client_id: pgUuid(doc.clientId, "client id") }),
   };
   const inv = doc.invoice;
   const review = doc.review ?? { reviewedAt: null, corrections: [] };
@@ -184,6 +192,7 @@ export function docToRows(input: Doc): DocRows {
     unit_price: num(li.unitPrice), discount: num(li.discount), tax_rate: num(li.taxRate),
     tax_amount: num(li.taxAmount), line_total: num(li.lineTotal),
     source_page: li.sourcePage === null ? null : positive(li.sourcePage, `lineItems[${position}].sourcePage`),
+    hsn_code: li.hsnCode ?? null,
   }));
   const json = JSON.stringify; // escapes lone surrogates, so a replaced one shows up as a difference
   return {
@@ -216,6 +225,8 @@ export function rowsToDoc(d: DocumentRow, inv: InvoiceRow | null, items: LineIte
     updatedAt: iso(d.updated_at),
   };
   if (d.expires_at) doc.expiresAt = iso(d.expires_at);
+  if (d.client_id) doc.clientId = d.client_id;
+  if (d.kind === "bank_statement") Object.assign(doc, { kind: d.kind, statement: d.statement ?? null });
   if (inv) doc.review = { reviewedAt: inv.reviewed_at === null ? null : iso(inv.reviewed_at), corrections: inv.corrections ?? [] };
   return doc;
 }
@@ -237,7 +248,7 @@ function rowToInvoice(r: InvoiceRow, items: LineItemRow[]): Invoice {
 const rowToLineItem = (r: LineItemRow): LineItem => ({
   description: r.description, sku: r.sku, quantity: fromNum(r.quantity), unit: r.unit,
   unitPrice: fromNum(r.unit_price), discount: fromNum(r.discount), taxRate: fromNum(r.tax_rate),
-  taxAmount: fromNum(r.tax_amount), lineTotal: fromNum(r.line_total), sourcePage: r.source_page,
+  taxAmount: fromNum(r.tax_amount), lineTotal: fromNum(r.line_total), sourcePage: r.source_page, hsnCode: r.hsn_code ?? null,
 });
 
 /**

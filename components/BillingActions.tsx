@@ -16,6 +16,9 @@ const loadCheckout = () => (script ??= new Promise<void>((resolve, reject) => {
   document.body.appendChild(s);
 }));
 
+/** Whether the "add bank statements" box on the billing page is ticked. */
+const bankChosen = () => (document.querySelector('input[name="bank-addon"]') as HTMLInputElement | null)?.checked === true;
+
 /** The period picked in PlanCards' Monthly | Yearly toggle. */
 const chosenInterval = () => ((document.querySelector('input[name="billing-period"]:checked') as HTMLInputElement | null)?.value === "yearly" ? "year" : "month");
 
@@ -44,13 +47,14 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
         setTimeout(() => router.refresh(), 3000);
         return;
       }
-      const { subscriptionId, keyId } = await post("/api/billing/subscribe", { plan, interval: chosenInterval() });
+      const bank = bankChosen();
+      const { subscriptionId, keyId } = await post("/api/billing/subscribe", { plan, interval: chosenInterval(), bank });
       await loadCheckout();
       new window.Razorpay!({
         key: keyId,
         subscription_id: subscriptionId,
         name: BRAND.name,
-        description: `${PLANS[plan].name} plan`,
+        description: `${PLANS[plan].name} plan${bank ? " + bank statements" : ""}`,
         handler: () => {
           setState("activating");
           // The webhook usually lands within seconds; re-render the server page until it shows the plan.
@@ -72,6 +76,32 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
       </button>
       {state === "activating" && <p className="mt-2 text-center text-xs text-muted" role="status">Payment received. Activating your plan, this takes a few seconds.</p>}
       {msg && <p className="mt-2 text-center text-xs text-muted" role="status">{msg}</p>}
+    </>
+  );
+}
+
+/** Adds the bank statements add-on to the current plan (charged now) or removes it (from the next renewal). */
+export function BankAddOnButton({ plan, interval, on, price }: { plan: PlanId; interval: "month" | "year"; on: boolean; price: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function click() {
+    if (!confirm(on ? "Remove bank statements? It stays on until your next renewal." : `Add bank statements for ${price}/month? It starts now and Razorpay charges the difference.`)) return;
+    setBusy(true);
+    try {
+      const r = await post("/api/billing/change", { plan, interval, bank: !on });
+      setMsg(r.scheduled ? "Done. The add-on ends at your next renewal." : "Done. It will show here in a moment.");
+      setTimeout(() => router.refresh(), 3000);
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className={on ? "btn" : "btn-primary"} onClick={click} disabled={busy}>{busy ? "Please wait…" : on ? "Remove add-on" : `Add for ${price}/month`}</button>
+      {msg && <p className="mt-2 text-xs text-muted" role="status">{msg}</p>}
     </>
   );
 }

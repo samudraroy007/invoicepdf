@@ -31,7 +31,7 @@ export default async function PricingPage() {
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-sm font-medium text-violet">Pricing</p>
           <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Simple plans, priced for your region</h1>
-          <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan includes the full product. Plans differ only in how many pages you can process each month.</p>
+          <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan reads, checks and exports your invoices. Bigger plans add client folders, saved templates, accounting-software exports, longer storage and team seats.</p>
         </div>
         <div className="mx-auto max-w-3xl"><CancelAnytime /></div>
         <div className="space-y-3">

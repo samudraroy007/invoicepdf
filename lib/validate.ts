@@ -1,5 +1,6 @@
 import { HANDWRITING_MESSAGE } from "./quality-messages.ts";
 import type { Invoice, Issue, IssueKind } from "./schema.ts";
+import { GST_RATES, GSTIN_SHAPE, gstinProblem, hsnProblem, normalizeTaxId, vatProblem } from "./tax-ids.ts";
 
 const cents = (n: number) => Math.round(n * 100);
 // Allow 1 cent of rounding drift.
@@ -57,6 +58,15 @@ export function validateInvoice(
     add("invoiceDate", "invalid", "Invoice date is in the future");
   if (inv.currency && !/^[A-Z]{3}$/.test(inv.currency)) add("currency", "invalid", `"${inv.currency}" is not a 3-letter currency code`);
 
+  // GSTIN / VAT numbers: format and check digits (offline; registration itself isn't checked).
+  const gst = inv.currency === "INR" || [inv.supplierTaxId, inv.customerTaxId].some((t) => t && GSTIN_SHAPE.test(normalizeTaxId(t)));
+  for (const f of ["supplierTaxId", "customerTaxId"] as const) {
+    const n = normalizeTaxId(inv[f] ?? "");
+    if (!n) continue;
+    const problem = gst && /^\d{2}[A-Z]/.test(n) ? gstinProblem(n) : vatProblem(n);
+    if (problem) add(f, "invalid", problem);
+  }
+
   // Letters inside digit runs are a classic OCR confusion (O/0, I/1, l/1).
   for (const f of ["invoiceNumber", "poNumber"] as const) {
     const v = inv[f];
@@ -96,6 +106,10 @@ export function validateInvoice(
     const line = `Line ${i + 1}`;
     if (!l.description?.trim()) add(`lineItems.${i}.description`, "missing", `${line}: description not found`, "warning", l.sourcePage);
     if (l.lineTotal === null) add(`lineItems.${i}.lineTotal`, "missing", `${line}: amount not found`, "warning", l.sourcePage);
+    const hsn = l.hsnCode?.trim() && hsnProblem(l.hsnCode);
+    if (hsn) add(`lineItems.${i}.hsnCode`, "invalid", `${line}: "${l.hsnCode}" isn't a valid code. ${hsn}`, "warning", l.sourcePage);
+    if (gst && l.taxRate !== null && !GST_RATES.includes(l.taxRate))
+      add(`lineItems.${i}.taxRate`, "invalid", `${line}: ${l.taxRate}% is not a GST rate`, "warning", l.sourcePage);
     const base = l.quantity !== null && l.unitPrice !== null ? l.quantity * l.unitPrice - (l.discount ?? 0) : null;
     if (base !== null && l.lineTotal !== null && differs(base, l.lineTotal) && differs(base + (l.taxAmount ?? 0), l.lineTotal))
       add(`lineItems.${i}.lineTotal`, "mismatch", `${line}: qty × price = ${fmt(base)}, but line total is ${fmt(l.lineTotal)}.${misreadHint(l.lineTotal, base)}`.replace(/\.$/, ""), "warning", l.sourcePage);

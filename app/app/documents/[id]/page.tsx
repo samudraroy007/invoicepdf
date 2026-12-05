@@ -8,14 +8,15 @@ import { QualityHold } from "@/components/QualityHold";
 import { RetentionNotice } from "@/components/Retention";
 import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
-import { pageOwner } from "@/lib/owner";
+import { pageWorkspace } from "@/lib/owner";
 import { fileSize, shortDate } from "@/lib/format";
 
 export const metadata = { title: "Review invoice" };
 
 export default async function DocumentPage({ params }: PageProps<"/app/documents/[id]">) {
   const { id } = await params;
-  const doc = await repo.getDocument(await pageOwner(), id);
+  const ws = await pageWorkspace();
+  const doc = await repo.getDocument(ws.ownerId, id);
   if (!doc) notFound();
   const busy = doc.status === "queued" || doc.status === "processing";
   const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;
@@ -37,7 +38,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
         <div className="ml-auto"><DocumentActions id={doc.id} fileName={doc.fileName} hasData={!!doc.invoice} processing={busy || !!hold} corrections={doc.review?.corrections.length ?? 0} /></div>
       </div>
 
-      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} />
+      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} days={ws.perks.retentionDays} />
 
       {doc.status === "failed" && (
         <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red">

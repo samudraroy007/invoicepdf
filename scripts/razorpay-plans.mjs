@@ -38,6 +38,8 @@ for (let skip = 0; ; skip += 100) {
 const wanted = allRegionalPricing().flatMap((r) => Object.values(r.prices).flatMap((p) => [
   { priceKey: p.priceKey, amount: p.amount, period: "monthly", currency: p.currency },
   { priceKey: p.yearly.priceKey, amount: p.yearly.amount, period: "yearly", currency: p.currency },
+  { priceKey: p.bank.priceKey, amount: p.bank.amount, period: "monthly", currency: p.currency }, // with the bank statements add-on
+  { priceKey: p.bank.yearly.priceKey, amount: p.bank.yearly.amount, period: "yearly", currency: p.currency },
 ]));
 
 const map = {};

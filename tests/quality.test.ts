@@ -95,8 +95,8 @@ function goodInvoice(p: Partial<Invoice> = {}): Invoice {
     ...emptyInvoice(), supplierName: "Acme Test Supplies Ltd", invoiceNumber: "TEST-1001", invoiceDate: "2026-10-14", currency: "USD",
     subtotal: 25.5, taxAmount: 2.55, total: 28.05,
     lineItems: [
-      { description: "Widget A", sku: null, quantity: 2, unit: null, unitPrice: 10, discount: null, taxRate: 10, taxAmount: 2, lineTotal: 20, sourcePage: 1 },
-      { description: "Widget B", sku: null, quantity: 1, unit: null, unitPrice: 5.5, discount: null, taxRate: 10, taxAmount: 0.55, lineTotal: 5.5, sourcePage: 1 },
+      { description: "Widget A", sku: null, quantity: 2, unit: null, unitPrice: 10, discount: null, taxRate: 10, taxAmount: 2, lineTotal: 20, sourcePage: 1, hsnCode: null },
+      { description: "Widget B", sku: null, quantity: 1, unit: null, unitPrice: 5.5, discount: null, taxRate: 10, taxAmount: 0.55, lineTotal: 5.5, sourcePage: 1, hsnCode: null },
     ],
     ...p,
   };

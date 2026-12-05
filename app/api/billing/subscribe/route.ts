@@ -13,20 +13,21 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 const TOTAL_COUNT: Record<Interval, number> = { month: 120, year: 10 };
 
 /**
- * POST { plan, interval } -> { subscriptionId, keyId } for Razorpay Checkout. Every other field is ignored: the country,
+ * POST { plan, interval, bank? } -> { subscriptionId, keyId } for Razorpay Checkout. Every other field is ignored: the country,
  * price and Razorpay plan are worked out here. Creating it grants nothing; only the verified webhook activates it.
  */
 export async function POST(req: Request) {
   const user = authConfigured() ? await currentUser() : null; // no accounts = no billing
   if (!user) return unauthorized();
-  const body = (await req.json().catch(() => null)) as { plan?: unknown; interval?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { plan?: unknown; interval?: unknown; bank?: unknown } | null;
   const plan = body?.plan as PlanId;
   const interval = body?.interval as Interval;
   if (!PLAN_IDS.includes(plan) || (interval !== "month" && interval !== "year")) return bad("Choose a plan.");
 
   // Same server-side country resolution as the prices the user was shown.
   const price = resolveDisplayPricing(req.headers).pricing.prices[plan];
-  const priceKey = interval === "year" ? price.yearly.priceKey : price.priceKey;
+  const priced = body?.bank === true ? price.bank : price; // with the bank statements add-on
+  const priceKey = interval === "year" ? priced.yearly.priceKey : priced.priceKey;
   const keyId = razorpayKeyId();
   const planId = providerPlanId(priceKey, keyId);
   if (!keyId || !planId) {

@@ -65,9 +65,9 @@ export default async function ExportsPage() {
                   <span className="rounded-md bg-side px-2 py-0.5 text-xs font-medium uppercase">{e.format}</span>
                   <span>{e.docIds.length} invoice{e.docIds.length === 1 ? "" : "s"}</span>
                   <span className="text-muted">{new Date(e.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</span>
-                  {ids.length > 0 ? (
+                  {ids.length > 0 ? (e.format === "template" ? null : (
                     <span className="ml-auto"><ExportButton format={e.format} ids={ids} label="Download again" title="Regenerates from current (possibly corrected) data" check={exportCheck(documents.filter((d) => ids.includes(d.id)))} /></span>
-                  ) : (
+                  )) : (
                     <span className="ml-auto text-xs text-muted">Documents deleted</span>
                   )}
                 </li>

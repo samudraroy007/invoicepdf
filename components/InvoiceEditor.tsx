@@ -25,7 +25,7 @@ const KEY_FIELDS: [keyof Invoice, string, "money"?][] = [
 ];
 
 const LINE_COLS: [keyof LineItem, string, Kind][] = [
-  ["description", "Description", "text"], ["sku", "SKU", "text"], ["quantity", "Qty", "number"], ["unit", "Unit", "text"],
+  ["description", "Description", "text"], ["sku", "SKU", "text"], ["hsnCode", "HSN/SAC", "text"], ["quantity", "Qty", "number"], ["unit", "Unit", "text"],
   ["unitPrice", "Unit price", "number"], ["taxRate", "Tax %", "number"], ["taxAmount", "Tax", "number"], ["lineTotal", "Line total", "number"],
 ];
 
@@ -107,7 +107,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
   // Editing a field counts as verifying it.
   const set = (field: keyof Invoice, value: unknown) => edit((p) => ({ ...p, [field]: value, uncertainFields: p.uncertainFields.filter((f) => f !== field) }));
   const setLine = (i: number, field: keyof LineItem, value: unknown) => edit((p) => ({ ...p, lineItems: p.lineItems.map((l, k) => (k === i ? { ...l, [field]: value } : l)) }));
-  const addLine = () => edit((p) => ({ ...p, lineItems: [...p.lineItems, { description: null, sku: null, quantity: null, unit: null, unitPrice: null, discount: null, taxRate: null, taxAmount: null, lineTotal: null, sourcePage: null }] }));
+  const addLine = () => edit((p) => ({ ...p, lineItems: [...p.lineItems, { description: null, sku: null, quantity: null, unit: null, unitPrice: null, discount: null, taxRate: null, taxAmount: null, lineTotal: null, sourcePage: null, hsnCode: null }] }));
   const removeLine = (i: number) => edit((p) => ({ ...p, lineItems: p.lineItems.filter((_, k) => k !== i) }));
   const discard = () => { setInv(saved); setDirty(false); setError(null); };
 

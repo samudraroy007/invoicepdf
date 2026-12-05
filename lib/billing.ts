@@ -35,12 +35,12 @@ export function providerPlanId(priceKey: string, keyId: string | undefined): str
   return (mode && (plans[mode] as Record<string, string>)[priceKey]) || null;
 }
 
-/** Reverse lookup: which priceKey (and so plan and interval) a Razorpay plan id is, in either mode. */
-export function priceKeyOf(planId: string): { priceKey: string; plan: PlanId; interval: Interval } | null {
+/** Reverse lookup: which priceKey (and so plan, interval and add-on) a Razorpay plan id is, in either mode. */
+export function priceKeyOf(planId: string): { priceKey: string; plan: PlanId; interval: Interval; bank: boolean } | null {
   for (const section of Object.values(plans) as Record<string, string>[]) {
     const priceKey = Object.keys(section).find((k) => section[k] === planId);
     const plan = priceKey?.split("-")[0] as PlanId | undefined;
-    if (priceKey && plan && PLAN_IDS.includes(plan)) return { priceKey, plan, interval: priceKey.endsWith("-year") ? "year" : "month" };
+    if (priceKey && plan && PLAN_IDS.includes(plan)) return { priceKey, plan, interval: priceKey.endsWith("-year") ? "year" : "month", bank: priceKey.startsWith(`${plan}-bank-`) };
   }
   return null;
 }

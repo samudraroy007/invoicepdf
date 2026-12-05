@@ -177,6 +177,9 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   admin_users: ["SELECT", "INSERT", "UPDATE"], // admin hub: who may sign in
   admin_audit_logs: ["SELECT", "INSERT"], // admin hub: append-only
   blocked_emails: ["SELECT", "INSERT", "DELETE"], // admin hub: block on delete, unblock
+  clients: ["SELECT", "INSERT", "DELETE"], // client folders: created and deleted, never renamed
+  export_templates: ["SELECT", "INSERT", "UPDATE", "DELETE"], // saved templates are edited in place
+  team_members: ["SELECT", "INSERT", "DELETE"], // Business team invitations
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
-import { RETENTION_DAYS } from "@/lib/retention";
+import { RETENTION_SUMMARY } from "@/lib/pricing";
 
 export const metadata: Metadata = { title: "Privacy policy" };
 
@@ -60,7 +60,7 @@ export default function PrivacyPage() {
 
       <section><h2>7. How long we keep data</h2>
         <ul>
-          <li><strong>Documents are kept for {RETENTION_DAYS} days.</strong> Each uploaded PDF and its extracted data are permanently deleted automatically {RETENTION_DAYS} days after upload. You can choose to keep a document longer, which sets its deletion to {RETENTION_DAYS} days from that moment. You can delete it sooner at any time.</li>
+          <li><strong>Documents are kept for a set time that depends on your plan:</strong> {RETENTION_SUMMARY}. Each uploaded PDF and its extracted data are then permanently deleted automatically. You can choose to keep a document longer, which restarts that period from that moment. You can delete it sooner at any time.</li>
           <li>Your export history (dates, formats and which documents were included) is kept until you delete your account. Exported files live only on your own device.</li>
           <li>When a document or your account is deleted, it is removed from our live systems straight away. Copies in our providers&apos; encrypted backups are overwritten within their backup cycle, normally within 30 days.</li>
           <li>Security logs are kept for up to 90 days. Billing records are kept for as long as tax law requires, with your account link removed.</li>

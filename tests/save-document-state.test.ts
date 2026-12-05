@@ -24,7 +24,7 @@ before(async () => {
 
 const line = (o: Partial<LineItem> = {}): LineItem => ({
   description: "Widget", sku: "W-1", quantity: 2, unit: "pcs", unitPrice: 10.5, discount: null, taxRate: 18,
-  taxAmount: 3.78, lineTotal: 24.78, sourcePage: 1, ...o,
+  taxAmount: 3.78, lineTotal: 24.78, sourcePage: 1, hsnCode: null, ...o,
 });
 const invoice = (o: Partial<Invoice> = {}): Invoice => ({
   ...emptyInvoice(), supplierName: "Acme", invoiceNumber: "INV-1", invoiceDate: "2026-11-01", currency: "INR",

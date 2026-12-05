@@ -446,7 +446,7 @@ const docRow = async (docId: string) => {
 
 /** A valid extraction result for `d` as complete_extraction_job arguments; `edit` may break it on purpose. */
 function resultRows(d: Doc, edit: (r: ReturnType<typeof docToRows>) => void = () => {}) {
-  const invoice = { ...emptyInvoice(), invoiceNumber: "INV-1", total: 10, lineItems: [{ description: "x", sku: null, quantity: 1, unit: null, unitPrice: 10, discount: null, taxRate: null, taxAmount: null, lineTotal: 10, sourcePage: 1 }] };
+  const invoice = { ...emptyInvoice(), invoiceNumber: "INV-1", total: 10, lineItems: [{ description: "x", sku: null, quantity: 1, unit: null, unitPrice: 10, discount: null, taxRate: null, taxAmount: null, lineTotal: 10, sourcePage: 1, hsnCode: null }] };
   const r = docToRows({ ...d, status: "needs_review", extractor: "heuristic", invoice, review: { reviewedAt: null, corrections: [] } });
   edit(r);
   return r;

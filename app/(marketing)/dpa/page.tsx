@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
-import { RETENTION_DAYS } from "@/lib/retention";
+import { RETENTION_SUMMARY } from "@/lib/pricing";
 
 export const metadata: Metadata = { title: "Data processing addendum" };
 
@@ -55,7 +55,7 @@ export default function DpaPage() {
       </section>
 
       <section><h2>8. Deletion and return</h2>
-        <p>{name} deletes each document (the PDF and its extracted data) automatically {RETENTION_DAYS} days after upload, unless the Customer chooses to keep it longer, which sets its deletion to {RETENTION_DAYS} days from that moment. The Customer can also export its data at any time and delete documents or its whole account in the app. Deletion removes the data from live systems immediately. Backup copies held by sub-processors are overwritten within their backup cycle, normally within 30 days, unless the law requires them to be kept.</p>
+        <p>{name} deletes each document (the PDF and its extracted data) automatically after a period set by the Customer&apos;s plan ({RETENTION_SUMMARY}), unless the Customer chooses to keep it longer, which restarts that period from that moment. The Customer can also export its data at any time and delete documents or its whole account in the app. Deletion removes the data from live systems immediately. Backup copies held by sub-processors are overwritten within their backup cycle, normally within 30 days, unless the law requires them to be kept.</p>
       </section>
 
       <section><h2>9. Audits</h2>

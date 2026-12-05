@@ -9,14 +9,14 @@ import { effectiveLimit, planPageLimit } from "./billing.ts";
 import { quotaLimits } from "./usage.ts";
 
 /** A claimed job; userId and documentId come from the database row, never from a caller. */
-export type Job = { id: string; userId: string; documentId: string; attempts: number; maxAttempts: number };
+export type Job = { id: string; userId: string; documentId: string; attempts: number; maxAttempts: number; kind: "invoice" | "bank_statement" };
 export type FailOutcome = "retrying" | "failed" | "lease_lost";
 export type RateLimitOutcome = FailOutcome | "rate_limited";
 
 export interface JobQueue {
   /** The document's live job id, or null when the owner has no such queued document. Idempotent. */
   enqueue(userId: string, documentId: string): Promise<string | null>;
-  /** Leases the next due invoice job (or recovers one whose lease expired); null when none is due. */
+  /** Leases the next due job (or recovers one whose lease expired), invoices before bank statements; null when none is due. */
   claim(worker: string, leaseSeconds: number): Promise<Job | null>;
   /** Extends the lease; false once it is lost. */
   renew(lease: Lease, leaseSeconds: number): Promise<boolean>;
@@ -62,10 +62,12 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
     },
     async claim(worker, leaseSeconds) {
       const op = "claim_extraction_job";
-      const data = await rpc(client, op, { p_worker: worker, p_kind: "invoice", p_lease_seconds: leaseSeconds });
-      const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined; // setof: PostgREST gives an array
-      if (!row) return null;
-      return { id: id(op, row.id), userId: id(op, row.user_id), documentId: id(op, row.document_id), attempts: Number(row.attempts), maxAttempts: Number(row.max_attempts) };
+      for (const kind of ["invoice", "bank_statement"] as const) {
+        const data = await rpc(client, op, { p_worker: worker, p_kind: kind, p_lease_seconds: leaseSeconds });
+        const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined; // setof: PostgREST gives an array
+        if (row) return { id: id(op, row.id), userId: id(op, row.user_id), documentId: id(op, row.document_id), attempts: Number(row.attempts), maxAttempts: Number(row.max_attempts), kind };
+      }
+      return null;
     },
     async renew(l, leaseSeconds) {
       return (await rpc(client, "renew_extraction_lease", { ...lease(l), p_lease_seconds: leaseSeconds })) === true;
@@ -87,7 +89,7 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
   };
 }
 
-/** Live leases and due invoice jobs, each counted only up to `cap`: all a dispatcher needs to size its starts. */
+/** Live leases and due jobs (either kind), each counted only up to `cap`: all a dispatcher needs to size its starts. */
 export type QueueStats = { active: number; due: number };
 
 /**
@@ -110,8 +112,8 @@ export async function queueStats(client: () => SupabaseClient, cap = 2, now = ne
   const jobs = () => client().from("extraction_jobs").select("id");
   const [active, queued, expired] = await Promise.all([
     count(jobs().eq("status", "running").gt("locked_until", at).limit(cap)), // every kind, as the claim's cap counts
-    count(jobs().eq("kind", "invoice").eq("status", "queued").lt("run_after", at).limit(cap)),
-    count(jobs().eq("kind", "invoice").eq("status", "running").lt("locked_until", at).limit(cap)),
+    count(jobs().eq("status", "queued").lt("run_after", at).limit(cap)),
+    count(jobs().eq("status", "running").lt("locked_until", at).limit(cap)),
   ]);
   return { active, due: Math.min(cap, queued + expired) };
 }

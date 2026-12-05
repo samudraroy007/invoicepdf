@@ -2,8 +2,11 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Check, MapPin } from "lucide-react";
 import {
-  BILLING_INTERVAL, FEATURES, YEARLY_MONTHS_CHARGED, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
+  BILLING_INTERVAL, FEATURES, PERKS, YEARLY_MONTHS_CHARGED, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
 } from "@/lib/pricing";
+
+const users = (n: number) => `${n} user${n === 1 ? "" : "s"}`;
+const kept = (days: number) => (days % 365 === 0 ? `${days / 365} year` : `${days} days`);
 
 export const pages = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "page" : "pages"}`;
 
@@ -59,6 +62,8 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
               <span className="block text-xs text-muted">That&apos;s <span className={showMonthly}>{price.perPage}</span><span className={showYearly}>{price.yearly.perPage}</span> per page</span>
             </p>
             <ul className="mt-5 flex-1 space-y-2.5 text-sm">
+              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />{users(PERKS[id].users)}</li>
+              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />Documents kept {kept(PERKS[id].retentionDays)}</li>
               {FEATURES.filter((f) => f.plans.includes(id)).map((f) => (
                 <li key={f.label} className="flex gap-2.5"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />{f.label}</li>
               ))}
@@ -99,6 +104,14 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
           <tr className="border-b border-line">
             <th scope="row" className="px-4 py-3 text-left font-medium">Price per page</th>
             {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{pricing.prices[id].perPage}</td>)}
+          </tr>
+          <tr className="border-b border-line">
+            <th scope="row" className="px-4 py-3 text-left font-medium">Users</th>
+            {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{PERKS[id].users}</td>)}
+          </tr>
+          <tr className="border-b border-line">
+            <th scope="row" className="px-4 py-3 text-left font-medium">Documents kept for</th>
+            {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center">{kept(PERKS[id].retentionDays)}</td>)}
           </tr>
           {FEATURES.map((f) => (
             <tr key={f.label} className="border-b border-line last:border-0">

@@ -6,7 +6,8 @@ import "server-only";
 import { after } from "next/server";
 import { MAX_ACTIVE_WORKERS, triggerWorkers } from "./dispatch.ts";
 import { defaultStore } from "./env.ts";
-import { logSafe, processMany } from "./pipeline.ts";
+import { logSafe, processMany, processStatements } from "./pipeline.ts";
+import type { Doc } from "./schema.ts";
 import { createJobQueue, type JobQueue } from "./queue.ts";
 import { PAGE_LIMIT, QUEUE_FULL, RepoError } from "./repo/errors.ts";
 import { repo } from "./repo/index.ts";
@@ -30,11 +31,11 @@ const LIMIT_MESSAGES: Record<string, string> = {
  * Starts extraction of the owner's just-queued documents without waiting for it. Returns the ids that could not be
  * queued; those are marked failed (best effort) so they never sit "queued" with nothing to run them.
  */
-export async function startExtraction(userId: string, ids: string[]): Promise<string[]> {
+export async function startExtraction(userId: string, ids: string[], kind: "invoice" | "bank_statement" = "invoice"): Promise<string[]> {
   if (!ids.length) return [];
   const queue = jobs.queue;
   if (!queue) {
-    after(() => processMany(userId, ids)); // local JSON store only: in-process, not durable
+    after(() => (kind === "invoice" ? processMany(userId, ids) : processStatements(userId, ids))); // local JSON store only: in-process, not durable
     return [];
   }
   const failed: string[] = [];
@@ -57,9 +58,11 @@ export async function startExtraction(userId: string, ids: string[]): Promise<st
   // job itself. Bounded (3 s) and never throws; a missed start is picked up by the scheduled dispatcher.
   const enqueued = ids.length - failed.length;
   if (enqueued) await jobs.trigger(Math.min(enqueued, MAX_ACTIVE_WORKERS)).catch(() => 0);
+  const fail = (d: Doc) => {
+    if (failed.includes(d.id) && d.status === "queued") Object.assign(d, { status: "failed", error: why.get(d.id) ?? START_FAILED, updatedAt: new Date().toISOString() });
+  };
   if (failed.length)
-    await repo.updateDocumentsIn(userId, failed, (docs) => {
-      for (const d of docs) if (failed.includes(d.id) && d.status === "queued") Object.assign(d, { status: "failed", error: why.get(d.id) ?? START_FAILED, updatedAt: new Date().toISOString() });
-    }).catch((e) => console.error(`[jobs] could not mark ${failed.length} unqueued document(s) failed: ${logSafe(e)}`));
+    await (kind === "invoice" ? repo.updateDocumentsIn(userId, failed, (docs) => docs.forEach(fail)) : Promise.all(failed.map((id) => repo.updateStatement(userId, id, fail))))
+      .catch((e) => console.error(`[jobs] could not mark ${failed.length} unqueued document(s) failed: ${logSafe(e)}`));
   return failed;
 }

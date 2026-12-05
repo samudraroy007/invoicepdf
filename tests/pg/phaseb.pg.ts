@@ -95,7 +95,7 @@ const COMPLETE = "select * from public.complete_extraction_job($1, $2, $3, $4, $
 type CompleteArgs = { job: string; doc: string; version: number; worker?: string; attempt?: number; user?: string; number?: string; edit?: (r: ReturnType<typeof docToRows>) => void };
 function completeParams(a: CompleteArgs) {
   const at = new Date().toISOString();
-  const invoice = { ...emptyInvoice(), invoiceNumber: a.number ?? "INV-1", total: 10, lineItems: [{ description: "x", sku: null, quantity: 1, unit: null, unitPrice: 10, discount: null, taxRate: null, taxAmount: null, lineTotal: 10, sourcePage: 1 }] };
+  const invoice = { ...emptyInvoice(), invoiceNumber: a.number ?? "INV-1", total: 10, lineItems: [{ description: "x", sku: null, quantity: 1, unit: null, unitPrice: 10, discount: null, taxRate: null, taxAmount: null, lineTotal: 10, sourcePage: 1, hsnCode: null }] };
   const d: Doc = { id: a.doc, userId: a.user ?? USER_A, fileName: "a.pdf", size: 1, pages: 1, status: "needs_review", extractor: "heuristic", error: null, invoice, issues: [], quality: { kind: "digital", scannedPages: [], warnings: [], acknowledgedAt: null }, review: { reviewedAt: null, corrections: [] }, createdAt: at, updatedAt: at };
   const r = docToRows(d);
   a.edit?.(r);

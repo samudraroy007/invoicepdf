@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Download, Info, LoaderCircle } from "lucide-react";
 import { VERIFY_REMINDER } from "@/lib/quality-messages";
 import type { ExportCheck } from "@/lib/review";
+import type { ExportFormat } from "@/lib/schema";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -13,15 +14,17 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * When `check` reports unresolved errors, the user confirms first; nothing is hidden or blocked.
  * Errors are shown inline instead of navigating to the plain-text error response.
  */
-export function ExportButton({ format, ids, primary = false, disabled = false, label, title, check }: {
-  format: "xlsx" | "csv"; ids?: string[]; primary?: boolean; disabled?: boolean; label?: string; title?: string; check?: ExportCheck;
+export const FORMAT_NAME: Record<ExportFormat, string> = { xlsx: "Excel", csv: "CSV", tally: "Tally", zoho: "Zoho Books", quickbooks: "QuickBooks", xero: "Xero", template: "Template" };
+
+export function ExportButton({ format, ids, template, file, primary = false, disabled = false, label, title, check }: {
+  format: ExportFormat; ids?: string[]; template?: string; file?: "csv" | "xlsx"; primary?: boolean; disabled?: boolean; label?: string; title?: string; check?: ExportCheck;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false); // blocks a second click landing before the disabled state renders
-  const name = format === "xlsx" ? "Excel" : "CSV";
+  const name = FORMAT_NAME[format];
 
   async function run() {
     setAsking(false);
@@ -30,9 +33,10 @@ export function ExportButton({ format, ids, primary = false, disabled = false, l
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/export?format=${format}${ids ? `&ids=${ids.join(",")}` : ""}`);
+      const q = new URLSearchParams({ format, ...(template && { template }), ...(file && { file }), ...(ids && { ids: ids.join(",") }) });
+      const res = await fetch(`/api/export?${q}`);
       if (!res.ok) throw new Error((await res.text()) || "Export failed");
-      const name = res.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? `invoices.${format}`;
+      const name = res.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "invoices";
       const url = URL.createObjectURL(await res.blob());
       const a = Object.assign(document.createElement("a"), { href: url, download: name });
       a.click();

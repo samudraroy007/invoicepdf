@@ -21,17 +21,17 @@ test("country tiers: listed countries map to their tier, everything else to Tier
 });
 
 test("regional prices: tier USD prices, with INR for India and GBP for the UK", () => {
-  assert.deepEqual(labels("US"), ["$8.99", "$28.99", "$78.99"]);
-  assert.deepEqual(labels("PL"), ["$6.99", "$20.99", "$54.99"]);
-  assert.deepEqual(labels("MX"), ["$4.99", "$15.99", "$42.99"]);
-  assert.deepEqual(labels("BD"), ["$3.99", "$11.99", "$31.99"]);
-  assert.deepEqual(labels("IN"), ["₹498.99", "₹1,498.99", "₹3,998.99"]);
-  assert.deepEqual(labels("GB"), ["£7.99", "£24.99", "£68.99"]);
-  assert.deepEqual(labels(null), ["$8.99", "$28.99", "$78.99"]);
+  assert.deepEqual(labels("US"), ["$28.99", "$68.99", "$178.99"]);
+  assert.deepEqual(labels("PL"), ["$20.99", "$48.99", "$128.99"]);
+  assert.deepEqual(labels("MX"), ["$15.99", "$38.99", "$98.99"]);
+  assert.deepEqual(labels("BD"), ["$11.99", "$28.99", "$74.99"]);
+  assert.deepEqual(labels("IN"), ["₹1,498.99", "₹3,998.99", "₹9,998.99"]);
+  assert.deepEqual(labels("GB"), ["£24.99", "£58.99", "£148.99"]);
+  assert.deepEqual(labels(null), ["$28.99", "$68.99", "$178.99"]);
 
   const perPage = (country: string | null) => PLAN_IDS.map((p) => regionalPricing(country).prices[p].perPage);
-  assert.deepEqual(perPage("US"), ["$0.09", "$0.029", "$0.016"]);
-  assert.deepEqual(perPage("IN"), ["₹5", "₹1.5", "₹0.8"]);
+  assert.deepEqual(perPage("US"), ["$0.14", "$0.069", "$0.045"]);
+  assert.deepEqual(perPage("IN"), ["₹7.5", "₹4", "₹2.5"]);
 
   const india = regionalPricing("in");
   assert.equal(india.tier, 4);
@@ -42,9 +42,9 @@ test("regional prices: tier USD prices, with INR for India and GBP for the UK", 
 
 test("yearly: 10 months up front, shown per month on the same three cards", () => {
   const yearly = (country: string | null) => PLAN_IDS.map((p) => regionalPricing(country).prices[p].yearly);
-  assert.deepEqual(yearly("US").map((y) => [y.label, y.perMonthLabel]), [["$89.99", "$7.50"], ["$289.99", "$24.17"], ["$789.99", "$65.83"]]);
-  assert.deepEqual(yearly("IN").map((y) => [y.label, y.perMonthLabel]), [["₹4,989.99", "₹415.83"], ["₹14,989.99", "₹1,249.17"], ["₹39,989.99", "₹3,332.50"]]);
-  assert.deepEqual(yearly("GB").map((y) => y.perMonthLabel), ["£6.67", "£20.83", "£57.50"]);
+  assert.deepEqual(yearly("US").map((y) => [y.label, y.perMonthLabel]), [["$289.99", "$24.17"], ["$689.99", "$57.50"], ["$1,789.99", "$149.17"]]);
+  assert.deepEqual(yearly("IN").map((y) => [y.label, y.perMonthLabel]), [["₹14,989.99", "₹1,249.17"], ["₹39,989.99", "₹3,332.50"], ["₹99,989.99", "₹8,332.50"]]);
+  assert.deepEqual(yearly("GB").map((y) => y.perMonthLabel), ["£20.83", "£49.17", "£124.17"]);
   // .99 never rounds up
   assert.deepEqual([9, 95.88, 7.5, 8, 108].map(charmPrice), [8.99, 94.99, 6.99, 7.99, 107.99]);
   assert.equal(regionalPricing("IN").prices.pro.yearly.priceKey, "pro-in-inr-year");
@@ -65,7 +65,7 @@ test("each distinct price has a stable, unique key for mapping to payment-provid
 });
 
 test("plans: proposed limits, recommended plan and upgrade/downgrade labels", () => {
-  assert.deepEqual(PLAN_IDS.map((p) => PLANS[p].monthlyPages), [100, 1000, 5000]);
+  assert.deepEqual(PLAN_IDS.map((p) => PLANS[p].monthlyPages), [200, 1000, 4000]);
   assert.equal(RECOMMENDED_PLAN, "pro");
   assert.equal(planChange(null, "pro"), "choose");
   assert.equal(planChange("starter", "pro"), "upgrade");
@@ -119,7 +119,7 @@ test("detection (development only): browser language when no IP country is avail
   assert.deepEqual(detectCountry(h({}), undefined, true), { country: null, source: "default" });
   // Tor exit: no location, and a browser-language guess must not unlock cheaper prices.
   assert.deepEqual(detectCountry(h({ "accept-language": "en-IN" }), "T1", true), { country: null, source: "default" });
-  assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$28.99");
+  assert.deepEqual(resolveDisplayPricing(h({})).pricing.prices.pro.label, "$68.99");
 });
 
 test("no manual override: query strings, cookies and custom headers are ignored", () => {
@@ -130,7 +130,7 @@ test("no manual override: query strings, cookies and custom headers are ignored"
   const r = resolveDisplayPricing(tried);
   assert.equal(r.country, null);
   assert.equal(r.pricing.tier, 1);
-  assert.equal(r.pricing.prices.starter.label, "$8.99");
+  assert.equal(r.pricing.prices.starter.label, "$28.99");
   assert.equal(detectCountry.length, 1, "detectCountry takes only the request headers");
 });
 

@@ -2,10 +2,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { Clock, RotateCw, Trash2 } from "lucide-react";
-import { RETENTION_DAYS } from "@/lib/retention";
+import { Clock, FolderInput, RotateCw, Trash2 } from "lucide-react";
 import { fileSize, money, shortDate } from "@/lib/format";
-import type { Doc } from "@/lib/schema";
+import type { Client, Doc, ExportFormat, ExportTemplate } from "@/lib/schema";
 import { StatusBadge } from "./bits";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DeletesIn, extendDocuments } from "./Retention";
@@ -21,8 +20,34 @@ function DupTag({ doc, className = "" }: { doc: Doc; className?: string }) {
   );
 }
 import { ExportButton, ExportReminder } from "./ExportButton";
+import type { ExportCheck } from "@/lib/review";
 
-export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode }) {
+type Choice = { label: string; format: ExportFormat; template?: string; file?: "csv" | "xlsx"; locked?: boolean };
+
+/** Accounting-software files and saved templates: pick one, then export. Locked choices show what an upgrade adds. */
+function MoreExports({ ids, check, templates, integrations }: { ids: string[]; check: ExportCheck; templates: ExportTemplate[]; integrations: boolean }) {
+  const choices: Choice[] = [
+    ...(["tally", "zoho", "quickbooks", "xero"] as const).map((format) => ({
+      format, locked: !integrations, label: { tally: "Tally (XML)", zoho: "Zoho Books", quickbooks: "QuickBooks Online", xero: "Xero" }[format] + (integrations ? "" : " · Pro"),
+    })),
+    ...templates.flatMap((t) => (["xlsx", "csv"] as const).map((file) => ({ format: "template" as const, template: t.id, file, label: `${t.name} (${file === "xlsx" ? "Excel" : "CSV"})` }))),
+  ];
+  const [pick, setPick] = useState(choices.findIndex((c) => !c.locked));
+  const c = choices[pick];
+  return (
+    <span className="inline-flex gap-1">
+      <select className="input w-auto" value={pick} onChange={(e) => setPick(Number(e.target.value))} aria-label="Other export format">
+        {pick < 0 && <option value={-1}>More formats…</option>}
+        {choices.map((x, i) => <option key={i} value={i} disabled={x.locked}>{x.label}</option>)}
+      </select>
+      <ExportButton format={c?.format ?? "tally"} template={c?.template} file={c?.file} ids={ids} disabled={!ids.length || !c || c.locked} check={check} label="Export" />
+    </span>
+  );
+}
+
+export function DocumentsTable({ docs, empty, days, clients = null, templates = [], integrations = false }: {
+  docs: Doc[]; empty?: ReactNode; days: number; clients?: Client[] | null; templates?: ExportTemplate[]; integrations?: boolean;
+}) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -53,6 +78,12 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
       return null;
     });
   const keep = () => run(() => extendDocuments(sel));
+  const fileUnder = (clientId: string) =>
+    run(async () => {
+      const res = await fetch("/api/documents/client", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: sel, clientId: clientId || null }) });
+      return res.ok ? null : ((await res.json().catch(() => null))?.error ?? "Couldn't move them. Try again.");
+    });
+  const clientName = new Map((clients ?? []).map((c) => [c.id, c.name]));
   const reprocess = () =>
     run(async () => {
       const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess", discardCorrections: true }) }))); // the dialog warned about them
@@ -67,7 +98,18 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
         <div className="ml-auto flex flex-wrap gap-2">
           <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} check={check} />
           <ExportButton format="csv" ids={exportable} disabled={!exportable.length} check={check} />
-          <button className="btn" disabled={!sel.length || busy} onClick={keep} title={`Keep the selected documents ${RETENTION_DAYS} more days from now`}><Clock className="size-4" aria-hidden /> Keep {RETENTION_DAYS} more days</button>
+          <MoreExports ids={exportable} check={check} templates={templates} integrations={integrations} />
+          {clients && clients.length > 0 && (
+            <label className="inline-flex items-center gap-1">
+              <FolderInput className="size-4 text-muted" aria-hidden /><span className="sr-only">Move selected to client</span>
+              <select className="input w-auto" value="" disabled={!sel.length || busy} onChange={(e) => fileUnder(e.target.value === "none" ? "" : e.target.value)}>
+                <option value="" disabled>Move to client…</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                <option value="none">Not filed</option>
+              </select>
+            </label>
+          )}
+          <button className="btn" disabled={!sel.length || busy} onClick={keep} title={`Keep the selected documents ${days} more days from now`}><Clock className="size-4" aria-hidden /> Keep {days} more days</button>
           <button className="btn" disabled={!sel.length || busy} onClick={() => setAsking("reprocess")}><RotateCw className="size-4" aria-hidden /> Reprocess</button>
           <button className="btn text-red" disabled={!sel.length || busy} onClick={() => setAsking("delete")}><Trash2 className="size-4" aria-hidden /> Delete</button>
         </div>
@@ -111,6 +153,7 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
                   </td>
                   <td className="min-w-40 px-3 py-3 font-medium">
                     <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : "Extracting…")}</Link>
+                    {d.clientId && clientName.has(d.clientId) && <span className="ml-1.5 rounded bg-side px-1.5 py-0.5 text-[11px] font-normal text-muted">{clientName.get(d.clientId)}</span>}
                     {d.error && <div className="max-w-xs truncate text-xs font-normal text-red" title={d.error}>{d.error}</div>}
                     {/* Below xl only this column is visible without scrolling, so status and duplicate flags repeat here. */}
                     <div className="max-w-48 truncate text-xs font-normal text-muted xl:hidden">{d.fileName}</div>

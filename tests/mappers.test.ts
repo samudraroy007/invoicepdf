@@ -59,7 +59,7 @@ async function roundTrip(doc: Doc) {
 const at = (m: number) => new Date(Date.UTC(2026, 10, 20, 9, m)).toISOString();
 const line = (o: Partial<LineItem> = {}): LineItem => ({
   description: "Widget", sku: "W-1", quantity: 2, unit: "pcs", unitPrice: 10.5, discount: null, taxRate: 18,
-  taxAmount: 3.78, lineTotal: 24.78, sourcePage: 1, ...o,
+  taxAmount: 3.78, lineTotal: 24.78, sourcePage: 1, hsnCode: null, ...o,
 });
 const invoice = (o: Partial<Invoice> = {}): Invoice => ({
   ...emptyInvoice(),

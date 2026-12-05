@@ -12,10 +12,10 @@
 // updateDocumentsIn is the same rounds over only the listed ids (every query restricted to them): single-document
 // writes use it. The whole-history read (loadAll without ids) remains only for listDocuments and the bulk updateDocuments.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Doc, ExportRecord } from "../schema.ts";
+import type { Client, Doc, ExportFormat, ExportRecord, ExportTemplate } from "../schema.ts";
 import { logRepoError, RepoError, toRepoError } from "./errors.ts";
 import type { Lease, Repo } from "./index.ts";
-import { docToRows, iso, pgUuid, rowsToDoc, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
+import { docToRows, iso, pgUuid, rowsToDoc, stripNul, wellFormed, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
 
 const PAGE = 1000; // rows asked per request; paging continues until an empty page, so a lower server max-rows is safe
 const STALE_MS = 15 * 60 * 1000;
@@ -30,7 +30,7 @@ const UNKNOWN_STATE = "The document was stored, but whether its invoice data was
 
 type Res<T> = { data: T | null; error: unknown };
 type Row = { id: string };
-type ExportRow = { id: string; user_id: string; format: "xlsx" | "csv"; document_ids: string[]; created_at: string };
+type ExportRow = { id: string; user_id: string; format: ExportFormat; document_ids: string[]; created_at: string };
 // Filter builders are typed loosely here: without generated Database types supabase-js rows are untyped anyway.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Q = any;
@@ -327,7 +327,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const valid = validIds(ids);
       const removed = new Set<string>();
       for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
-        let q = db().from("documents").delete().eq("user_id", u).eq("kind", "invoice").in("id", valid.slice(i, i + DELETE_CHUNK));
+        let q = db().from("documents").delete().eq("user_id", u).in("id", valid.slice(i, i + DELETE_CHUNK)); // either kind: ids are explicit
         if (expiredBefore) q = q.lt("expires_at", iso(expiredBefore)); // an extension that landed after the sweep listed it wins
         const gone = await run<Row[]>(op, q.select("id"));
         for (const r of gone ?? []) removed.add(r.id);
@@ -342,7 +342,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const changed = new Set<string>();
       for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
         const rows = await run<Row[]>(op, db().from("documents").update({ expires_at: iso(until) })
-          .eq("user_id", u).eq("kind", "invoice").in("id", valid.slice(i, i + DELETE_CHUNK)).select("id"));
+          .eq("user_id", u).in("id", valid.slice(i, i + DELETE_CHUNK)).select("id"));
         for (const r of rows ?? []) changed.add(r.id);
       }
       return valid.filter((id) => changed.has(id));
@@ -377,6 +377,118 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const extra = (await listExportRows(op, u)).slice(EXPORTS_PER_USER).map((r) => r.id);
       for (let i = 0; i < extra.length; i += DELETE_CHUNK)
         await run(op, db().from("exports").delete().eq("user_id", u).in("id", extra.slice(i, i + DELETE_CHUNK)));
+    },
+
+    async setDocumentsClient(userId, ids, clientId) {
+      const op = "set_documents_client";
+      const u = uuid(op, userId);
+      const c = clientId === null ? null : uuid(op, clientId);
+      const valid = validIds(ids);
+      const changed = new Set<string>();
+      // The composite foreign key refuses another owner's client (SQLSTATE 23503).
+      for (let i = 0; i < valid.length; i += DELETE_CHUNK) {
+        const rows = await run<Row[]>(op, db().from("documents").update({ client_id: c })
+          .eq("user_id", u).in("id", valid.slice(i, i + DELETE_CHUNK)).select("id"));
+        for (const r of rows ?? []) changed.add(r.id);
+      }
+      return valid.filter((id) => changed.has(id));
+    },
+
+    async listClients(userId) {
+      const op = "list_clients";
+      const list = await all<Client>(op, () => db().from("clients").select("id,name").eq("user_id", uuid(op, userId)));
+      return list.sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async addClient(userId, name) {
+      const op = "add_client";
+      const [row] = (await run<Client[]>(op, db().from("clients").insert({ user_id: uuid(op, userId), name: name.trim() }).select("id,name"))) ?? [];
+      return row;
+    },
+
+    async deleteClient(userId, id) {
+      const op = "delete_client";
+      if (!validIds([id]).length) return;
+      await run(op, db().from("clients").delete().eq("user_id", uuid(op, userId)).eq("id", id));
+    },
+
+    async listTemplates(userId) {
+      const op = "list_templates";
+      const list = await all<ExportTemplate>(op, () => db().from("export_templates").select("id,name,columns").eq("user_id", uuid(op, userId)));
+      return list.sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    async saveTemplate(userId, t) {
+      const op = "save_template";
+      const u = uuid(op, userId);
+      const values = { name: t.name.trim(), columns: t.columns };
+      const q = t.id
+        ? db().from("export_templates").update(values).eq("user_id", u).eq("id", uuid(op, t.id))
+        : db().from("export_templates").insert({ user_id: u, ...values });
+      const [row] = (await run<ExportTemplate[]>(op, q.select("id,name,columns"))) ?? [];
+      if (!row) throw new RepoError("not_found", op);
+      return row;
+    },
+
+    async listStatements(userId) {
+      const op = "list_statements";
+      const u = uuid(op, userId);
+      const list = await all<DocumentRow>(op, () => db().from("documents").select("*").eq("user_id", u).eq("kind", "bank_statement"));
+      return list.map((d) => rowsToDoc(d, null)).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    },
+
+    async getStatement(userId, id) {
+      const op = "get_statement";
+      const u = uuid(op, userId);
+      if (!validIds([id]).length) return undefined;
+      const [d] = (await run<DocumentRow[]>(op, db().from("documents").select("*").eq("user_id", u).eq("kind", "bank_statement").eq("id", id).limit(1))) ?? [];
+      return d && rowsToDoc(d, null);
+    },
+
+    async updateStatement(userId, id, fn, lease) {
+      const op = "update_statement";
+      const u = uuid(op, userId);
+      if (!validIds([id]).length) return undefined;
+      const one = () => db().from("documents").select("*").eq("user_id", u).eq("kind", "bank_statement").eq("id", id).limit(1);
+      for (let attempt = 1; ; attempt++) {
+        const [row] = (await run<DocumentRow[]>(op, one())) ?? [];
+        if (!row) return undefined;
+        const version = Number(row.version);
+        const doc = rowsToDoc(row, null);
+        const result = fn(doc);
+        if (result instanceof Promise) throw new Error("repository callbacks must be synchronous");
+        const statement = doc.statement ? stripNul(wellFormed(doc.statement)) : null;
+        if (!lease) {
+          const saved = await run<Row[]>(op, db().from("documents")
+            .update({ status: doc.status, extractor: doc.extractor, error: doc.error, issues: doc.issues, quality: doc.quality ?? null, statement })
+            .eq("user_id", u).eq("id", id).eq("version", version).select("id"));
+          if (saved?.length) return result;
+        } else {
+          // The data goes first, only while the document is still being processed at the version read; the job is then
+          // completed (fenced by the lease, usage recorded) in one transaction. A crash in between leaves the document
+          // processing: its lease expires and the job runs again, overwriting this.
+          const [w] = (await run<{ version: number }[]>(op, db().from("documents").update({ statement, extractor: doc.extractor })
+            .eq("user_id", u).eq("id", id).eq("version", version).eq("status", "processing").select("version"))) ?? [];
+          if (w) {
+            const data = await run<unknown>(op, db().rpc("complete_extraction_job", {
+              p_job_id: lease.jobId, p_worker: lease.worker, p_attempt: lease.attempt, p_user_id: u, p_document_id: id,
+              p_expected_version: Number(w.version), p_status: doc.status, p_extractor: doc.extractor, p_error: doc.error,
+              p_issues: doc.issues, p_quality: doc.quality ?? null, p_invoice: null, p_line_items: [],
+            }));
+            const outcome = (Array.isArray(data) ? data[0] : data as { outcome?: string } | null)?.outcome;
+            if (outcome === "saved") return result;
+            if (outcome === "lease_lost" || outcome === "document_changed") throw new RepoError("lease_lost", op);
+            if (outcome !== "version_conflict") throw new RepoError("unavailable", op);
+          } else if (row.status !== "processing") throw new RepoError("lease_lost", op); // changed outside the job
+        }
+        if (attempt >= ATTEMPTS) throw new RepoError("conflict", op);
+      }
+    },
+
+    async deleteTemplate(userId, id) {
+      const op = "delete_template";
+      if (!validIds([id]).length) return;
+      await run(op, db().from("export_templates").delete().eq("user_id", uuid(op, userId)).eq("id", id));
     },
   };
 }

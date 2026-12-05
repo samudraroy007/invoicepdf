@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CloudUpload, CreditCard, FileSpreadsheet, FileText, LayoutGrid, LogOut, Settings, Sheet } from "lucide-react";
+import { CloudUpload, CreditCard, FileSpreadsheet, FileText, Landmark, LayoutGrid, LogOut, Settings, Sheet } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
 import { Logo } from "./ui";
 
@@ -10,6 +10,7 @@ const NAV = [
   { href: "/app/upload", label: "Upload invoices", short: "Upload", icon: CloudUpload },
   { href: "/app/documents", label: "Documents", short: "Documents", icon: FileText },
   { href: "/app/exports", label: "Exports", short: "Exports", icon: FileSpreadsheet },
+  { href: "/app/statements", label: "Bank statements", short: "Statements", icon: Landmark },
   { href: "/app/cleaner", label: "Spreadsheet Cleaner", short: "Cleaner", icon: Sheet },
   { href: "/app/billing", label: "Plan and billing", short: "Billing", icon: CreditCard, mobile: false }, // reached from Settings on phones
   { href: "/app/settings", label: "Settings", short: "Settings", icon: Settings },
