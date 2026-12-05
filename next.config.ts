@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+// The admin hub is its own Vercel site (admin-hub/). ADMIN_HUB_URL (e.g. https://invoicepdf-admin.vercel.app) makes
+// <this site>/admin-hub open it. Read at build time: change it, then redeploy. Only https URLs; unset = no link.
+const hubUrl = process.env.ADMIN_HUB_URL?.trim().replace(/\/+$/, "") ?? "";
+const adminHub = /^https:\/\/[^/\s]+$/.test(hubUrl) ? hubUrl : null;
+
 const nextConfig: NextConfig = {
   // The tracer follows path.join(process.cwd(), "data") into the local store; keep private files out of every route's
   // server trace (and so out of standalone / Netlify output). Keys match with `contains`, so "*" is every route.
@@ -11,6 +16,7 @@ const nextConfig: NextConfig = {
       { source: "/documents", destination: "/app/documents", permanent: false },
       { source: "/documents/:id", destination: "/app/documents/:id", permanent: false },
       { source: "/exports", destination: "/app/exports", permanent: false },
+      ...(adminHub ? [{ source: "/admin-hub", destination: `${adminHub}/admin/login`, permanent: false }] : []),
     ];
   },
   // Per-user responses must never be stored by a CDN or shared cache, even if a route forgets its own header.
