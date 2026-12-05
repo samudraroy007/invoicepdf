@@ -41,11 +41,20 @@ Run it locally: `npm --prefix admin-hub install`, put the three Supabase lines f
    - `RAZORPAY_KEY_ID`
    - `RAZORPAY_KEY_SECRET`
 6. Click **Deploy** and wait for "Congratulations".
-7. Copy the site address Vercel shows (like `https://invoicepdf-admin.vercel.app`).
+7. Copy the public site address: project **Overview** → **Domains** (like `https://invoicepdf-admin.vercel.app`). Not
+   an address with your team name in it (`...-samudraroy007-3417.vercel.app`): those ask for a Vercel login.
 8. Optional: project **Settings** → **Build and Deployment** → **Root Directory** → turn on **Skip deployments when there
    are no changes to the root directory** (so main-app changes don't rebuild the hub).
 
-### 3. Tell Supabase the hub's address
+### 3. Link it from the main site (optional)
+
+So `<main site>/admin-hub` opens the hub:
+
+1. Netlify → your site → **Site configuration** → **Environment variables** → **Add a variable**.
+2. Key `ADMIN_HUB_URL`, value your Vercel address with no slash at the end (like `https://invoicepdf-admin.vercel.app`) → **Create variable**.
+3. **Deploys** → **Trigger deploy** → **Deploy site**. The link works after this deploy.
+
+### 4. Tell Supabase the hub's address
 
 1. Supabase → **Authentication** → **URL Configuration** → **Redirect URLs** → **Add URL**.
 2. Add your Vercel address + `/api/admin/auth/callback`, for example
@@ -54,7 +63,7 @@ Run it locally: `npm --prefix admin-hub install`, put the three Supabase lines f
 
 Skip this and Google sign-in lands on the main app instead of the hub.
 
-### 4. First sign-in
+### 5. First sign-in
 
 1. Open `https://<your-vercel-address>/admin/login` → **Continue with Google**.
 2. A QR code appears. Scan it with Google Authenticator (or Authy / 1Password) → type the 6 digits → **Verify**.
