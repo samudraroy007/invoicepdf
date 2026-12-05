@@ -21,6 +21,11 @@
 }
 
 @layer base {
+  /* Tailwind v4 dropped the pointer on buttons; restore it for every clickable button, keep the default when disabled. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
   body {
     background: var(--color-panel);
     color: var(--color-ink);
@@ -31,7 +36,7 @@
   @apply rounded-xl border border-line bg-panel;
 }
 @utility btn {
-  @apply inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium sm:min-h-0 text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium sm:min-h-0 cursor-pointer text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
 }
 @utility btn-primary {
   @apply btn border-violet bg-violet text-white hover:bg-violet/90;

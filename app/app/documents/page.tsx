@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { CloudUpload, FileText, SearchX, Search } from "lucide-react";
+import { statusKey } from "@/lib/autorefresh";
 import { AutoRefresh } from "@/components/bits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
 import { EmptyState, PageHeader } from "@/components/ui";
-import { listDocuments } from "@/lib/db";
+import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 import { issueKind } from "@/lib/review";
 
@@ -26,7 +27,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const status = typeof sp.status === "string" ? sp.status : "";
   const sort = sp.sort === "date" || sp.sort === "total" ? sp.sort : "uploaded";
 
-  const all = listDocuments(await pageOwner());
+  const all = await repo.listDocuments(await pageOwner());
   let docs = all.filter((d) => {
     // Files held for quality warnings wait on the user, so they're listed under "Needs review".
     const group: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };
@@ -52,7 +53,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   return (
     <div className="space-y-5">
-      <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} />
+      <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} state={statusKey(all)} />
       <PageHeader
         title="Documents"
         description={all.length ? `${all.length} uploaded` : "Invoices you upload appear here."}

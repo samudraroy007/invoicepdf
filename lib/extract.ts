@@ -1,15 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { extractText, getDocumentProxy } from "unpdf";
 import * as z from "zod/v4";
-import { assessQuality } from "./quality.ts";
+import { assessQuality, MIN_TEXT_CHARS } from "./quality.ts";
 import type { Quality } from "./quality-messages.ts";
-import { emptyInvoice, InvoiceSchema, type Invoice, type LineItem } from "./schema.ts";
+import { dropInvalidPages, emptyInvoice, InvoiceSchema,type Invoice, type LineItem } from "./schema.ts";
 
-export type Extractor = "claude" | "gemini" | "heuristic";
+// "claude" stays only so documents extracted before it was removed still type-check; nothing can select it now.
+export type Extractor = "claude" | "gemini" | "openrouter" | "heuristic";
 
 const ENV_FILES = [".env", ".env.development", ".env.local", ".env.development.local"]; // Next.js order, last wins
 
@@ -27,20 +26,39 @@ export function aiConfig() {
     }
   }
   const val = (k: string) => env[k]?.trim() || undefined;
+  // Customer invoices never go to a provider that may log or train on them. In production a provider is used only when
+  // it is declared private: Gemini only on a billed project (GEMINI_PAID_TIER=true: Google doesn't train on paid-tier
+  // content), OpenRouter only with a paid model, and every OpenRouter request also forbids data collection
+  // (see withOpenRouter). Free tiers stay available in development, for synthetic invoices.
+  const prod = process.env.NODE_ENV === "production";
+  const openrouterModel = val("OPENROUTER_MODEL") ?? "nvidia/nemotron-3.5-super-vl:free";
   return {
-    anthropicKey: val("ANTHROPIC_API_KEY"), anthropicModel: val("ANTHROPIC_MODEL") ?? "claude-opus-5-5",
-    geminiKey: val("GEMINI_API_KEY"), geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
+    geminiKey: !prod || val("GEMINI_PAID_TIER") === "true" ? val("GEMINI_API_KEY") : undefined,
+    geminiModel: val("GEMINI_MODEL") ?? "gemini-4-hydrogen",
+    openrouterKey: !prod || !openrouterModel.endsWith(":free") ? val("OPENROUTER_API_KEY") : undefined,
+    openrouterModel,
+    privateOnly: prod,
   };
 }
 
-/** Anthropic when its key is set, otherwise Gemini, otherwise regex heuristics. EXTRACTOR=heuristic forces the last. */
-export function activeExtractor(): Extractor {
+/**
+ * Gemini, then OpenRouter, otherwise regex heuristics. EXTRACTOR=heuristic forces the last.
+ * No Anthropic (paid) code path exists: ANTHROPIC_API_KEY is ignored.
+ */
+export function activeExtractor(): Exclude<Extractor, "claude"> {
   if (process.env.EXTRACTOR === "heuristic") return "heuristic";
   const c = aiConfig();
-  return c.anthropicKey ? "claude" : c.geminiKey ? "gemini" : "heuristic";
+  return c.geminiKey ? "gemini" : c.openrouterKey ? "openrouter" : "heuristic";
 }
 
-export const MAX_MB = Number(process.env.MAX_UPLOAD_MB ?? 20);
+/** Supabase Storage bucket's hard per-object limit (20 MB = 20,971,520 bytes). */
+export const STORAGE_MAX_MB = 20;
+/** MAX_UPLOAD_MB as configured for the local backend; capped at the bucket limit (also when unset or invalid) on Supabase. */
+export function uploadLimitMb(store = process.env.DATA_STORE, configured = process.env.MAX_UPLOAD_MB) {
+  const mb = Number(configured ?? 20);
+  return store === "supabase" && !(mb <= STORAGE_MAX_MB) ? STORAGE_MAX_MB : mb;
+}
+export const MAX_MB = uploadLimitMb();
 export const MAX_PAGES = Number(process.env.MAX_PAGES ?? 50);
 export const MAX_FILES = Number(process.env.MAX_FILES_PER_UPLOAD ?? 50);
 
@@ -64,13 +82,65 @@ export async function inspectPdf(buf: Buffer): Promise<{ pages: number; quality:
   }
 }
 
-export async function extractInvoice(buf: Buffer): Promise<{ invoice: Invoice; extractor: Extractor }> {
-  const extractor = activeExtractor();
-  const run = { claude: withClaude, gemini: withGemini, heuristic: withHeuristics }[extractor];
-  return { invoice: await run(buf), extractor };
+/**
+ * `signal` (the worker's lease) stops further work once aborted: no new provider attempt, retry or fallback starts,
+ * and an in-flight fetch is aborted on our side. The provider may still finish (and bill) a request already sent.
+ */
+export async function extractInvoice(buf: Buffer, signal?: AbortSignal): Promise<{ invoice: Invoice; extractor: Extractor }> {
+  let extractor = activeExtractor();
+  const run = { gemini: withGemini, openrouter: withOpenRouter, heuristic: withHeuristics };
+  let invoice: Invoice;
+  signal?.throwIfAborted();
+  try {
+    invoice = await run[extractor](buf, signal);
+  } catch (e) {
+    signal?.throwIfAborted(); // cancelled: never start the fallback
+    // Only a Gemini outage (429, 5xx, network) moves on. Bad key, bad input and schema errors would fail the same way anywhere.
+    if (extractor !== "gemini" || !aiConfig().openrouterKey || !isOutage(e)) throw e;
+    console.warn(`[extract] gemini unavailable (${(e as { status?: number }).status ?? "network"}); falling back to openrouter`);
+    extractor = "openrouter";
+    try {
+      invoice = await withOpenRouter(buf, signal);
+    } catch (f) {
+      signal?.throwIfAborted();
+      // Gemini's 429 must reach the worker (shared cooldown) even when the fallback also fails, whatever the fallback's own error.
+      throw (e as { status?: number }).status === 429 ? e : f;
+    }
+  }
+  signal?.throwIfAborted();
+  return { invoice: dropInvalidPages(invoice), extractor };
 }
 
-// ---------- Claude (handles digital and scanned PDFs natively, no separate OCR step) ----------
+/** The provider call's own timeout, cut short when `signal` aborts. */
+const timeout = (ms: number, signal?: AbortSignal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
+
+/** A timed-out or failed request; not retried here (the same request would likely fail again), but it counts as an outage for the fallback. */
+const unreachable = (e: unknown, signal?: AbortSignal) => signal?.aborted ? signal.reason : Object.assign(new Error((e as Error)?.name === "TimeoutError"
+  ? "The AI provider took too long to respond. Reprocess to try again."
+  : "Couldn't reach the AI provider. Check the server's internet connection, then Reprocess."), { transient: true });
+
+/**
+ * What the provider says about when to retry a 429: the Retry-After header (seconds or an HTTP date), else the
+ * google.rpc.RetryInfo retryDelay in the error body ("33s"). undefined when it says nothing: no delay is assumed here.
+ */
+export function retryAfterSeconds(res: { headers: Headers }, body?: unknown, now = Date.now()): number | undefined {
+  const h = res.headers.get("retry-after")?.trim();
+  if (h) {
+    const secs = /^\d+(\.\d+)?$/.test(h) ? Number(h) : (Date.parse(h) - now) / 1000;
+    if (Number.isFinite(secs) && secs > 0) return Math.ceil(secs);
+  }
+  const details = (body as { error?: { details?: { retryDelay?: unknown }[] } } | null)?.error?.details;
+  for (const d of Array.isArray(details) ? details : []) {
+    const m = typeof d?.retryDelay === "string" ? d.retryDelay.match(/^(\d+(?:\.\d+)?)s$/) : null;
+    if (m && Number(m[1]) > 0) return Math.ceil(Number(m[1]));
+  }
+  return undefined;
+}
+
+function isOutage(e: unknown) {
+  const { status, transient } = e as { status?: number; transient?: boolean };
+  return !!transient || status === 429 || (!!status && status >= 500 && status <= 504);
+}
 
 const SYSTEM = `You extract data from supplier invoices for bookkeepers.
 Rules:
@@ -83,40 +153,10 @@ Rules:
 - List any field you are not confident about in uncertainFields.
 - If any value you extracted is handwritten, also add "handwriting" to uncertainFields, and list each handwritten field.`;
 
-async function withClaude(buf: Buffer): Promise<Invoice> {
-  const { anthropicKey: apiKey, anthropicModel: model } = aiConfig();
-  // An explicit apiKey stops the SDK falling back to ANTHROPIC_AUTH_TOKEN or a saved login profile;
-  // a fixed baseURL ignores an inherited ANTHROPIC_BASE_URL proxy.
-  const client = new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 3 }); // retries 429/5xx with backoff
-  const res = await client.beta.messages.create({
-    model,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    system: SYSTEM,
-    output_config: { format: zodOutputFormat(InvoiceSchema) },
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } },
-          { type: "text", text: "Extract this invoice." },
-        ],
-      },
-    ],
-  });
-  const u = res.usage;
-  // Token counts only, never document contents.
-  console.info(`[extract] model=${res.model} input_tokens=${u.input_tokens} output_tokens=${u.output_tokens} stop=${res.stop_reason}`);
-  if (res.stop_reason === "refusal") throw new Error("The AI provider declined to process this document.");
-  if (res.stop_reason === "max_tokens") throw new Error("Invoice too long to extract in one pass.");
-  const block = res.content.find((b) => b.type === "text");
-  if (!block || block.type !== "text") throw new Error("Empty response from AI provider.");
-  return InvoiceSchema.parse(JSON.parse(block.text));
-}
-
 // ---------- Gemini (Interactions API over plain fetch; for testing before launch) ----------
 
+/** Per attempt, including the reply body. Was 5 min, which let one document run ~15 min across retries. */
+const GEMINI_TIMEOUT_MS = 120_000;
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const INVOICE_JSON_SCHEMA = z.toJSONSchema(InvoiceSchema); // nullable fields come out as ["string","null"], which Gemini accepts
 delete INVOICE_JSON_SCHEMA.$schema;
@@ -128,7 +168,7 @@ type GeminiInteraction = {
   error?: { message?: string };
 };
 
-async function withGemini(buf: Buffer): Promise<Invoice> {
+async function withGemini(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
   const { geminiKey, geminiModel: model } = aiConfig();
   const body = JSON.stringify({
     model,
@@ -141,27 +181,33 @@ async function withGemini(buf: Buffer): Promise<Invoice> {
     response_format: { type: "text", mime_type: "application/json", schema: INVOICE_JSON_SCHEMA },
   });
 
+  // Worst case without a fallback: 3 attempts of up to 120 s + 24 s backoff = 384 s; with one: a single Gemini attempt (120 s), then OpenRouter (up to 183 s).
   let res: Response | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const attempts = aiConfig().openrouterKey ? 1 : 3; // with a fallback configured, don't make the user wait out Gemini's retries
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, 2000 * 3 ** attempt)); // 6s, 18s
+    signal?.throwIfAborted();
     try {
       res = await fetch(GEMINI_URL, {
         method: "POST",
         headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json", "Api-Revision": "2026-05-20" },
         body,
-        signal: AbortSignal.timeout(5 * 60_000),
+        signal: timeout(GEMINI_TIMEOUT_MS, signal),
       });
-    } catch {
-      throw new Error("Couldn't reach the AI provider. Check the server's internet connection, then Reprocess.");
+    } catch (e) {
+      throw unreachable(e, signal);
     }
-    if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
+    // A 429 is not retried here: waiting would hold a worker slot, and the provider is likely still limiting. It is thrown
+    // below with the provider's Retry-After, and the worker pauses all claims for that long (rate_limit_extraction_job).
+    if (res.status < 500) break; // retry only server errors
   }
 
   const data = (await res!.json().catch(() => null)) as GeminiInteraction | null;
   if (!res!.ok) {
     const message = data?.error?.message ?? `Gemini API error ${res!.status}`;
-    // Google reports a bad key as 400/403; report it as 401 so the pipeline shows the key message.
-    throw Object.assign(new Error(message), { status: /api[ _-]?key/i.test(message) ? 401 : res!.status });
+    // Google reports a bad key as 400/403; report it as 401 so the pipeline shows the key message. A 429 stays a 429
+    // even when its text mentions the key ("API key quota exceeded"): it is a rate limit, not a bad key.
+    throw Object.assign(new Error(message), { status: res!.status !== 429 && /api[ _-]?key/i.test(message) ? 401 : res!.status, ...(res!.status === 429 && { retryAfterSeconds: retryAfterSeconds(res!, data) }) });
   }
   const u = data?.usage;
   // Token counts only, never document contents.
@@ -174,6 +220,78 @@ async function withGemini(buf: Buffer): Promise<Invoice> {
     .join("");
   if (!text) throw new Error("Empty response from AI provider.");
   return InvoiceSchema.parse(JSON.parse(text));
+}
+
+// ---------- OpenRouter (free Nemotron model; fallback after Gemini, for testing before launch) ----------
+// PRIVACY: OpenRouter's free endpoint may log requests and use them to improve NVIDIA products. Use synthetic invoices
+// only. Production refuses ":free" models (aiConfig) and sends data_collection "deny", so OpenRouter routes only to
+// providers that don't store or train on prompts, and fails rather than fall back to one that does.
+// The PDF is sent as its own text layer (all pages, "--- Page N ---" markers), not as a file part: a file part lets
+// OpenRouter pick its paid OCR engine, which would break the zero-cost rule. A PDF with any page lacking text is
+// refused rather than sent partially.
+
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OPENROUTER_MAX_CHARS = 150_000;
+
+type OpenRouterReply = {
+  choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  error?: { code?: number | string };
+};
+
+async function withOpenRouter(buf: Buffer, signal?: AbortSignal): Promise<Invoice> {
+  const { openrouterKey, openrouterModel: model, geminiKey, privateOnly } = aiConfig();
+  const { text: pages } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: false });
+  const blank = pages.flatMap((t, i) => (t.replace(/\s/g, "").length < MIN_TEXT_CHARS ? [i + 1] : []));
+  // Without Gemini, a retry would hit this same text-only model, so don't promise it will help.
+  const later = geminiKey ? "Reprocess in a few minutes to retry the main provider." : "Scanned invoices need the main AI provider (set GEMINI_API_KEY), then Reprocess.";
+  if (!pages.length || blank.length)
+    throw new Error(`The fallback AI model reads only PDFs with a text layer, and this one has none on page ${blank.join(", ") || 1}. ${later}`);
+  const text = pages.map((t, i) => `--- Page ${i + 1} ---\n${t}`).join("\n\n");
+  if (text.length > OPENROUTER_MAX_CHARS) throw new Error(`Invoice too long for the fallback AI model. ${later}`);
+
+  const body = JSON.stringify({
+    model, temperature: 0, max_tokens: 8000,
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: `Extract this invoice. Reply with only a JSON object matching this JSON Schema:\n${JSON.stringify(INVOICE_JSON_SCHEMA)}\n\nInvoice text, page by page:\n${text}` },
+    ],
+    response_format: { type: "json_schema", json_schema: { name: "invoice", strict: true, schema: INVOICE_JSON_SCHEMA } },
+    ...(privateOnly && { provider: { data_collection: "deny" } }),
+  });
+
+  let res!: Response;
+  let data: OpenRouterReply | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 3000));
+    signal?.throwIfAborted();
+    try {
+      res = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openrouterKey}`, "Content-Type": "application/json" },
+        body,
+        signal: timeout(90_000, signal),
+      });
+    } catch (e) {
+      throw unreachable(e, signal);
+    }
+    data = (await res.json().catch(() => null)) as OpenRouterReply | null;
+    if (res.status !== 429 && res.status < 500) break; // retry only rate limits and server errors
+  }
+  // Errors can also arrive as a 200 with an error body. Never echo the response body: it may repeat the request.
+  if (!res.ok || data?.error) {
+    const status = res.ok ? Number(data?.error?.code) || 502 : res.status;
+    throw Object.assign(new Error(`OpenRouter API error ${status}`), { status, ...(status === 429 && { retryAfterSeconds: retryAfterSeconds(res, data) }) });
+  }
+  const u = data?.usage;
+  // Token counts only, never document contents.
+  console.info(`[extract] model=${model} input_tokens=${u?.prompt_tokens} output_tokens=${u?.completion_tokens}`);
+  const choice = data?.choices?.[0];
+  if (choice?.finish_reason === "length") throw new Error("Invoice too long to extract in one pass.");
+  const content = choice?.message?.content;
+  if (!content) throw new Error("Empty response from AI provider.");
+  // Free models sometimes wrap the JSON in a code fence or a sentence; take the outermost braces, then validate as usual.
+  return InvoiceSchema.parse(JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)));
 }
 
 // ---------- Heuristic fallback: regexes over the PDF text layer. No AI, digital PDFs only. ----------
@@ -258,6 +376,6 @@ async function withHeuristics(buf: Buffer): Promise<Invoice> {
   const pdf = await getDocumentProxy(new Uint8Array(buf));
   const { text } = await extractText(pdf, { mergePages: true });
   if (text.replace(/\s/g, "").length < 20)
-    throw new Error("No text layer found (scanned PDF). Scanned invoices need AI mode: set ANTHROPIC_API_KEY.");
+    throw new Error("No text layer found (scanned PDF). Scanned invoices need AI mode: set GEMINI_API_KEY.");
   return parseInvoiceText(text);
 }

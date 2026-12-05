@@ -2,11 +2,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { RotateCw, Trash2 } from "lucide-react";
+import { Clock, RotateCw, Trash2 } from "lucide-react";
+import { RETENTION_DAYS } from "@/lib/retention";
 import { fileSize, money, shortDate } from "@/lib/format";
 import type { Doc } from "@/lib/schema";
 import { StatusBadge } from "./bits";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { DeletesIn, extendDocuments } from "./Retention";
 import { exportCheck, issueKind } from "@/lib/review";
 
 function DupTag({ doc, className = "" }: { doc: Doc; className?: string }) {
@@ -50,6 +52,7 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
       setSelected([]);
       return null;
     });
+  const keep = () => run(() => extendDocuments(sel));
   const reprocess = () =>
     run(async () => {
       const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess", discardCorrections: true }) }))); // the dialog warned about them
@@ -64,6 +67,7 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
         <div className="ml-auto flex flex-wrap gap-2">
           <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} check={check} />
           <ExportButton format="csv" ids={exportable} disabled={!exportable.length} check={check} />
+          <button className="btn" disabled={!sel.length || busy} onClick={keep} title={`Keep the selected documents ${RETENTION_DAYS} more days from now`}><Clock className="size-4" aria-hidden /> Keep {RETENTION_DAYS} more days</button>
           <button className="btn" disabled={!sel.length || busy} onClick={() => setAsking("reprocess")}><RotateCw className="size-4" aria-hidden /> Reprocess</button>
           <button className="btn text-red" disabled={!sel.length || busy} onClick={() => setAsking("delete")}><Trash2 className="size-4" aria-hidden /> Delete</button>
         </div>
@@ -92,6 +96,7 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
                 <th className="px-3 py-2.5 font-medium">Invoice #</th>
                 <th className="px-3 py-2.5 font-medium">Invoice date</th>
                 <th className="px-3 py-2.5 font-medium">Uploaded</th>
+                <th className="px-3 py-2.5 font-medium">Deletes in</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
                 <th className="px-3 py-2.5 font-medium">Issues</th>
                 <th className="px-3 py-2.5 font-medium">File</th>
@@ -110,10 +115,12 @@ export function DocumentsTable({ docs, empty }: { docs: Doc[]; empty?: ReactNode
                     {/* Below xl only this column is visible without scrolling, so status and duplicate flags repeat here. */}
                     <div className="max-w-48 truncate text-xs font-normal text-muted xl:hidden">{d.fileName}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1 font-normal xl:hidden"><StatusBadge status={d.status} /><DupTag doc={d} /></div>
+                    <div className="text-xs font-normal text-muted xl:hidden"><DeletesIn expiresAt={d.expiresAt} prefix="Deletes in " /></div>
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{d.invoice?.invoiceNumber ?? "—"}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{shortDate(d.invoice?.invoiceDate)}</td>
                   <td className="px-3 py-3 whitespace-nowrap text-muted">{shortDate(d.createdAt)}</td>
+                  <td className="px-3 py-3 whitespace-nowrap text-muted"><DeletesIn expiresAt={d.expiresAt} /></td>
                   <td className="px-3 py-3"><StatusBadge status={d.status} /></td>
                   <td className="px-3 py-3 text-muted">
                     {d.invoice ? d.issues.length || "None" : "—"}

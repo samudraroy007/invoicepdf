@@ -46,7 +46,7 @@ export function SiteFooter() {
   const cols = [
     { title: "Product", links: [["Features", "/#features"], ["How it works", "/#how-it-works"], ["Pricing", "/pricing"], ["FAQ", "/#faq"]] },
     { title: "Account", links: [["Log in", "/login"], ["Get started", "/signup"], ["Open the app", "/app"]] },
-    { title: "Company", links: [["Contact", `mailto:${BRAND.supportEmail}`], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"]] },
+    { title: "Company", links: [["Contact", "/contact"], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"], ["Refund and cancellation", "/refund"], ["Data processing addendum", "/dpa"]] },
   ];
   return (
     <footer className="border-t border-line bg-side">

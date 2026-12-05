@@ -1,0 +1,11 @@
+# The Netlify worker and dispatcher are pre-bundled before the Next.js build (see scripts/build-functions.mjs).
+# check-build-context.mjs first refuses to build next to local data/, backups/ or .env files: the Next.js plugin copies
+# .env* into the server handler no matter what is excluded below. Deploy from a clean Git checkout (docs/netlify.md).
+[build]
+  command = "node scripts/check-build-context.mjs && npm run build:functions && npm run build"
+
+# Functions Netlify bundles itself (extraction-worker, extraction-dispatch): its file tracer otherwise follows
+# path.join(process.cwd(), "data") in lib/db.ts and lib/repo/json.ts into the local store. The Next.js server handler
+# ignores these (its tracing is excluded in next.config.ts); tests/netlify-artifacts.test.ts checks every ZIP.
+[functions]
+  included_files = ["!data/**", "!backups/**", "!.env*", "!**/.env*"]

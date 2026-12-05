@@ -2,24 +2,27 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { FileCheck2, Layers, ScanLine } from "lucide-react";
 import { PageHeader } from "@/components/ui";
+import { RETENTION_DAYS } from "@/lib/retention";
 import { UploadFlow } from "@/components/UploadFlow";
-import { listDocuments } from "@/lib/db";
+import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 import { MAX_FILES, MAX_MB, MAX_PAGES } from "@/lib/extract";
+import { direct } from "@/lib/direct-upload";
+import { SUPABASE_KEY } from "@/lib/supabase/config";
 
 export const metadata: Metadata = { title: "Upload invoices" };
 
 export default async function UploadPage() {
   await connection(); // reads stored documents per request (duplicate check)
-  const uploaded = listDocuments(await pageOwner()).map(({ fileName, size, createdAt }) => ({ fileName, size, createdAt }));
+  const uploaded = await repo.listDocumentMeta(await pageOwner());
   const tips = [
     { icon: FileCheck2, title: "PDF files only", text: `Up to ${MAX_MB} MB and ${MAX_PAGES} pages per file. Password-protected or damaged PDFs can't be read.` },
     { icon: Layers, title: "Batch upload", text: `Up to ${MAX_FILES} files at a time. Each file is checked and processed on its own, so one bad file doesn't stop the rest.` },
-    { icon: ScanLine, title: "Digital or scanned", text: "Scans are checked for blank pages, low resolution, faint or blurred text and tilt before extraction. Handwriting isn't reliably supported. Heuristic mode reads digital PDFs only." },
+    { icon: ScanLine, title: "Digital or scanned", text: "Scans are checked for blank pages, low resolution, faint or blurred text and tilt before extraction. Handwriting isn't reliably supported." },
   ];
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader title="Upload invoices" description="Drop supplier invoice PDFs. Get clean rows back, ready for your books." />
+      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs. Get clean rows back, ready for your books. For your privacy, each document is deleted ${RETENTION_DAYS} days after upload unless you keep it longer.`} />
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
           <div key={t.title} className="flex gap-3 rounded-xl border border-line p-3">
@@ -31,7 +34,7 @@ export default async function UploadPage() {
           </div>
         ))}
       </div>
-      <UploadFlow maxMb={MAX_MB} maxFiles={MAX_FILES} uploaded={uploaded} />
+      <UploadFlow maxMb={MAX_MB} maxFiles={MAX_FILES} uploaded={uploaded} directKey={direct.client && SUPABASE_KEY ? SUPABASE_KEY : undefined} />
     </div>
   );
 }

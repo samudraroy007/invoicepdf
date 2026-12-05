@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mutate, read } from "@/lib/db";
 import { ownerId, unauthorized } from "@/lib/owner";
 import { buildCsv, buildXlsx } from "@/lib/export";
+import { repo } from "@/lib/repo";
 
 /** GET /api/export?format=xlsx|csv&ids=a,b (no ids = every extracted document of the signed-in user) */
 export async function GET(req: Request) {
@@ -10,14 +10,12 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
   const ids = url.searchParams.get("ids")?.split(",").filter(Boolean);
-  const docs = read().documents.filter((d) => d.userId === owner && d.invoice && (!ids || ids.includes(d.id)));
+  const docs = (await repo.listDocuments(owner))
+    .filter((d) => d.invoice && (!ids || ids.includes(d.id)))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)); // oldest first (stable sort), the row order exports always had
   if (!docs.length) return new Response("Nothing to export: no extracted documents selected.", { status: 400 });
 
-  mutate((db) => {
-    db.exports.unshift({ id: randomUUID(), userId: owner, at: new Date().toISOString(), format, docIds: docs.map((d) => d.id) });
-    const kept = new Map<string, number>(); // the newest 200 per user, so one user's exports never push out another's
-    db.exports = db.exports.filter((e) => { const n = (kept.get(e.userId) ?? 0) + 1; kept.set(e.userId, n); return n <= 200; });
-  });
+  await repo.addExport({ id: randomUUID(), userId: owner, at: new Date().toISOString(), format, docIds: docs.map((d) => d.id) });
 
   const name = `invoices-${new Date().toISOString().slice(0, 10)}.${format}`;
   const headers = { "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" };

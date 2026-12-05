@@ -3,28 +3,13 @@
 // privileges (like a current Supabase project), so every privilege tested here must come from a migration.
 // This checks the SQL, the GRANTs and the RLS policies; it is not a test against a real Supabase project.
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { migrate } from "./pglite.ts";
 
 const db = new PGlite();
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
-
-const SUPABASE_STANDIN = `
-  create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
-  grant usage on schema public to anon, authenticated;
-  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-  create schema auth;
-  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}');
-  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  grant usage on schema auth to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;
-  create schema storage;
-  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
-  create table storage.objects (bucket_id text, name text);
-  alter table storage.objects enable row level security;
-  create function storage.foldername(name text) returns text[] language sql as $$ select string_to_array(name, '/') $$;
-`;
 
 /** Runs SQL as a signed-in user (or anon), the way PostgREST does: role + JWT subject for this transaction. */
 async function as<T>(user: string | null, sql: string, params: unknown[] = []) {
@@ -37,8 +22,7 @@ async function as<T>(user: string | null, sql: string, params: unknown[] = []) {
 const denied = async (p: Promise<unknown>) => assert.rejects(p, /permission denied/);
 
 before(async () => {
-  await db.exec(SUPABASE_STANDIN);
-  for (const f of fs.readdirSync("supabase/migrations").sort()) await db.exec(fs.readFileSync(`supabase/migrations/${f}`, "utf8"));
+  await migrate(db);
   await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'a@example.com', '{"full_name":"  Ana Ray "}'), ($2, 'b@example.com', '{}')`, [A, B]);
 });
 
@@ -80,7 +64,7 @@ test("RLS: documents are isolated per user and read-only to the browser roles", 
   await denied(as(A, "delete from public.documents"));
 });
 
-const READABLE = ["profiles", "documents", "extraction_jobs", "invoices", "invoice_line_items", "bank_statements", "bank_transactions", "subscriptions", "usage_records", "audit_logs"];
+const READABLE = ["profiles", "documents", "invoices", "invoice_line_items", "bank_statements", "bank_transactions", "subscriptions", "usage_records", "audit_logs", "exports"];
 
 test("privileges: authenticated can only SELECT the readable tables; anon has nothing; billing_events is service-only", async () => {
   const has = async (role: string, table: string, priv: string) =>
@@ -109,6 +93,7 @@ test("RLS: every readable table is isolated per user", async () => {
     await db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1::uuid, 'pro', 'active', 'sub_' || $1::text, 'plan_x', 100)", [u]);
     await db.query("insert into public.usage_records (user_id, kind, pages, period_start) values ($1::uuid, 'invoice', 1, '2026-11-01')", [u]);
     await db.query("insert into public.audit_logs (user_id, actor, action) values ($1::uuid, 'user', 'test')", [u]);
+    await db.query(`insert into public.exports (user_id, format, document_ids) values ($1::uuid, 'csv', array[${doc}])`, [u]);
   }
   for (const t of READABLE)
     for (const u of [A, B]) {
@@ -119,9 +104,56 @@ test("RLS: every readable table is isolated per user", async () => {
   await denied(as(A, "select 1 from public.billing_events"));
 });
 
+test("extraction_jobs is server-only: no browser privilege, no policy, owners can't read their own jobs", async () => {
+  // Rows exist for both users (inserted above), with internal fields filled in.
+  await db.query("update public.extraction_jobs set last_error = 'provider said: secret detail', locked_by = 'worker-x', model = 'm', cost_usd = 1.5");
+  for (const role of ["anon", "authenticated"])
+    for (const p of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"])
+      assert.equal((await db.query<{ ok: boolean }>("select has_table_privilege($1, 'public.extraction_jobs', $2) as ok", [role, p])).rows[0].ok, false, `${role} ${p}`);
+  for (const c of ["last_error", "locked_by", "model", "cost_usd", "status"])
+    assert.equal((await db.query<{ ok: boolean }>("select has_column_privilege('authenticated', 'public.extraction_jobs', $1, 'SELECT') as ok", [c])).rows[0].ok, false, c);
+  assert.equal((await db.query("select 1 from pg_policies where schemaname = 'public' and tablename = 'extraction_jobs'")).rows.length, 0);
+  for (const u of [A, B, null]) {
+    await denied(as(u, "select last_error, locked_by, model, cost_usd from public.extraction_jobs"));
+    await denied(as(u, "select count(*) from public.extraction_jobs"));
+  }
+  // The server still reads it.
+  assert.ok((await svc<{ n: number }>("select count(*)::int as n from public.extraction_jobs")).rows[0].n >= 2);
+});
+
+const QUEUE_FUNCTIONS = [
+  "enqueue_extraction_job(uuid, uuid, int, int)",
+  "rate_limit_extraction_job(uuid, text, int, int, text, text)",
+  "claim_extraction_job(text, text, int)",
+  "renew_extraction_lease(uuid, text, int, int)",
+  "fail_extraction_job(uuid, text, int, boolean, int, text, text)",
+  "complete_extraction_job(uuid, text, int, uuid, uuid, bigint, text, text, text, jsonb, jsonb, jsonb, jsonb)",
+  "save_document_state(uuid, uuid, bigint, text, text, text, jsonb, jsonb, jsonb, jsonb)",
+];
+
+test("queue functions: SECURITY INVOKER, empty search_path, execute for service_role only", async () => {
+  for (const f of QUEUE_FUNCTIONS) {
+    const { rows } = await db.query<{ definer: boolean; config: string[] | null }>(
+      "select prosecdef as definer, proconfig as config from pg_proc where oid = $1::regprocedure", [`public.${f}`]);
+    assert.equal(rows[0].definer, false, `${f} is SECURITY INVOKER`);
+    assert.deepEqual(rows[0].config, ['search_path=""'], `${f} search_path`);
+    const can = async (role: string) => (await db.query<{ ok: boolean }>("select has_function_privilege($1, $2, 'EXECUTE') as ok", [role, `public.${f}`])).rows[0].ok;
+    assert.deepEqual([await can("anon"), await can("authenticated"), await can("service_role")], [false, false, true], f);
+    // PUBLIC holds no EXECUTE either (an ACL entry with an empty grantee is PUBLIC).
+    const pub = await db.query("select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = $1::regprocedure and a.grantee = 0", [`public.${f}`]);
+    assert.equal(pub.rows.length, 0, `${f} PUBLIC`);
+  }
+  assert.equal((await db.query("select 1 from pg_proc where oid = to_regprocedure('public.claim_extraction_job(text, text)')")).rows.length, 0, "old claim removed");
+});
+
 test("trigger functions can't be called directly by browser roles", async () => {
   await denied(as(A, "select public.handle_new_user()"));
-  await denied(as(A, "select public.claim_extraction_job('w', 'invoice')"));
+  await denied(as(A, "select public.claim_extraction_job('w', 'invoice', 150)"));
+  await denied(as(A, "select public.enqueue_extraction_job(gen_random_uuid(), gen_random_uuid())"));
+  await denied(as(A, "select public.rate_limit_extraction_job(gen_random_uuid(), 'w', 1, 60, 'e', 'e')"));
+  await denied(as(A, "select public.renew_extraction_lease(gen_random_uuid(), 'w', 1, 150)"));
+  await denied(as(A, "select public.fail_extraction_job(gen_random_uuid(), 'w', 1, false, 0, 'e', 'e')"));
+  await denied(as(A, "select * from public.complete_extraction_job(gen_random_uuid(), 'w', 1, gen_random_uuid(), gen_random_uuid(), 1, 'failed', null, null, '[]', null, null, null)"));
 });
 
 // ---------- service_role (server-side backend): exact privileges, schema additions ----------
@@ -135,7 +167,15 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   invoices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   invoice_line_items: ["SELECT", "INSERT", "DELETE"],
   usage_records: ["SELECT", "INSERT"],
+  provider_cooldowns: ["SELECT", "INSERT", "UPDATE"],
   audit_logs: ["INSERT"],
+  exports: ["SELECT", "INSERT", "DELETE"], // delete: per-user history trim
+  upload_intents: ["SELECT", "INSERT", "UPDATE", "DELETE"], // direct uploads: server-only; delete = cleanup
+  subscriptions: ["SELECT", "INSERT", "UPDATE"], // billing: subscribe route + webhook
+  billing_events: ["SELECT", "INSERT", "UPDATE"], // webhook inbox
+  profiles: ["SELECT"], // admin hub: customer emails, read only
+  admin_users: ["SELECT", "INSERT", "UPDATE"], // admin hub: who may sign in
+  admin_audit_logs: ["SELECT", "INSERT"], // admin hub: append-only
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */
@@ -154,7 +194,7 @@ test("service_role: exact table privileges; every other public table stays close
       if ((await db.query<{ ok: boolean }>("select has_table_privilege('service_role', $1, $2) as ok", [`public.${t}`, p])).rows[0].ok) granted.push(p);
     assert.deepEqual(granted, SERVICE_ROLE_MATRIX[t] ?? [], `service_role privileges on ${t}`);
   }
-  for (const t of ["profiles", "subscriptions", "billing_events", "bank_statements", "bank_transactions"]) await denied(svc(`select 1 from public.${t}`));
+  for (const t of ["bank_statements", "bank_transactions"]) await denied(svc(`select 1 from public.${t}`));
   assert.equal((await db.query<{ ok: boolean }>("select has_schema_privilege('service_role', 'public', 'USAGE') as ok")).rows[0].ok, true);
 });
 
@@ -204,7 +244,7 @@ test("invoices: corrections must be an array of at most 500; reviewed_at is stor
 test("service_role: job queue, idempotent usage, append-only audit log, cascading delete", async () => {
   await svc("insert into public.extraction_jobs (user_id, document_id, kind) values ($1::uuid, $2::uuid, 'invoice')", [C, D1]);
   await svc("insert into public.invoice_line_items (user_id, invoice_id, position) select user_id, id, 0 from public.invoices where document_id = $1", [D1]);
-  const claimed = await svc<{ status: string; attempts: number }>("select status, attempts from public.claim_extraction_job('w', 'invoice')");
+  const claimed = await svc<{ status: string; attempts: number }>("select status, attempts from public.claim_extraction_job('w', 'invoice', 150)");
   assert.deepEqual([claimed.rows[0].status, claimed.rows[0].attempts], ["running", 1]);
 
   const job = (await db.query<{ id: string }>("select id from public.extraction_jobs where document_id = $1", [D1])).rows[0].id;

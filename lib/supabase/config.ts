@@ -1,5 +1,5 @@
 // Supabase project settings. Only the URL and the publishable (anon) key are used: both are safe in the browser,
-// and every table is protected by RLS. The service-role / secret key is never read by this app.
+// and every table is protected by RLS. The service-role key is read only by lib/supabase/admin.ts (server-only).
 
 export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 export const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";

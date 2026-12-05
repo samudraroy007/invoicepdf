@@ -8,9 +8,9 @@ Status as of Stage 1. Stack: Vercel · Supabase (Postgres, Auth, private Storage
 | 2 Database | SQL prepared in `supabase/migrations/`, **not applied** |
 | 3 Auth | Not started |
 | 4 Data migration | Plan below, not started |
-| 5 Background jobs | Queue table + claim function prepared; worker not built |
+| 5 Background jobs | Queue, claim function (fair between customers) and worker built (`20261128000000`, `lib/worker.ts`); migration **not applied** to Supabase; Netlify background worker + 5-min scheduled dispatcher built and tested locally only, not deployed (`docs/netlify.md`) |
 | 6 Security | Partly in schema (RLS, private bucket, limits); rest below |
-| Billing | Schema only. No Razorpay code, no live payments |
+| Billing | Razorpay Subscriptions (test mode first): `lib/billing.ts`, `lib/razorpay.ts`, `/api/billing/*`, `/api/webhooks/razorpay` |
 
 ## Access model (enforced in `20261122000000_initial_schema.sql`)
 
@@ -32,12 +32,16 @@ Existing documents have no owner. Stage 3 must create the owner account first.
 
 ## Stage 5: durable processing
 
+> Built in Phase B (`20261128000000_durable_extraction_jobs.sql`, `lib/jobs.ts`, `lib/worker.ts`, `app/internal/worker/route.ts`). Where this plan and the code differ, the code and that migration's header win: lease 150 s renewed every 30 s (not `timeout_seconds`), retry delay 60 s × 2^(attempt−1), and completion = `complete_extraction_job` (result + job, one transaction; usage records are not written yet). The worker trigger is `POST /internal/worker` with `EXTRACTION_WORKER_SECRET`; no scheduler or hosting runtime has been chosen or tested yet.
+
 Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup boundary.
 
 - Upload request: validate → store the PDF → insert `documents` + one `extraction_jobs` row → return. Nothing long-running happens in the request, and `after()` is no longer used.
 - Worker: a route handler (for example `/api/worker/invoice`, plus a separate one for bank statements) protected by a shared secret. Each run loops `claim_extraction_job(worker_id, kind)` until it is empty or near its time budget.
 - Trigger: a scheduler calls the worker every minute. Options: Vercel Cron (per-minute schedules need a paid plan; Hobby runs once a day) or Supabase `pg_cron` + `pg_net`. The upload route can also call the worker right away so jobs start fast. The scheduler is the safety net.
-- Lease = `timeout_seconds` (default 300). If a worker dies, the lease expires and the next claim picks the job up again. Once a job is out of attempts it is marked failed, and so is its document.
+- Lease: 150 s, renewed every 30 s while a job runs (`timeout_seconds` is no longer used). If a worker dies, the lease expires and the next claim picks the job up again. Once a job is out of attempts it is marked failed, and so is its document. One extraction can take up to 384 s by the code's own limits (3 Gemini attempts of up to 120 s + 24 s backoff; not a measured figure), so the lease is renewed rather than sized for it.
+- Capacity and fairness: at most 2 jobs hold a live lease at once, across all customers. The next job goes to the customer with the fewest live leases, then to the one claimed least recently (`extraction_jobs.last_claimed_at`, set on every claim including retries and crash recoveries; a never-served customer goes first), then by oldest due job; within a customer it stays first in, first out. A customer already holding a lease is passed over while another customer has due work, so a big batch can't hold both slots against someone else's upload. A customer alone still gets both slots. If the chosen job's document is locked by another transaction, the claim moves on to another customer instead of waiting. Claims are serialized by a transaction advisory lock and use `clock_timestamp()` read after it, so the order of `last_claimed_at` follows the order of claims. This is a policy inside the claim function, not a scheduler: nothing here calls the worker.
+- Fairness limits: a customer who arrives while both slots are busy waits for one slot to free, not for another customer's whole batch; how long that takes depends on the running jobs (up to the extraction limit above, not a measured figure). Deleting a customer's documents deletes their jobs and so their claim history. The candidate query reads the customer list from the queued rows, so its cost grows with the queued backlog, not with finished jobs; revisit if the backlog reaches the hundreds of thousands.
 - Retry only transient errors (429, 5xx, connection) with backoff: `run_after = now() + 30s × 2^attempts`. Refusals, corrupt PDFs and 401 errors fail immediately.
 - Idempotency: one live job per document (unique partial index). Usage is written once per job (`usage_records.job_id` unique). Results are written by replacing the document's invoice rows.
 - Cost tracking: add `response.usage` tokens and computed cost to the job on **every** attempt, including failed ones.
@@ -49,7 +53,8 @@ Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup
 | Item | Where |
 |---|---|
 | File type | Already: magic bytes plus a real PDF parse (`inspectPdf`), not the client MIME type. Bucket also allows only `application/pdf` |
-| Size/pages/files | Already: `MAX_UPLOAD_MB`, `MAX_PAGES`, `MAX_FILES_PER_UPLOAD`. Bucket limit 20 MB |
+| Size/pages/files | Already: `MAX_UPLOAD_MB`, `MAX_PAGES`, `MAX_FILES_PER_UPLOAD`. Bucket limit 20 MB; with `DATA_STORE=supabase` the effective `MAX_UPLOAD_MB` is capped at 20 (`uploadLimitMb` in `lib/extract.ts`) |
+| Upload body size (**open, separate task**) | `proxy.ts` matches `/api/:path*`, so Next buffers the multipart body with the default `proxyClientMaxBodySize` of 10 MB and truncates anything larger. The route also buffers the whole request (`formData()`), up to 50 files are allowed per request, and Vercel Function request bodies are capped well below 20 MB. So the 20 MB per-file limit is not reachable in production today. The fix is direct browser-to-Storage signed uploads (a later phase), not raising limits |
 | Private storage | Bucket `public = false`. Downloads via **server-created signed URLs** (short TTL, about 60 s) after an ownership check |
 | Encryption | Supabase encrypts Postgres and Storage at rest. TLS everywhere in transit. Nothing to build |
 | Auto deletion | `documents.expires_at` (retention per plan, **you choose the period**). A scheduled sweep deletes expired objects and sets `file_deleted_at`, while extracted data stays |
@@ -59,7 +64,13 @@ Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup
 
 Pre-existing nit: `friendly()` in `lib/pipeline.ts` falls back to the raw error message, so a missing file shows the server's file path to the user. Fix it when the pipeline moves to the worker.
 
-## Billing: Razorpay Subscriptions (prepared, not built)
+## Billing: Razorpay Subscriptions (built)
+
+Built as below. Plans: `scripts/razorpay-plans.mjs` → `lib/razorpay-plans.json` (one Razorpay plan per priceKey, tagged
+`notes.app = invoicepdf` because the Razorpay account is shared). Page limits: the plan's `monthly_page_limit`, or
+`FREE_MONTHLY_PAGES` without one, passed to the existing database limit (UTC calendar month, not the billing period).
+Plan changes keep the subscription's region and currency; upgrades apply now, downgrades and interval switches at renewal.
+Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel and resubscribe instead).
 
 1. Server creates a Razorpay subscription for a plan → returns `subscription_id` → browser opens Razorpay Checkout.
 2. The browser's success callback grants **nothing**. It only shows "activating…" and may ask the server to re-fetch the subscription from Razorpay's API (server to server).

@@ -128,15 +128,20 @@ export async function oauthCallback(sb: Auth, params: URLSearchParams): Promise<
 }
 
 // ── Which requests need an account ─────────────────────────────
-export type Gate = { kind: "next" } | { kind: "login"; next: string } | { kind: "app" } | { kind: "deny"; status: 401 | 503 };
+export type Gate = { kind: "next" } | { kind: "login"; next: string } | { kind: "app" } | { kind: "callback"; code: string } | { kind: "deny"; status: 401 | 503 };
 
-const isProtected = (path: string) => path === "/app" || path.startsWith("/app/") || path.startsWith("/api/");
+// Webhooks come from the payment provider with no session; they authenticate by signature instead.
+const isProtected = (path: string) => path === "/app" || path.startsWith("/app/") || (path.startsWith("/api/") && !path.startsWith("/api/webhooks/"));
 
 /**
  * /app pages and every /api route need a signed-in user. Without Supabase settings: open in development (local
  * single-user workspace), closed in production so a missing variable can never expose the app.
  */
 export function gate(path: string, search: string, signedIn: boolean, configured: boolean, production: boolean): Gate {
+  // Supabase sends an OAuth return to the Site URL (/) when /auth/callback isn't on its Redirect URLs list. Hand just
+  // the code to the callback so the session is still created; nothing else from the URL is carried over.
+  const code = path === "/" ? new URLSearchParams(search).get("code") : null;
+  if (code) return { kind: "callback", code };
   if (!configured) return production && isProtected(path) ? (path.startsWith("/api/") ? { kind: "deny", status: 503 } : { kind: "login", next: "/app" }) : { kind: "next" };
   if (isProtected(path) && !signedIn) return path.startsWith("/api/") ? { kind: "deny", status: 401 } : { kind: "login", next: path + search };
   if (signedIn && (path === "/login" || path === "/signup")) return { kind: "app" };

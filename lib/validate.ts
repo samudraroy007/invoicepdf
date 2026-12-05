@@ -21,6 +21,9 @@ function misreadHint(printed: number, expected: number) {
   return diff.length === 1 && CONFUSABLE.has(diff[0]) ? ` A "${diff[0][0]}" may have been misread for "${diff[0][1]}".` : "";
 }
 
+/** Duplicate-check normalisation. Unicode-aware so non-Latin names don't normalise to "". */
+export const dupKey = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
 const hasThreeDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) > 1e-6 && Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6;
 
 /** Another stored invoice, for duplicate checks. */
@@ -104,8 +107,8 @@ export function validateInvoice(
     }
   });
 
-  // Duplicates are only flagged, never removed. Unicode-aware so non-Latin names don't normalise to "".
-  const key = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  // Duplicates are only flagged, never removed, and always need the same supplier key (lib/pipeline.ts dupScope relies on it).
+  const key = dupKey;
   const sup = key(inv.supplierName), num = key(inv.invoiceNumber);
   const as = (o: Other) => (o.fileName ? ` as "${o.fileName}"` : " as another uploaded invoice");
   const sameNumber = num ? others.find((o) => key(o.invoiceNumber) === num && key(o.supplierName) === sup) : undefined;

@@ -5,8 +5,9 @@ import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { InvoiceEditor } from "@/components/InvoiceEditor";
 import { DocumentActions } from "@/components/DocumentActions";
 import { QualityHold } from "@/components/QualityHold";
+import { RetentionNotice } from "@/components/Retention";
 import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
-import { getDocument } from "@/lib/db";
+import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 import { fileSize, shortDate } from "@/lib/format";
 
@@ -14,7 +15,7 @@ export const metadata = { title: "Review invoice" };
 
 export default async function DocumentPage({ params }: PageProps<"/app/documents/[id]">) {
   const { id } = await params;
-  const doc = getDocument(await pageOwner(), id);
+  const doc = await repo.getDocument(await pageOwner(), id);
   if (!doc) notFound();
   const busy = doc.status === "queued" || doc.status === "processing";
   const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;
@@ -23,7 +24,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
 
   return (
     <div className="space-y-5">
-      <AutoRefresh active={busy} />
+      <AutoRefresh active={busy} state={doc.status} />
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0">
           <Link href="/app/documents" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ChevronLeft className="size-4" /> Documents</Link>
@@ -31,12 +32,12 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
             <span className="min-w-0 break-words">{doc.invoice?.supplierName ?? doc.fileName}</span> <StatusBadge status={doc.status} />
           </h1>
           <p className="mt-1 text-sm break-words text-muted">
-            {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)} · uploaded {shortDate(doc.createdAt)}
-            {doc.extractor && ` · extracted by ${{ claude: "Claude (AI)", gemini: "Gemini (AI, testing)", heuristic: "heuristic rules (no AI)" }[doc.extractor]}`}
-          </p>
+            {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)} · uploaded {shortDate(doc.createdAt)}          </p>
         </div>
         <div className="ml-auto"><DocumentActions id={doc.id} fileName={doc.fileName} hasData={!!doc.invoice} processing={busy || !!hold} corrections={doc.review?.corrections.length ?? 0} /></div>
       </div>
+
+      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} />
 
       {doc.status === "failed" && (
         <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red">

@@ -3,10 +3,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CheckCircle2, CreditCard, Database, KeyRound, LogOut, SlidersHorizontal, UserRound } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
+import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
 import { PageHeader, PreviewNote } from "@/components/ui";
-import { MOCK_SUBSCRIPTION } from "@/lib/placeholders";
 import { PLANS } from "@/lib/pricing";
+import { billingDate, shownSubscription } from "@/lib/razorpay";
+import { RETENTION_DAYS } from "@/lib/retention";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -40,11 +42,13 @@ async function account() {
   const { data } = await sb.auth.getUser();
   if (!data.user) return null;
   const { data: profile, error } = await sb.from("profiles").select("full_name, email, created_at").eq("user_id", data.user.id).maybeSingle();
-  return { email: data.user.email ?? "", profile, error: Boolean(error) };
+  return { id: data.user.id, email: data.user.email ?? "", profile, error: Boolean(error) };
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
   const me = await account();
+  const sub = me ? await shownSubscription(me.id) : null;
+  const end = billingDate(sub?.current_period_end ?? null);
   const passwordUpdated = (await searchParams).password === "updated";
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -107,7 +111,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
 
       <Section icon={Database} title="Your data" description="Documents and exports stored by this workspace.">
         <p className="text-sm text-muted">
-          Uploaded PDFs and their extracted data stay until you delete them. Select documents on the{" "}
+          For your privacy, each uploaded PDF and its extracted data are permanently deleted {RETENTION_DAYS} days after upload,
+          unless you choose to keep them longer. Select documents on the{" "}
           <Link href="/app/documents" className="text-violet hover:underline">Documents</Link> page to export or permanently delete them.
           Exported files you&apos;ve downloaded are not affected.
         </p>
@@ -115,18 +120,19 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
           <Link href="/app/documents" className="btn">Manage documents</Link>
           <Link href="/app/exports" className="btn">Export history</Link>
         </div>
-        <div className="rounded-xl border border-line p-4">
-          <div className="font-medium">Delete account</div>
-          <p className="mt-1 text-sm text-muted">Closing an account and removing all of its data will be available when accounts launch.</p>
-          <button type="button" className="btn mt-3 text-red" disabled>Delete account</button>
-        </div>
+        {me ? <DeleteAccountForm email={me.email} /> : (
+          <div className="rounded-xl border border-line p-4">
+            <div className="font-medium">Delete account</div>
+            <p className="mt-1 text-sm text-muted">Accounts aren&apos;t connected on this server, so there is no account to delete. Delete documents on the Documents page.</p>
+          </div>
+        )}
       </Section>
 
       <Section icon={CreditCard} title="Subscription" description="Your plan and monthly usage.">
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4">
           <div>
-            <div className="font-medium">{MOCK_SUBSCRIPTION.planId ? PLANS[MOCK_SUBSCRIPTION.planId].name : "No plan"}</div>
-            <div className="text-sm text-muted">Billing is not yet available</div>
+            <div className="font-medium">{sub ? PLANS[sub.plan].name : "Free"}</div>
+            <div className="text-sm text-muted">{!sub ? "No paid plan" : sub.cancel_at_period_end ? `Cancels on ${end ?? "the end of the period"}` : end ? `Renews on ${end}` : "Activating"}</div>
           </div>
           <Link href="/app/billing" className="btn ml-auto">Plan and billing</Link>
         </div>

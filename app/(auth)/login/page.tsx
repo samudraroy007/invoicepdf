@@ -14,11 +14,12 @@ const NOTICE: Record<string, string> = {
   link: "That link is invalid or has expired. Log in, or request a new verification or reset email.",
   oauth: "Google sign-in didn't complete. It may have been cancelled or timed out. Try again, or log in with email.",
   signed_out: "You're logged out.",
+  account_deleted: "Your account and all of its data have been permanently deleted.",
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const q = await searchParams;
-  const notice = typeof q.error === "string" ? NOTICE[q.error] : q.signed_out ? NOTICE.signed_out : null;
+  const notice = typeof q.error === "string" ? NOTICE[q.error] : q.account_deleted ? NOTICE.account_deleted : q.signed_out ? NOTICE.signed_out : null;
   return (
     <AuthCard
       title="Log in"

@@ -14,7 +14,7 @@ export function GoogleButton({ next }: { next: string }) {
     // Default destination: plain callback URL, so it matches the Supabase redirect allow-list exactly.
     const redirectTo = `${window.location.origin}/auth/callback${next === "/app" ? "" : `?next=${encodeURIComponent(next)}`}`;
     try {
-      const { error } = await supabaseBrowser().auth.signInWithOAuth({ provider: "google", options: { redirectTo } });
+      const { error } = await supabaseBrowser().auth.signInWithOAuth({ provider: "google", options: { redirectTo, queryParams: { prompt: "select_account" } } });
       if (!error) return; // the browser is now leaving for Google
       console.error("Google sign-in failed to start", error);
     } catch (e) {

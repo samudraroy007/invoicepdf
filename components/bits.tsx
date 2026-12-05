@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef, useTransition } from "react";
+import { autoRefresher } from "@/lib/autorefresh";
 import type { DocStatus } from "@/lib/schema";
 
 const STYLE: Record<DocStatus, [string, string]> = {
@@ -22,13 +23,16 @@ export function StatusBadge({ status }: { status: DocStatus }) {
   );
 }
 
-/** Re-fetches server data every 2s while documents are still processing. */
-export function AutoRefresh({ active }: { active: boolean }) {
+/** Re-fetches server data while documents are still processing: every 2s at first, backing off to 15s; `state`
+ * (e.g. the documents' statuses) changing starts over at 2s. Paused while the tab is hidden. */
+export function AutoRefresh({ active, state = "" }: { active: boolean; state?: string }) {
   const router = useRouter();
+  const [pending, start] = useTransition(); // pending until the refreshed server data has rendered
+  const ctl = useRef<ReturnType<typeof autoRefresher>>(null);
   useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => router.refresh(), 2000);
-    return () => clearInterval(t);
-  }, [active, router]);
+    const c = (ctl.current = autoRefresher(() => start(() => router.refresh()), document));
+    return () => c.stop();
+  }, [router]);
+  useEffect(() => ctl.current?.set({ active, pending, key: state }), [active, pending, state, router]);
   return null;
 }

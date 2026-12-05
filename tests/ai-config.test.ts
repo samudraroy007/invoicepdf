@@ -27,24 +27,27 @@ function project(files: Record<string, string>) {
 }
 
 test("development ignores inherited AI variables and reads only the project's env files", () => {
-  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", ANTHROPIC_MODEL: "auto", GEMINI_API_KEY: "inherited" });
+  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", GEMINI_API_KEY: "inherited", GEMINI_MODEL: "auto" });
   project({});
-  assert.equal(aiConfig().anthropicKey, undefined);
-  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
   assert.equal(aiConfig().geminiKey, undefined);
+  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
   assert.equal(activeExtractor(), "heuristic");
 
-  project({ ".env": "ANTHROPIC_MODEL=from-env\n", ".env.local": "ANTHROPIC_API_KEY=project-key\n" });
-  assert.equal(aiConfig().anthropicKey, "project-key");
-  assert.equal(aiConfig().anthropicModel, "from-env");
-  assert.equal(activeExtractor(), "claude");
+  project({ ".env": "GEMINI_MODEL=from-env\n", ".env.local": "GEMINI_API_KEY=project-key\n" });
+  assert.equal(aiConfig().geminiKey, "project-key");
+  assert.equal(aiConfig().geminiModel, "from-env");
+  assert.ok(!("anthropicKey" in aiConfig()), "no Anthropic setting is read at all");
 });
 
-test("Gemini is used only when there is no Anthropic key", () => {
-  project({ ".env.local": "ANTHROPIC_API_KEY=\nGEMINI_API_KEY=g-key\n" });
+test("provider priority: Gemini, then OpenRouter, then heuristics; Anthropic is never selected", () => {
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
   assert.equal(activeExtractor(), "gemini");
   project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\n" });
-  assert.equal(activeExtractor(), "claude");
+  assert.equal(activeExtractor(), "gemini");
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nOPENROUTER_API_KEY=o-key\n" });
+  assert.equal(activeExtractor(), "openrouter");
+  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\n" });
+  assert.equal(activeExtractor(), "heuristic");
   project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
   process.env.EXTRACTOR = "heuristic";
   assert.equal(activeExtractor(), "heuristic");
@@ -52,11 +55,30 @@ test("Gemini is used only when there is no Anthropic key", () => {
 
 test("production uses the host environment", () => {
   process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "ai-config-")));
-  fs.writeFileSync(".env.local", "ANTHROPIC_API_KEY=ignored\n");
-  Object.assign(process.env, { NODE_ENV: "production", ANTHROPIC_API_KEY: "host-key" });
-  delete process.env.ANTHROPIC_MODEL;
-  assert.equal(aiConfig().anthropicKey, "host-key");
-  assert.equal(aiConfig().anthropicModel, "claude-opus-5-5");
+  fs.writeFileSync(".env.local", "GEMINI_API_KEY=ignored\n");
+  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "host-key" });
+  delete process.env.GEMINI_MODEL;
+  delete process.env.GEMINI_PAID_TIER;
+  assert.equal(aiConfig().geminiKey, undefined, "the free tier may train on invoices: off in production");
+  process.env.GEMINI_PAID_TIER = "true";
+  assert.equal(aiConfig().geminiKey, "host-key");
+  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
+});
+
+test("a Gemini timeout is a transient, user-safe error and moves on to the fallback", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
+  const hosts: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    hosts.push(new URL(url).host);
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  }) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error & { transient?: boolean }) => e.transient === true && /took too long/.test(e.message));
+  assert.deepEqual(hosts, ["generativelanguage.googleapis.com", "openrouter.ai"], "one Gemini attempt, then the fallback; no retry loop");
+
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  hosts.length = 0;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => /took too long/.test(e.message));
+  assert.deepEqual(hosts, ["generativelanguage.googleapis.com"], "a timeout is not retried");
 });
 
 test("Gemini request sends the PDF with the invoice schema, unstored, and parses the reply", async () => {
@@ -98,5 +120,23 @@ test("Gemini bad-key errors surface as 401; malformed replies fail validation", 
   await assert.rejects(extractInvoice(SAMPLE), (e: Error & { status?: number }) => e.status === 401);
 
   globalThis.fetch = (async () => Response.json({ steps: [{ type: "model_output", content: [{ type: "text", text: '{"total":"lots"}' }] }] })) as typeof fetch;
+  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
+});
+
+test("extractor page numbers: positive whole pages kept, anything else becomes unknown (null), never page 1", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  const line = { description: "x", sku: null, quantity: 1, unit: null, unitPrice: 1, discount: null, taxRate: null, taxAmount: null, lineTotal: 1 };
+  const pages = [1, 3, 0, -2, 1.5, null];
+  const reply = (lineItems: unknown[]) => (async () => Response.json({
+    status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), total: 1, lineItems }) }] }],
+  })) as typeof fetch;
+
+  globalThis.fetch = reply(pages.map((sourcePage) => ({ ...line, sourcePage })));
+  const { invoice } = await extractInvoice(SAMPLE);
+  assert.deepEqual(invoice.lineItems.map((l) => l.sourcePage), [1, 3, null, null, null, null]);
+  assert.deepEqual(invoice.lineItems[2], { ...line, sourcePage: null }, "only the page changes");
+
+  // A line with no sourcePage key at all breaks the output contract: the extraction fails and nothing is stored.
+  globalThis.fetch = reply([line]);
   await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
 });

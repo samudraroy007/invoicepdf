@@ -4,7 +4,7 @@ import { FileSpreadsheet, History } from "lucide-react";
 import { EmptyState } from "@/components/ui";
 import { ExportButton, ExportReminder } from "@/components/ExportButton";
 import { exportCheck } from "@/lib/review";
-import { listDocuments, listExports } from "@/lib/db";
+import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 
 export const metadata = { title: "Exports" };
@@ -12,8 +12,8 @@ export const metadata = { title: "Exports" };
 export default async function ExportsPage() {
   await connection();
   const owner = await pageOwner();
-  const exports = listExports(owner);
-  const documents = listDocuments(owner);
+  const exports = await repo.listExports(owner);
+  const documents = await repo.listDocuments(owner);
   const ready = documents.filter((d) => d.invoice);
   const unreviewed = ready.filter((d) => d.status === "needs_review").length;
   const check = exportCheck(ready);

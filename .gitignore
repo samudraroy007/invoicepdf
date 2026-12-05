@@ -56,3 +56,12 @@ next-env.d.ts
 *.xlsx
 *.csv
 !samples/*.pdf
+
+# pre-bundled Netlify functions (npm run build:functions)
+/netlify/build
+
+# local Netlify build output (netlify build)
+/.netlify
+
+# Windows shell crash dumps
+*.stackdump
