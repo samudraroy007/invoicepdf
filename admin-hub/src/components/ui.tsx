@@ -28,6 +28,10 @@ const TONE: Record<string, string> = {
   halted: "bg-red-soft text-red",
   failed: "bg-red-soft text-red",
   needs_review: "bg-orange-soft text-orange",
+  paid: "bg-green-soft text-green",
+  captured: "bg-green-soft text-green",
+  issued: "bg-orange-soft text-orange",
+  expired: "bg-red-soft text-red",
 };
 
 export function Badge({ value }: { value: string | null | undefined }) {

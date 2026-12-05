@@ -247,3 +247,16 @@ test("cancel: the app's button and the owner command share one path that tells R
   assert.deepEqual(sent, ["/subscriptions/sub_B/cancel", { cancel_at_cycle_end: false }]);
   assert.equal((await row("sub_B") as unknown as SubscriptionRow).cancel_at_period_end, true);
 });
+
+test("admin-given plan: grants pages until its end date, cancels without Razorpay, then expires and frees the slot", async () => {
+  const end = new Date(Date.now() + 86_400_000).toISOString();
+  await db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit, current_period_end) values ($1, 'business', 'active', 'admin_1', 'admin', 5000, $2)", [USER_A, end]);
+  assert.equal(await planPageLimit(client, USER_A), 5000);
+  const calls = fakeRazorpay();
+  assert.equal((await cancel.POST()).status, 200);
+  assert.equal(calls.length, 0, "no Razorpay subscription behind it");
+  await db.query("update public.subscriptions set current_period_end = now() - interval '1 second' where provider_subscription_id = 'admin_1'");
+  assert.equal(await planPageLimit(client, USER_A), FREE_MONTHLY_PAGES);
+  assert.equal((await subscribe.POST(new Request("http://t/api/billing/subscribe", { method: "POST", body: JSON.stringify({ plan: "pro", interval: "month" }) }))).status, 200);
+  assert.equal((await row("admin_1")).status, "expired");
+});

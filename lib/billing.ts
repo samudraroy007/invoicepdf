@@ -16,6 +16,8 @@ type Mode = keyof typeof plans;
 export const LIVE_STATUSES = ["authenticated", "active", "pending"] as const;
 /** Statuses shown as the current plan on the billing page. */
 export const SHOWN_STATUSES = [...LIVE_STATUSES, "halted", "paused"] as const;
+/** provider_plan_id of a plan an admin gave by hand (admin hub): no Razorpay subscription behind it, ends at current_period_end. */
+export const MANUAL_PLAN_ID = "admin";
 const STATUSES = new Set(["created", "authenticated", "active", "pending", "halted", "cancelled", "completed", "expired", "paused"]);
 
 export type SubscriptionRow = {
@@ -59,6 +61,10 @@ async function rows<T>(op: string, q: PromiseLike<{ data: unknown; error: unknow
 
 /** The user's newest subscription in one of `statuses`, or null. */
 export async function findSubscription(client: () => SupabaseClient, userId: string, statuses: readonly string[]) {
+  // No webhook ends an admin-given plan, so close it here once its end date passes; it then frees the one-live-plan slot.
+  const done = await client().from("subscriptions").update({ status: "expired" })
+    .eq("user_id", userId).eq("provider_plan_id", MANUAL_PLAN_ID).in("status", [...LIVE_STATUSES]).lt("current_period_end", new Date().toISOString());
+  if (done.error) throw toRepoError("expire_manual_plan", done.error);
   const [row] = await rows<SubscriptionRow>("find_subscription", client().from("subscriptions").select("*")
     .eq("user_id", userId).in("status", [...statuses]).order("created_at", { ascending: false }).limit(1));
   return row ?? null;
@@ -92,7 +98,7 @@ export const effectiveLimit = (plan: number, env: number | null) => (env === nul
  */
 export async function cancelSubscription(client: () => SupabaseClient, sub: SubscriptionRow, call: (path: string, body: unknown) => Promise<unknown>) {
   if (sub.cancel_at_period_end) return;
-  await call(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: sub.status === "active" });
+  if (sub.provider_plan_id !== MANUAL_PLAN_ID) await call(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: sub.status === "active" });
   const up = await client().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id);
   if (up.error) throw toRepoError("cancel_subscription", up.error);
 }

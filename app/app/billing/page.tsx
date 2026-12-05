@@ -7,7 +7,7 @@ import { CancelAnytime, PlanCards, RegionNote, pages } from "@/components/Pricin
 import { PageHeader } from "@/components/ui";
 import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
-import { priceKeyOf } from "@/lib/billing";
+import { MANUAL_PLAN_ID, priceKeyOf } from "@/lib/billing";
 import { billingDate, pageLimit, recordedPagesThisMonth, shownSubscription } from "@/lib/razorpay";
 import { getDisplayPricing } from "@/lib/display-pricing";
 import { FREE_MONTHLY_PAGES, PLANS, planChange, type PlanId } from "@/lib/pricing";
@@ -42,6 +42,7 @@ export default async function BillingPage() {
   const limit = await pageLimit(owner);
   const canSubscribe = !sub || sub.status === "halted" || sub.status === "paused";
   const canChange = sub && (sub.status === "active" || sub.status === "authenticated") && !sub.cancel_at_period_end;
+  const manual = sub?.provider_plan_id === MANUAL_PLAN_ID;
   const renews = billingDate(sub?.current_period_end ?? null);
   const used = (await recordedPagesThisMonth(owner)) ?? pagesThisMonth(await repo.listDocuments(owner));
   const pct = Math.min(100, Math.round((used / limit) * 100));
@@ -59,9 +60,9 @@ export default async function BillingPage() {
           </p>
           {sub && (
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-              <div><dt className="text-muted">Billing period</dt><dd className="font-medium">{interval === "year" ? "Yearly" : "Monthly"}</dd></div>
+              <div><dt className="text-muted">Billing period</dt><dd className="font-medium">{manual ? "Free, given by support" : interval === "year" ? "Yearly" : "Monthly"}</dd></div>
               <div>
-                <dt className="text-muted">{sub.cancel_at_period_end ? "Cancels on" : "Renews on"}</dt>
+                <dt className="text-muted">{manual ? "Ends on" : sub.cancel_at_period_end ? "Cancels on" : "Renews on"}</dt>
                 <dd className="font-medium">{renews ?? "After your first payment"}</dd>
               </div>
             </dl>

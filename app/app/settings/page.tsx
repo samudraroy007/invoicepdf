@@ -7,6 +7,7 @@ import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
 import { PageHeader, PreviewNote } from "@/components/ui";
 import { PLANS } from "@/lib/pricing";
+import { MANUAL_PLAN_ID } from "@/lib/billing";
 import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { RETENTION_DAYS } from "@/lib/retention";
 import { authConfigured } from "@/lib/supabase/config";
@@ -132,7 +133,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4">
           <div>
             <div className="font-medium">{sub ? PLANS[sub.plan].name : "Free"}</div>
-            <div className="text-sm text-muted">{!sub ? "No paid plan" : sub.cancel_at_period_end ? `Cancels on ${end ?? "the end of the period"}` : end ? `Renews on ${end}` : "Activating"}</div>
+            <div className="text-sm text-muted">{!sub ? "No paid plan" : sub.provider_plan_id === MANUAL_PLAN_ID ? `Ends on ${end}` : sub.cancel_at_period_end ? `Cancels on ${end ?? "the end of the period"}` : end ? `Renews on ${end}` : "Activating"}</div>
           </div>
           <Link href="/app/billing" className="btn ml-auto">Plan and billing</Link>
         </div>

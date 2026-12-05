@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { Badge, PageTitle } from "@/components/ui";
+import { unblockEmail } from "@/app/admin/actions";
+import { ConfirmButton } from "@/components/ConfirmButton";
+import { Back, Badge, Notice, PageTitle } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
 import { day, param } from "@/lib/format";
 import { db, must } from "@/lib/supabase";
@@ -11,11 +13,17 @@ export type Customer = {
 
 export default async function Customers(props: PageProps<"/admin/customers">) {
   await requireAdmin();
-  const q = param((await props.searchParams).q).trim();
-  const rows = must(await db().rpc("admin_list_customers", { p_search: q || null, p_limit: 100 })) as Customer[];
+  const sp = await props.searchParams;
+  const q = param(sp.q).trim();
+  const [list, blockedRes] = await Promise.all([
+    db().rpc("admin_list_customers", { p_search: q || null, p_limit: 100 }),
+    db().from("blocked_emails").select("email, created_at").order("created_at", { ascending: false }).limit(200),
+  ]);
+  const rows = must(list) as Customer[], blocked = must(blockedRes) ?? [];
   return (
     <div>
       <PageTitle title="Customers" sub="Newest first, up to 100. Pages are this UTC month." />
+      <Notice sp={sp} />
       <form className="mb-4 flex gap-2">
         <input name="q" defaultValue={q} placeholder="Search email or name" aria-label="Search customers" className="input w-72" />
         <button className="btn">Search</button>
@@ -41,6 +49,30 @@ export default async function Customers(props: PageProps<"/admin/customers">) {
               </tr>
             ))}
             {rows.length === 0 && <tr><td className="td text-muted" colSpan={5}>No customers found.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 className="font-semibold mt-8 mb-2">Blocked emails</h2>
+      <p className="text-sm text-muted mb-2">These can never sign up or sign in again, with email or Google. Block one when deleting a customer.</p>
+      <div className="card overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead><tr><th className="th">Email</th><th className="th">Blocked</th><th className="th"><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {blocked.map((b) => (
+              <tr key={b.email}>
+                <td className="td">{b.email}</td>
+                <td className="td">{day(b.created_at)}</td>
+                <td className="td text-right">
+                  <form action={unblockEmail}>
+                    <input type="hidden" name="email" value={b.email} />
+                    <Back to="/admin/customers" />
+                    <ConfirmButton className="btn" message={`Let ${b.email} sign up again?`}>Unblock</ConfirmButton>
+                  </form>
+                </td>
+              </tr>
+            ))}
+            {blocked.length === 0 && <tr><td className="td text-muted" colSpan={3}>None.</td></tr>}
           </tbody>
         </table>
       </div>
