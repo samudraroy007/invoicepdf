@@ -4,7 +4,7 @@
 
 // RETENTION_DAYS is the free allowance and the database default; paid plans keep documents longer (Perks.retentionDays
 // in lib/pricing.ts), applied by the server right after upload and on every "keep longer".
-export const RETENTION_DAYS = 7;
+export const RETENTION_DAYS = 3;
 const DAY_MS = 86_400_000;
 
 /** The expiry for a document uploaded, or extended, at `now`: `days` later. Extending never stacks. */

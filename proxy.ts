@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { gate } from "@/lib/auth";
+import { bearerKey } from "@/lib/api-keys";
+import { apiKeyPath, gate } from "@/lib/auth";
 import { authConfigured, SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase/config";
 
 /** Refreshes the Supabase session cookie on every app/API/auth request and keeps signed-out visitors out of /app and /api. */
@@ -8,6 +9,11 @@ export async function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   let res = NextResponse.next({ request: req });
   let signedIn = false;
+
+  // API key requests: the route checks the key (lib/owner.ts). Keys reach only the API routes, never billing or account.
+  if (authConfigured() && bearerKey(req.headers.get("authorization"))) {
+    return apiKeyPath(pathname) ? res : NextResponse.json({ error: "API keys can't be used on this route." }, { status: 403 });
+  }
 
   if (authConfigured()) {
     const sb = createServerClient(SUPABASE_URL, SUPABASE_KEY, {

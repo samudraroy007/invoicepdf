@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CheckCircle2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, SlidersHorizontal, UserRound, Users } from "lucide-react";
+import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, SlidersHorizontal, UserRound, Users } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
-import { ClientsManager, TeamManager, TemplatesManager } from "@/components/WorkspaceSettings";
-import { pageWorkspace } from "@/lib/owner";
+import { ApiKeysManager, ClientsManager, TeamManager, TemplatesManager } from "@/components/WorkspaceSettings";
+import { listApiKeys } from "@/lib/api-keys";
+import { pageWorkspace, workspaceDb } from "@/lib/owner";
 import { repo } from "@/lib/repo";
 import { listMembers } from "@/lib/team";
 import { PageHeader, PreviewNote } from "@/components/ui";
@@ -15,6 +16,7 @@ import { MANUAL_PLAN_ID } from "@/lib/billing";
 import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
+import { headers } from "next/headers";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -53,11 +55,14 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   const me = await account();
   const ws = await pageWorkspace();
   const sub = me ? await shownSubscription(me.id) : null;
-  const [clients, templates, members] = await Promise.all([
+  const [clients, templates, members, apiKeys] = await Promise.all([
     ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
     ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
     ws.perks.users > 1 && !ws.member && me ? listMembers(ws.ownerId).catch(() => null) : [],
+    ws.perks.api && !ws.member && me ? listApiKeys(workspaceDb.client(), ws.ownerId).catch(() => null) : [],
   ]);
+  const host = (await headers()).get("host");
+  const origin = host ? `${host.startsWith("localhost") ? "http" : "https"}://${host}` : "";
   const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-violet hover:underline">See plans</Link></p>;
   const end = billingDate(sub?.current_period_end ?? null);
   const passwordUpdated = (await searchParams).password === "updated";
@@ -120,11 +125,18 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       </Section>
       )}
 
-      <Section icon={Users} title="Team" description="Business plan: up to 5 people share one workspace.">
+      <Section icon={Users} title="Team" description="Every paid plan: unlimited people share one workspace.">
         {ws.member ? <p className="text-sm text-muted">You&apos;re a member of a team. Your team owner manages members and billing.</p>
           : !me ? <p className="text-sm text-muted">Teams need accounts, which aren&apos;t connected on this server.</p>
           : ws.perks.users > 1 ? (members ? <TeamManager members={members} seats={ws.perks.users} /> : <p role="alert" className="text-sm text-red">The team couldn&apos;t be loaded. Reload to try again.</p>)
-          : upsell("Add up to 4 colleagues with the Business plan.")}
+          : upsell("Add as many colleagues as you like with any paid plan.")}
+      </Section>
+
+      <Section icon={Code2} title="API" description="Send PDFs from your own software. API and Business plans.">
+        {ws.member ? <p className="text-sm text-muted">Your team owner manages API keys.</p>
+          : !me ? <p className="text-sm text-muted">API keys need accounts, which aren&apos;t connected on this server.</p>
+          : ws.perks.api ? (apiKeys ? <ApiKeysManager keys={apiKeys} origin={origin} /> : <p role="alert" className="text-sm text-red">API keys couldn&apos;t be loaded. Reload to try again.</p>)
+          : upsell("Upload and read invoices from your own software with the API or Business plan.")}
       </Section>
 
       <Section icon={FolderOpen} title="Client folders" description="Sort invoices by client. Pro and Business.">

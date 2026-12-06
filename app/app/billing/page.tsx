@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Landmark, CreditCard, Gauge, Receipt, Settings2 } from "lucide-react";
-import { BankAddOnButton, CancelButton, PlanButton } from "@/components/BillingActions";
+import { BankAddOnButton, CancelButton, PlanButton, TopUpButton } from "@/components/BillingActions";
 import { CancelAnytime, PlanCards, RegionNote, pages } from "@/components/Pricing";
 import { PageHeader } from "@/components/ui";
 import { repo } from "@/lib/repo";
@@ -50,7 +50,8 @@ export default async function BillingPage() {
   const priced = sub ? priceKeyOf(sub.provider_plan_id) : null;
   const interval = sub ? priced?.interval ?? "month" : null;
   const bank = !!priced?.bank;
-  const limit = await pageLimit(owner);
+  const allowance = await pageLimit(owner);
+  const limit = allowance.total;
   const canSubscribe = !sub || sub.status === "halted" || sub.status === "paused";
   const canChange = sub && (sub.status === "active" || sub.status === "authenticated") && !sub.cancel_at_period_end;
   const manual = sub?.provider_plan_id === MANUAL_PLAN_ID;
@@ -84,10 +85,19 @@ export default async function BillingPage() {
 
         <Card icon={Gauge} title="Usage this month" aside={<span className="text-xs text-muted">{month}</span>}>
           <div className="text-2xl font-semibold tracking-tight tabular-nums">{pages(used)} <span className="text-base font-normal text-muted">of {pages(limit)}</span></div>
-          <p className="mt-1 text-sm text-muted">Pages processed this month (UTC). Uploads over the limit are refused until next month or an upgrade.</p>
+          <p className="mt-1 text-sm text-muted">
+            Pages processed this month (UTC).{allowance.carry > 0 && ` Includes ${pages(allowance.carry)} carried over from last month.`}
+            {allowance.topups > 0 && ` Includes ${pages(allowance.topups)} of top-ups.`} Uploads over the limit are refused until next month, a top-up or an upgrade.
+          </p>
           <div className="mt-4 h-2 overflow-hidden rounded-full bg-side" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Monthly page limit used">
             <div className={`h-full rounded-full ${pct >= 100 ? "bg-red" : pct >= 80 ? "bg-orange" : "bg-violet"}`} style={{ width: `${pct}%` }} />
           </div>
+          {sub && !canSubscribe && (
+            <div className="mt-4 border-t border-line pt-4">
+              <p className="mb-2 text-sm text-muted">Need more this month? Top-ups last until the month ends. Unused plan pages carry over one month.</p>
+              <TopUpButton price={pricing.topUp.label} />
+            </div>
+          )}
         </Card>
       </div>
 

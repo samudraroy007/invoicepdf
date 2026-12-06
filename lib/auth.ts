@@ -131,6 +131,9 @@ export async function oauthCallback(sb: Auth, params: URLSearchParams): Promise<
 export type Gate = { kind: "next" } | { kind: "login"; next: string } | { kind: "app" } | { kind: "callback"; code: string } | { kind: "deny"; status: 401 | 503 };
 
 // Webhooks come from the payment provider with no session; they authenticate by signature instead.
+/** Routes an API key may call: documents, statements, uploads and exports. Never billing, team, keys or account. */
+export const apiKeyPath = (path: string) => /^\/api\/(documents|statements|uploads|export)(\/|$)/.test(path);
+
 const isProtected = (path: string) => path === "/app" || path.startsWith("/app/") || (path.startsWith("/api/") && !path.startsWith("/api/webhooks/"));
 
 /**

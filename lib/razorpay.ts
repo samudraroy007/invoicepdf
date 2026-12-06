@@ -1,6 +1,6 @@
 // Server-side Razorpay API calls (a few lines of fetch instead of the SDK). Keys are server-only env vars.
 import "server-only";
-import { findSubscription, planPageLimit, SHOWN_STATUSES } from "./billing.ts";
+import { findSubscription, pageAllowance, SHOWN_STATUSES } from "./billing.ts";
 import { defaultStore } from "./env.ts";
 import { LOCAL_OWNER } from "./owner.ts";
 import { FREE_MONTHLY_PAGES } from "./pricing.ts";
@@ -17,10 +17,10 @@ export async function shownSubscription(userId: string) {
   return findSubscription(billingDb.client, userId, SHOWN_STATUSES);
 }
 
-/** This month's page allowance (the plan's, or the free one). */
+/** This month's pages: the plan's (or free) allowance, carried-over pages and top-ups. */
 export async function pageLimit(userId: string) {
-  if (userId === LOCAL_OWNER || (process.env.DATA_STORE || defaultStore()) !== "supabase") return FREE_MONTHLY_PAGES;
-  return planPageLimit(billingDb.client, userId);
+  if (userId === LOCAL_OWNER || (process.env.DATA_STORE || defaultStore()) !== "supabase") return { plan: FREE_MONTHLY_PAGES, carry: 0, topups: 0, total: FREE_MONTHLY_PAGES };
+  return pageAllowance(billingDb.client, userId);
 }
 
 /** "Mar 5, 2027", in UTC like the rest of billing. */

@@ -85,7 +85,7 @@ Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel 
 ### Regional pricing (Stage 5: display only)
 
 - `lib/pricing.ts` is the single source of truth for plans, page limits (proposed), features, country tiers, USD tier prices and local-currency prices (INR for India, GBP for the UK). It has no payment-provider code.
-- Each distinct price has a stable `priceKey`, e.g. `pro-t4-usd-month` or `pro-in-inr-month` (3 plans × (4 tiers + 2 local) = 18 keys). At checkout, the server maps `priceKey` to a Razorpay `plan_id` from a server-side table, one Razorpay plan per key.
+- Each distinct price has a stable `priceKey`, e.g. `pro-t4-usd-month` or `pro-in-inr-month` (4 plans × (4 tiers + 2 local) = 24 keys, doubled by the bank add-on variants). At checkout, the server maps `priceKey` to a Razorpay `plan_id` from a server-side table, one Razorpay plan per key.
 - Display country is resolved automatically on the server by `lib/region.ts`, and pages get it only through `getDisplayPricing()` (`lib/display-pricing.ts`), so the landing page, `/pricing` and `/app/billing` always agree. Order: `x-vercel-ip-country`, then `cf-ipcountry` (`XX` = unknown, skip; `T1` = Tor, standard pricing), then the Accept-Language region only when no IP country exists, then standard international (Tier 1) pricing. Visitors cannot choose a country: no picker, URL parameter, cookie or client-side detection, and nothing is persisted.
 - Checkout (not built) must not reuse the display result. The client sends only the plan it wants (validated against `PLAN_IDS`). The server resolves and verifies the billing country itself. IP alone is not proof: combine it with the billing address and the payment method's issuing country, and decide how to handle mismatches. It then calls `regionalPricing(verifiedCountry)` and maps the `priceKey` to the provider's plan ID from a server-side table. Never accept a country, tier, price, `priceKey` or provider plan ID from the browser.
 - Usage shown on `/app/billing` is pages in documents uploaded this calendar month, from the local store. Limits are not enforced.
@@ -167,3 +167,16 @@ extraction, which also saves an AI call on re-uploads with a new file name.
 ### Web Reports (separate product)
 Keep it out of this app's navigation and pipeline. If it ships, the only things worth sharing are the account
 system and the Excel/CSV writer conventions, once accounts exist.
+
+## Top-ups, carry-over and the API
+
+Built (`20261211000000_topups_api_keys.sql`):
+- Monthly allowance = plan pages + last month's unused plan pages (only when the plan existed before this month) +
+  this month's top-ups (`pageAllowance` in `lib/billing.ts`). Free documents are kept 3 days.
+- Top-ups: `/api/billing/topup` creates a one-off Razorpay order (100 pages per pack, price per region in
+  `lib/pricing.ts`); the signed `order.paid` webhook writes one `page_topups` row per order (duplicates ignored). Enable
+  the `order.paid` event on the Razorpay webhook.
+- API: the API plan ($199, 2,000 pages) and Business include it. Keys (`api_keys`, SHA-256 hash only) are made in
+  Settings. A request with `Authorization: Bearer ipk_…` acts as the key's owner (`workspace()` in `lib/owner.ts`); the
+  proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Not built: callback
+  webhooks to customer URLs, per-key rate limits.

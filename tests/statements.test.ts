@@ -43,7 +43,7 @@ test("no-AI reader: accepts a statement only when its balance chain holds; direc
 
 test("add-on prices: every plan has a bank variant with its own key, and the key reads back as the same plan", () => {
   const us = regionalPricing("US").prices.pro;
-  assert.equal(us.bank.label, "$93.99");
+  assert.equal(us.bank.label, "$103.99");
   assert.equal(us.bank.priceKey, "pro-bank-t1-usd-month");
   assert.equal(regionalPricing("IN").bankAddOn.label, "₹1,299");
   const keys = allRegionalPricing().flatMap((r) => Object.values(r.prices).flatMap((p) => [p.priceKey, p.yearly.priceKey, p.bank.priceKey, p.bank.yearly.priceKey]));

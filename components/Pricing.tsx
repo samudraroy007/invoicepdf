@@ -5,8 +5,8 @@ import {
   BILLING_INTERVAL, FEATURES, PERKS, YEARLY_MONTHS_CHARGED, PLAN_IDS, PLANS, RECOMMENDED_PLAN, type PlanId, type RegionalPricing,
 } from "@/lib/pricing";
 
-const users = (n: number) => `${n} user${n === 1 ? "" : "s"}`;
-const kept = (days: number) => (days % 365 === 0 ? `${days / 365} year` : `${days} days`);
+const users = (n: number) => (n === Infinity ? "Unlimited users" : `${n} user${n === 1 ? "" : "s"}`);
+const kept = (days: number) => (days % 365 === 0 ? `${days / 365} year${days === 365 ? "" : "s"}` : `${days} days`);
 
 export const pages = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "page" : "pages"}`;
 
@@ -39,7 +39,7 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
       <label className={toggleOption}><input type="radio" name="billing-period" value="monthly" defaultChecked className="sr-only" />Monthly</label>
       <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" className="sr-only" />Yearly <span className="opacity-80">· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
     </fieldset>
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {PLAN_IDS.map((id) => {
         const plan = PLANS[id];
         const featured = id === RECOMMENDED_PLAN;
@@ -107,7 +107,7 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
           </tr>
           <tr className="border-b border-line">
             <th scope="row" className="px-4 py-3 text-left font-medium">Users</th>
-            {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{PERKS[id].users}</td>)}
+            {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{PERKS[id].users === Infinity ? "Unlimited" : PERKS[id].users}</td>)}
           </tr>
           <tr className="border-b border-line">
             <th scope="row" className="px-4 py-3 text-left font-medium">Documents kept for</th>

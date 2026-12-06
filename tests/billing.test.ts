@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import * as cancel from "../app/api/billing/cancel/route.ts";
 import * as subscribe from "../app/api/billing/subscribe/route.ts";
 import * as webhook from "../app/api/webhooks/razorpay/route.ts";
-import { cancelSubscription, handleWebhook, planPageLimit, verifySignature, type SubscriptionRow } from "../lib/billing.ts";
+import { cancelSubscription, handleWebhook, pageAllowance, planPageLimit, verifySignature, type SubscriptionRow } from "../lib/billing.ts";
 import { createJobQueue } from "../lib/queue.ts";
 import { FREE_MONTHLY_PAGES, PLANS, regionalPricing } from "../lib/pricing.ts";
 import { resolveDisplayPricing } from "../lib/region.ts";
@@ -36,7 +36,7 @@ after(() => {
   for (const k of ["pro-in-inr-month", "pro-t1-usd-month", "starter-in-inr-year"]) delete testPlans[k];
 });
 beforeEach(async () => {
-  await db.exec("delete from public.billing_events; delete from public.subscriptions; delete from public.audit_logs; delete from public.documents; delete from public.usage_records;");
+  await db.exec("delete from public.billing_events; delete from public.subscriptions; delete from public.audit_logs; delete from public.documents; delete from public.usage_records; delete from public.page_topups;");
   globalThis.fetch = realFetch;
   signInAs(USER_A);
 });
@@ -53,7 +53,7 @@ function delivery(event: string, o: { id?: string; status?: string; at?: number;
 const send = (d: { raw: string; headers: Headers }) => handleWebhook(client, d.raw, d.headers, SECRET);
 const row = async (id = "sub_A") => (await db.query<{ status: string; current_period_end: Date; plan: string; monthly_page_limit: number; last_event_at: Date }>("select * from public.subscriptions where provider_subscription_id = $1", [id])).rows[0];
 const created = (user = USER_A, id = "sub_A", planId = "plan_PROININR0001") =>
-  db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1, 'pro', 'created', $2, $3, 1000)", [user, id, planId]);
+  db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1, 'pro', 'created', $2, $3, $4)", [user, id, planId, PLANS.pro.monthlyPages]);
 
 test("signature: good passes; a bad signature or a tampered body fails", () => {
   const raw = '{"event":"subscription.activated"}';
@@ -205,8 +205,8 @@ test("page limit: no plan gets the free allowance; over it the job is refused; a
   await db.query("update public.subscriptions set status = 'active', current_period_end = now() - interval '1 day'");
   assert.equal(await enqueue(await doc(5)), "QP001", "period over: back to the free allowance");
   await db.query("update public.subscriptions set current_period_end = now() + interval '1 day'");
-  assert.equal(await enqueue(await doc(500)), "ok");
-  assert.equal(await enqueue(await doc(PLANS.pro.monthlyPages)), "QP001", `${FREE_MONTHLY_PAGES} + 500 + 1000 > 1000`);
+  assert.equal(await enqueue(await doc(200)), "ok");
+  assert.equal(await enqueue(await doc(PLANS.pro.monthlyPages)), "QP001", `${FREE_MONTHLY_PAGES} + 200 + ${PLANS.pro.monthlyPages} > ${PLANS.pro.monthlyPages}`);
   process.env.MONTHLY_PAGE_LIMIT = "100";
   try {
     assert.equal(await enqueue(await doc(1)), "QP001", "the env cap still applies when stricter");
@@ -259,4 +259,55 @@ test("admin-given plan: grants pages until its end date, cancels without Razorpa
   assert.equal(await planPageLimit(client, USER_A), FREE_MONTHLY_PAGES);
   assert.equal((await subscribe.POST(new Request("http://t/api/billing/subscribe", { method: "POST", body: JSON.stringify({ plan: "pro", interval: "month" }) }))).status, 200);
   assert.equal((await row("admin_1")).status, "expired");
+});
+
+function topupDelivery(o: { orderId?: string; user?: string; pages?: number; app?: string } = {}) {
+  const raw = JSON.stringify({ entity: "event", event: "order.paid", created_at: T0, payload: { order: { entity: {
+    id: o.orderId ?? "order_1", amount: 2500, amount_paid: 2500, currency: "USD", notes: { app: o.app ?? "invoicepdf", kind: "topup", user_id: o.user ?? USER_A, pages: o.pages ?? 100 } } } } });
+  return { raw, headers: new Headers({ "x-razorpay-signature": sign(raw), "x-razorpay-event-id": randomUUID() }) };
+}
+
+test("top-ups: a paid order adds its pages once, in the month it was paid; other apps' orders are ignored", async () => {
+  assert.equal((await send(topupDelivery())).result, "applied");
+  assert.equal((await send(topupDelivery())).result, "duplicate", "Razorpay retries never double the pages");
+  assert.equal((await send(topupDelivery({ orderId: "order_2", app: "other" }))).result, "ignored");
+  const paidAt = new Date(T0 * 1000);
+  const a = await pageAllowance(client, USER_A, paidAt);
+  assert.deepEqual([a.plan, a.topups, a.total], [FREE_MONTHLY_PAGES, 100, FREE_MONTHLY_PAGES + 100]);
+  const nextMonth = new Date(Date.UTC(paidAt.getUTCFullYear(), paidAt.getUTCMonth() + 1, 2));
+  assert.equal((await pageAllowance(client, USER_A, nextMonth)).topups, 0, "top-ups end with their month");
+});
+
+test("carry-over: last month's unused plan pages are added once; a plan bought this month carries nothing", async () => {
+  await created();
+  await db.query("update public.subscriptions set status = 'active', current_period_end = now() + interval '60 days', created_at = now() - interval '70 days'");
+  const now = new Date();
+  const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
+  await db.query("insert into public.usage_records (user_id, kind, pages, period_start) values ($1, 'invoice', 100, $2)", [USER_A, last]);
+  const a = await pageAllowance(client, USER_A, now);
+  assert.deepEqual([a.plan, a.carry, a.total], [350, 250, 600]);
+  await db.query("update public.subscriptions set created_at = now()");
+  assert.equal((await pageAllowance(client, USER_A, now)).carry, 0);
+});
+
+test("the proxy lets API keys reach only the document, statement, upload and export routes", async () => {
+  const { apiKeyPath } = await import("../lib/auth.ts");
+  for (const ok of ["/api/documents", "/api/documents/abc", "/api/statements", "/api/uploads/x/finalize", "/api/export"]) assert.equal(apiKeyPath(ok), true, ok);
+  for (const no of ["/api/api-keys", "/api/team", "/api/billing/subscribe", "/api/documentsX", "/api/account"]) assert.equal(apiKeyPath(no), false, no);
+});
+
+test("API keys: only the hash is stored; a live key finds its owner; a revoked or malformed one doesn't", async () => {
+  const { apiKeyOwner, bearerKey, createApiKey, listApiKeys, revokeApiKey } = await import("../lib/api-keys.ts");
+  const { key, row } = await createApiKey(client(), USER_A, "CI");
+  const stored = (await db.query<{ key_hash: string }>("select key_hash from public.api_keys where id = $1", [row.id])).rows[0];
+  assert.notEqual(stored.key_hash, key);
+  assert.equal(bearerKey(`Bearer ${key}`), key);
+  assert.equal(bearerKey("Bearer ipk_short"), null);
+  assert.equal(await apiKeyOwner(client(), key), USER_A);
+  assert.equal(await apiKeyOwner(client(), key.slice(0, -1) + (key.endsWith("A") ? "B" : "A")), null);
+  await revokeApiKey(client(), USER_B, row.id);
+  assert.equal(await apiKeyOwner(client(), key), USER_A, "another user can't revoke it");
+  await revokeApiKey(client(), USER_A, row.id);
+  assert.equal(await apiKeyOwner(client(), key), null);
+  assert.deepEqual(await listApiKeys(client(), USER_A), []);
 });

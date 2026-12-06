@@ -142,7 +142,7 @@ export function TeamManager({ members, seats }: { members: string[]; seats: numb
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">{members.length + 1} of {seats} users. Members work in your documents, clients and templates and use your monthly pages. They sign up or log in with the email you add here; billing stays with you.</p>
+      <p className="text-sm text-muted">{seats === Infinity ? `${members.length + 1} users, no limit.` : `${members.length + 1} of ${seats} users.`} Members work in your documents, clients and templates and use your monthly pages. They sign up or log in with the email you add here; billing stays with you.</p>
       <form onSubmit={add} className="flex gap-2">
         <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="colleague@yourfirm.com" aria-label="Team member email" required disabled={full} />
         <button className="btn-primary shrink-0" disabled={busy || full}><Plus className="size-4" aria-hidden /> Add member</button>
@@ -159,6 +159,62 @@ export function TeamManager({ members, seats }: { members: string[]; seats: numb
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+type Key = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
+
+/** API keys: make one (shown once), see when each was last used, revoke. */
+export function ApiKeysManager({ keys, origin }: { keys: Key[]; origin: string }) {
+  const { busy, error, run } = useAction();
+  const [name, setName] = useState("");
+  const [fresh, setFresh] = useState<string | null>(null);
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      try {
+        const res = await fetch("/api/api-keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) return body?.error ?? "That didn't work. Try again.";
+        setFresh(body.key);
+        setName("");
+        return null;
+      } catch {
+        return "Couldn't reach the server. Check your connection and try again.";
+      }
+    });
+  }
+  return (
+    <div className="space-y-3">
+      <form onSubmit={add} className="flex gap-2">
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Key name, e.g. Production" aria-label="API key name" maxLength={80} required />
+        <button className="btn-primary shrink-0" disabled={busy}><Plus className="size-4" aria-hidden /> New key</button>
+      </form>
+      <Err error={error} />
+      {fresh && (
+        <div role="status" className="space-y-1 rounded-lg bg-green-soft px-3 py-2 text-sm">
+          <p className="font-medium">Copy this key now. It won&apos;t be shown again.</p>
+          <code className="block break-all select-all">{fresh}</code>
+        </div>
+      )}
+      {keys.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {keys.map((k) => (
+            <li key={k.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{k.name} <span className="text-muted">{k.prefix}… · {k.last_used_at ? `last used ${k.last_used_at.slice(0, 10)}` : "never used"}</span></span>
+              <button type="button" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" disabled={busy} aria-label={`Revoke ${k.name}`}
+                onClick={() => run(() => send("/api/api-keys", "DELETE", { id: k.id }))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <pre className="overflow-x-auto rounded-lg bg-side p-3 text-xs">{`# Upload PDFs
+curl -H "Authorization: Bearer ipk_…" -F files=@invoice.pdf ${origin}/api/documents
+# List documents and their extracted data
+curl -H "Authorization: Bearer ipk_…" ${origin}/api/documents
+# One document
+curl -H "Authorization: Bearer ipk_…" ${origin}/api/documents/<id>`}</pre>
     </div>
   );
 }

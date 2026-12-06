@@ -80,9 +80,30 @@ export async function entitledSubscription(client: () => SupabaseClient, userId:
   return list.find((s) => s.status === "pending" || (s.current_period_end !== null && Date.parse(s.current_period_end) > now.getTime())) ?? null;
 }
 
-/** Pages a month this user may process: their plan's limit, or the free allowance without one. */
+/** First day of the UTC month `offset` months from `now`, as YYYY-MM-DD (usage_records.period_start). */
+const monthStart = (now: Date, offset = 0) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1)).toISOString().slice(0, 10);
+
+/**
+ * This UTC month's pages: the plan's (or the free) allowance, plus last month's unused plan pages (paid plans that
+ * were already live last month), plus top-ups bought this month.
+ * shortcut: carry-over assumes last month's allowance was today's plan and reaches back one month only (no compounding); store monthly allowances if plans change mid-month often.
+ * shortcut: sums rows in JS (PostgREST returns at most 1000 rows); move to a SQL sum if anyone has 1000+ documents or top-ups a month.
+ */
+export async function pageAllowance(client: () => SupabaseClient, userId: string, now = new Date()) {
+  const sub = await entitledSubscription(client, userId, now);
+  const plan = sub?.monthly_page_limit ?? FREE_MONTHLY_PAGES;
+  const sum = async (table: "usage_records" | "page_topups", period: string) =>
+    (await rows<{ pages: number }>(`sum_${table}`, client().from(table).select("pages").eq("user_id", userId).eq("period_start", period).limit(1000)))
+      .reduce((n, r) => n + r.pages, 0);
+  const lastMonth = monthStart(now, -1);
+  const carry = sub && Date.parse(sub.created_at) < Date.parse(monthStart(now)) ? Math.max(0, plan - (await sum("usage_records", lastMonth))) : 0;
+  const topups = await sum("page_topups", monthStart(now));
+  return { plan, carry, topups, total: plan + carry + topups };
+}
+
+/** Pages this user may process this month (pageAllowance's total). */
 export async function planPageLimit(client: () => SupabaseClient, userId: string): Promise<number> {
-  return (await entitledSubscription(client, userId))?.monthly_page_limit ?? FREE_MONTHLY_PAGES;
+  return (await pageAllowance(client, userId)).total;
 }
 
 /** The stricter of the plan limit and the optional MONTHLY_PAGE_LIMIT env cap (null = no env cap). */
@@ -103,6 +124,7 @@ export async function cancelSubscription(client: () => SupabaseClient, sub: Subs
   if (up.error) throw toRepoError("cancel_subscription", up.error);
 }
 
+type OrderEntity = { id?: string; amount?: number; amount_paid?: number; currency?: string; notes?: Record<string, unknown> | unknown[] };
 type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> | unknown[] };
 const iso = (s: number | null | undefined) => (typeof s === "number" && s > 0 ? new Date(s * 1000).toISOString() : undefined);
 const AUDITED: Record<string, string> = { "subscription.activated": "subscription.activated", "subscription.cancelled": "subscription.cancelled" };
@@ -115,7 +137,7 @@ const AUDITED: Record<string, string> = { "subscription.activated": "subscriptio
  */
 export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined): Promise<{ status: number; result: string }> {
   if (!verifySignature(raw, headers.get("x-razorpay-signature"), secret)) return { status: 400, result: "bad_signature" };
-  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity } } };
+  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity } } };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -127,8 +149,11 @@ export async function handleWebhook(client: () => SupabaseClient, raw: string, h
 
   const sub = body.payload?.subscription?.entity;
   const notes = sub?.notes && !Array.isArray(sub.notes) ? sub.notes : {};
+  // A page top-up (one-time Razorpay Order created by /api/billing/topup); every other event is about a subscription.
+  const order = event === "order.paid" ? body.payload?.order?.entity : undefined;
+  const orderNotes = order?.notes && !Array.isArray(order.notes) ? order.notes : {};
   // The account is shared: never store or act on another project's events.
-  if (!sub?.id || notes.app !== APP_TAG) return { status: 200, result: "ignored" };
+  if (order ? !order.id || orderNotes.app !== APP_TAG || orderNotes.kind !== "topup" : !sub?.id || notes.app !== APP_TAG) return { status: 200, result: "ignored" };
 
   const db = client();
   const ins = await db.from("billing_events").insert({ provider_event_id: eventId, event_type: event, payload: body });
@@ -143,6 +168,20 @@ export async function handleWebhook(client: () => SupabaseClient, raw: string, h
     return { status: 200, result };
   };
 
+  if (order) {
+    // The notes were written by our server when it created the order, and the event is signature-verified.
+    const pages = Number(orderNotes.pages), userId = String(orderNotes.user_id ?? "");
+    const at = typeof body.created_at === "number" ? new Date(body.created_at * 1000) : new Date();
+    if (!Number.isInteger(pages) || pages < 1) return done("bad_topup", null, "bad_topup");
+    const ins = await db.from("page_topups").insert({ user_id: userId, provider_order_id: order.id, pages, amount: (order.amount_paid ?? order.amount ?? 0) / 100,
+      currency: order.currency ?? "", period_start: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)).toISOString().slice(0, 10) });
+    const state = ins.error ? toRepoError("page_topup", ins.error).sqlState : null;
+    if (state === "23505") return done("duplicate", userId); // already recorded under another event id
+    if (state === "23503" || state === "22P02") return done("unknown_user", null, "unknown_user"); // account deleted, or not a user id
+    if (ins.error) throw toRepoError("page_topup", ins.error);
+    return done("applied", userId);
+  }
+  if (!sub?.id) return done("ignored"); // unreachable: the guard above required it; narrows the type
   const [row] = await rows<SubscriptionRow>("webhook_subscription", db.from("subscriptions").select("*").eq("provider_subscription_id", sub.id).limit(1));
   if (!row) return done("unknown_subscription", null, "unknown_subscription");
 

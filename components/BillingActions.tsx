@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { BRAND } from "@/lib/brand";
-import { PLANS, type PlanId } from "@/lib/pricing";
+import { PLANS, TOPUP_PAGES, type PlanId } from "@/lib/pricing";
 
 type RazorpayCtor = new (o: Record<string, unknown>) => { open(): void };
 declare global { interface Window { Razorpay?: RazorpayCtor } }
@@ -77,6 +77,43 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
       {state === "activating" && <p className="mt-2 text-center text-xs text-muted" role="status">Payment received. Activating your plan, this takes a few seconds.</p>}
       {msg && <p className="mt-2 text-center text-xs text-muted" role="status">{msg}</p>}
     </>
+  );
+}
+
+/** Buys one-time page packs (Razorpay Order). The order.paid webhook adds the pages; this only waits for it. */
+export function TopUpButton({ price }: { price: string }) {
+  const router = useRouter();
+  const [packs, setPacks] = useState(1);
+  const [state, setState] = useState<"idle" | "busy" | "activating">("idle");
+  const [msg, setMsg] = useState<string | null>(null);
+  async function click() {
+    setMsg(null);
+    setState("busy");
+    try {
+      const { orderId, keyId } = await post("/api/billing/topup", { packs });
+      await loadCheckout();
+      new window.Razorpay!({
+        key: keyId, order_id: orderId, name: BRAND.name, description: `${packs * TOPUP_PAGES} extra pages this month`,
+        handler: () => {
+          setState("activating");
+          let n = 0;
+          const t = setInterval(() => { router.refresh(); if (++n >= 10) { clearInterval(t); setState("idle"); } }, 3000);
+        },
+        modal: { ondismiss: () => setState("idle") },
+      }).open();
+    } catch (e) {
+      setMsg((e as Error).message);
+      setState("idle");
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select className="input w-auto" value={packs} onChange={(e) => setPacks(Number(e.target.value))} aria-label="Pages to buy">
+        {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n * TOPUP_PAGES} pages</option>)}
+      </select>
+      <button type="button" className="btn" onClick={click} disabled={state !== "idle"}>{state === "busy" ? "Please wait…" : state === "activating" ? "Adding pages…" : `Buy for ${price} each 100`}</button>
+      {msg && <p className="w-full text-xs text-red" role="alert">{msg}</p>}
+    </div>
   );
 }
 

@@ -29,7 +29,7 @@ registerHooks({
   resolve(spec, ctx, next) {
     if (spec === "next/server") return { url: stub, shortCircuit: true };
     if (spec === "server-only") return { url: new URL("node_modules/server-only/empty.js", root).href, shortCircuit: true }; // as under react-server
-    if (spec === "next/navigation") spec = "next/navigation.js"; // Next's packages have no "exports" map for plain Node
+    if (spec === "next/navigation" || spec === "next/headers") spec += ".js"; // Next's packages have no "exports" map for plain Node
     let r;
     if (spec.startsWith("@/"))
       for (const ext of [".ts", ".tsx", "/index.ts"]) {

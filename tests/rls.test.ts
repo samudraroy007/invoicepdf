@@ -179,7 +179,9 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   blocked_emails: ["SELECT", "INSERT", "DELETE"], // admin hub: block on delete, unblock
   clients: ["SELECT", "INSERT", "DELETE"], // client folders: created and deleted, never renamed
   export_templates: ["SELECT", "INSERT", "UPDATE", "DELETE"], // saved templates are edited in place
-  team_members: ["SELECT", "INSERT", "DELETE"], // Business team invitations
+  team_members: ["SELECT", "INSERT", "DELETE"], // team invitations
+  page_topups: ["SELECT", "INSERT"], // one row per paid top-up order
+  api_keys: ["SELECT", "INSERT", "UPDATE"], // hashed keys; revoke is an update
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */
