@@ -13,10 +13,10 @@ const limits = PLAN_IDS.map((id) => `${PLANS[id].name} ${pages(PLANS[id].monthly
 const FAQ = [
   { q: "Can I subscribe now?", a: "Yes. Create an account, then choose a plan on the Plan and billing page. Payments are handled by Razorpay." },
   { q: "How does billing work?", a: `Plans are billed monthly, or yearly for the price of ${YEARLY_MONTHS_CHARGED} months (${12 - YEARLY_MONTHS_CHARGED} months free), and renew automatically. Cancel anytime in one click on the Plan and billing page: you keep your plan until the end of the period you paid for and are not charged again.` },
-  { q: "What counts towards my monthly limit?", a: `Pages, not files: a three-page invoice uses three pages. Proposed monthly allowances are ${limits}. These limits are early estimates and may change before launch.` },
+  { q: "What counts towards my monthly limit?", a: `Pages, not files: a three-page invoice uses three pages. Monthly allowances are ${limits}.` },
   { q: "What happens if I reach my limit?", a: `Buy a top-up of ${TOPUP_PAGES} pages, usable until the month ends, or upgrade. Unused plan pages carry over to the next month. Without a paid plan you can process ${FREE_MONTHLY_PAGES} pages a month for free.` },
   { q: "Why do prices differ by country?", a: "We price by region so the product is affordable for accounting teams in lower-cost markets. The plans and features are the same everywhere; only the price differs." },
-  { q: "How is my region chosen?", a: "Automatically, from the approximate location of your internet connection. If that isn't available, we estimate it from your browser's region setting, and otherwise show standard international pricing. The same region decides the price at checkout." },
+  { q: "How is my region chosen?", a: "Automatically, from the approximate location of your internet connection. If that isn't available, we show standard international pricing. The same region decides the price at checkout." },
   { q: "Can I choose a different country?", a: "No. Regional prices are based on where you are, not on a country you pick. If the region shown looks wrong, contact us before you subscribe." },
   { q: "Which currencies are shown?", a: `Prices are shown in local currency for ${localCountries}, and in US dollars everywhere else. You are charged in the currency shown.` },
 

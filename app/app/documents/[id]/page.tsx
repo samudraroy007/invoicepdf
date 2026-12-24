@@ -4,12 +4,14 @@ import { ChevronLeft, ExternalLink, Info, LoaderCircle } from "lucide-react";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { InvoiceEditor } from "@/components/InvoiceEditor";
 import { DocumentActions } from "@/components/DocumentActions";
+import { SupplierAccount } from "@/components/SupplierAccount";
 import { QualityHold } from "@/components/QualityHold";
 import { RetentionNotice } from "@/components/Retention";
 import { blocking, holdSummary, pageList } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { pageWorkspace } from "@/lib/owner";
 import { fileSize, shortDate } from "@/lib/format";
+import { dupKey } from "@/lib/validate";
 
 export const metadata = { title: "Review invoice" };
 
@@ -20,6 +22,8 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
   if (!doc) notFound();
   const busy = doc.status === "queued" || doc.status === "processing";
   const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;
+  const supplier = doc.invoice?.supplierName;
+  const accounts = ws.perks.integrations && supplier && dupKey(supplier) ? await repo.listSupplierAccounts(ws.ownerId) : null;
   const notes = (doc.quality?.warnings ?? []).filter((w) => w.level === "note");
   const accepted = doc.quality?.acknowledgedAt && blocking(doc.quality).length > 0;
 
@@ -67,7 +71,10 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
           <iframe id="pdf-preview" src={`/api/documents/${doc.id}/file`} title={`PDF preview of ${doc.fileName}`} className="h-[60vh] w-full bg-side xl:h-[75vh]" />
         </div>
         {hold ? null : doc.invoice && !busy ? (
-          <InvoiceEditor key={doc.updatedAt} doc={doc} />
+          <div className="space-y-4">
+            {accounts && <SupplierAccount key={supplier} supplier={supplier!} account={accounts.get(dupKey(supplier)) ?? null} known={[...new Set(accounts.values())].sort()} />}
+            <InvoiceEditor key={doc.updatedAt} doc={doc} />
+          </div>
         ) : (
           <div className="card flex flex-col items-center justify-center gap-2 p-10 text-center text-sm text-muted" role="status">
             {busy ? (

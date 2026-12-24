@@ -42,7 +42,7 @@ const AUDIENCES = [
 ];
 
 const FAQ = [
-  { q: "What types of invoices are supported?", a: `Supplier invoices in PDF format, including multi-page invoices with line items. Each file can be up to ${MAX_MB} MB and ${MAX_PAGES} pages. Password-protected PDFs can't be read.` },
+  { q: "What types of invoices are supported?", a: `Supplier invoices as PDFs, including multi-page invoices with line items, and JPG or PNG photos of bills (one photo per page). Each file can be up to ${MAX_MB} MB and ${MAX_PAGES} pages. Password-protected PDFs can't be read.` },
   { q: "Can I upload multiple invoices?", a: "Yes. Select or drag in many PDFs at once. Each file is validated and processed independently, so one bad file doesn't block the rest." },
   { q: "What information is extracted?", a: "Supplier and customer names, addresses and tax IDs, invoice number, invoice and due dates, PO number, payment terms, currency, subtotal, discount, tax, total, amount paid, amount due, and each line item with quantity, unit price, tax and line total." },
   { q: "Can I export to Excel?", a: "Yes. The Excel workbook has three sheets: Invoice Summary, Line Items and Extraction Issues. You can also export a flat CSV with one row per line item for accounting imports." },
@@ -152,7 +152,7 @@ export default async function LandingPage() {
 
       {/* Pricing */}
       <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 lg:py-24">
-        <SectionHeading eyebrow="Pricing" title="Three simple plans" text="Every plan includes the full product. Plans differ only in how many pages you can process each month." />
+        <SectionHeading eyebrow="Pricing" title="Three simple plans" text="Every plan reads, checks and exports your invoices. Bigger plans add more pages and extras like client folders and accounting software exports." />
         <div className="mx-auto mt-8 max-w-3xl"><CancelAnytime /></div>
         <div className="mt-10 space-y-3">
           <RegionNote label={label} />

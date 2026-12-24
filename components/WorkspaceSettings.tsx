@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { TEMPLATE_FIELDS } from "@/lib/export-formats";
 import type { Client, ExportTemplate, TemplateColumn } from "@/lib/schema";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 /** Sends JSON to one of the workspace routes; the server's error text, or null when it worked. */
 async function send(url: string, method: "POST" | "DELETE", body: unknown): Promise<string | null> {
@@ -209,12 +210,110 @@ export function ApiKeysManager({ keys, origin }: { keys: Key[]; origin: string }
           ))}
         </ul>
       )}
-      <pre className="overflow-x-auto rounded-lg bg-side p-3 text-xs">{`# Upload PDFs
+      <pre className="overflow-x-auto rounded-lg bg-side p-3 text-xs">{`# Upload PDFs, JPGs or PNGs
 curl -H "Authorization: Bearer ipk_…" -F files=@invoice.pdf ${origin}/api/documents
 # List documents and their extracted data
 curl -H "Authorization: Bearer ipk_…" ${origin}/api/documents
 # One document
 curl -H "Authorization: Bearer ipk_…" ${origin}/api/documents/<id>`}</pre>
+    </div>
+  );
+}
+
+type Hook = { id: string; url: string; last_status: string | null; last_at: string | null };
+
+/** Outgoing webhooks: add one (its signing secret is shown once), send a test, delete. */
+export function WebhooksManager({ hooks }: { hooks: Hook[] }) {
+  const { busy, error, run } = useAction();
+  const [url, setUrl] = useState("");
+  const [note, setNote] = useState<{ title: string; code?: string } | null>(null);
+  const post = (body: object, onOk: (reply: { secret?: string; ok?: boolean; status?: string }) => string | null) => run(async () => {
+    try {
+      const res = await fetch("/api/hooks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const reply = await res.json().catch(() => null);
+      return res.ok ? onOk(reply) : (reply?.error ?? "That didn't work. Try again.");
+    } catch {
+      return "Couldn't reach the server. Check your connection and try again.";
+    }
+  });
+  function add(e: FormEvent) {
+    e.preventDefault();
+    setNote(null);
+    post({ url }, (r) => (setNote({ title: "Signing secret, shown only now. Zapier and Make don't need it.", code: r.secret }), setUrl(""), null));
+  }
+  const test = (id: string) => (setNote(null), post({ test: id }, (r) => (r.ok ? (setNote({ title: "Test sent. It carries your newest invoice." }), null) : `The test failed (${r.status}). Check the address.`)));
+  return (
+    <div className="space-y-3">
+      <h3 className="text-sm font-semibold">Webhooks</h3>
+      <p className="text-sm text-muted">We send each invoice to this address when it is extracted and again when you mark it reviewed. In Zapier, add the trigger &ldquo;Webhooks by Zapier: Catch Hook&rdquo; and paste its address here.</p>
+      <form onSubmit={add} className="flex gap-2">
+        <input className="input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://hooks.zapier.com/…" aria-label="Webhook address" maxLength={2000} required />
+        <button className="btn-primary shrink-0" disabled={busy}><Plus className="size-4" aria-hidden /> Add webhook</button>
+      </form>
+      <Err error={error} />
+      {note && (
+        <div role="status" className="space-y-1 rounded-lg bg-green-soft px-3 py-2 text-sm">
+          <p className="font-medium">{note.title}</p>
+          {note.code && <code className="block break-all select-all">{note.code}</code>}
+        </div>
+      )}
+      {hooks.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {hooks.map((h) => (
+            <li key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1"><span className="block truncate">{h.url}</span><span className="text-xs text-muted">{h.last_status ? `last result: ${h.last_status}, ${h.last_at?.slice(0, 10)}` : "nothing sent yet"}</span></span>
+              <button type="button" className="btn" disabled={busy} onClick={() => test(h.id)}>Send test</button>
+              <button type="button" className="grid size-8 place-items-center rounded-lg text-muted hover:bg-side hover:text-red" disabled={busy} aria-label={`Delete webhook ${h.url}`}
+                onClick={() => run(() => send("/api/hooks", "DELETE", { id: h.id }))}><Trash2 className="size-4" aria-hidden /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-muted">Own software: check the <code>X-InvoicePDF-Signature</code> header, &ldquo;sha256=&rdquo; plus the HMAC-SHA256 of the raw body with the signing secret.</p>
+    </div>
+  );
+}
+
+/** The workspace's private address for emailing invoices in. */
+export function InboundEmail({ address, last, owner }: { address: string | null; last: { at: string; result: string } | null; owner: boolean }) {
+  const { busy, error, run } = useAction();
+  const [asking, setAsking] = useState(false);
+  const renew = () => run(() => send("/api/inbound", "POST", {})).then(() => setAsking(false));
+  return (
+    <div className="space-y-3">
+      {address ? (
+        <>
+          <p className="text-sm text-muted">Forward invoices to this address, or give it to suppliers. Attached PDF, JPG and PNG files are added to your documents and use your monthly pages. Keep each email under 4 MB.</p>
+          <code className="block rounded-lg bg-side px-3 py-2 text-sm break-all select-all">{address}</code>
+          <p className="text-xs text-muted">{last ? `Last email ${last.at.slice(0, 10)}: ${last.result}` : "No email received yet."}</p>
+        </>
+      ) : <p className="text-sm text-muted">{owner ? "Get a private address, then forward invoices to it instead of uploading them." : "Ask your team owner to turn this on."}</p>}
+      <Err error={error} />
+      {owner && <button type="button" className={address ? "btn" : "btn-primary"} disabled={busy} onClick={() => (address ? setAsking(true) : renew())}>{address ? "Get a new address" : "Create my address"}</button>}
+      <ConfirmDialog open={asking} title="Replace this address?" confirmLabel="Get a new address" busy={busy} onConfirm={renew} onCancel={() => setAsking(false)}>
+        Email sent to the old address will be ignored from now on. Do this if it gets spam.
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+/** Connect or disconnect Xero and QuickBooks. Connecting leaves this page for the provider's own sign-in. */
+export function AccountingApps({ apps, result }: { apps: { id: string; name: string; company: string | null }[]; result: string | null }) {
+  const { busy, error, run } = useAction();
+  return (
+    <div className="space-y-3">
+      {result && <p role="status" className={`rounded-lg px-3 py-2 text-sm ${result === "connected" ? "bg-green-soft text-green" : "bg-red-soft text-red"}`}>{result === "connected" ? "Connected. Select reviewed invoices on the Documents page and choose Send." : result}</p>}
+      <Err error={error} />
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {apps.map((a) => (
+          <li key={a.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+            <span className="min-w-0 flex-1 truncate"><span className="font-medium">{a.name}</span> <span className="text-muted">{a.company ? `· ${a.company}` : "· not connected"}</span></span>
+            {/* A full page load on purpose: it redirects to the provider. */}
+            <a className="btn" href={`/api/accounting/${a.id}/connect`}>{a.company ? "Change" : "Connect"}</a>
+            {a.company && <button type="button" className="btn" disabled={busy} onClick={() => run(() => send(`/api/accounting/${a.id}`, "DELETE", {}))}>Disconnect</button>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

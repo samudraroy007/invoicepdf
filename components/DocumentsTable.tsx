@@ -20,6 +20,7 @@ function DupTag({ doc, className = "" }: { doc: Doc; className?: string }) {
   );
 }
 import { ExportButton, ExportReminder } from "./ExportButton";
+import { SendToBooks, type Books } from "./SendToBooks";
 import type { ExportCheck } from "@/lib/review";
 
 type Choice = { label: string; format: ExportFormat; template?: string; file?: "csv" | "xlsx"; locked?: boolean };
@@ -45,8 +46,8 @@ function MoreExports({ ids, check, templates, integrations }: { ids: string[]; c
   );
 }
 
-export function DocumentsTable({ docs, empty, days, clients = null, templates = [], integrations = false }: {
-  docs: Doc[]; empty?: ReactNode; days: number; clients?: Client[] | null; templates?: ExportTemplate[]; integrations?: boolean;
+export function DocumentsTable({ docs, empty, days, clients = null, templates = [], integrations = false, books = [] }: {
+  docs: Doc[]; empty?: ReactNode; days: number; clients?: Client[] | null; templates?: ExportTemplate[]; integrations?: boolean; books?: Books[];
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
@@ -99,6 +100,7 @@ export function DocumentsTable({ docs, empty, days, clients = null, templates = 
           <ExportButton format="xlsx" ids={exportable} disabled={!exportable.length} check={check} />
           <ExportButton format="csv" ids={exportable} disabled={!exportable.length} check={check} />
           <MoreExports ids={exportable} check={check} templates={templates} integrations={integrations} />
+          {books.length > 0 && <SendToBooks books={books} docs={docs.filter((d) => sel.includes(d.id))} />}
           {clients && clients.length > 0 && (
             <label className="inline-flex items-center gap-1">
               <FolderInput className="size-4 text-muted" aria-hidden /><span className="sr-only">Move selected to client</span>

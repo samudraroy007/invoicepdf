@@ -36,11 +36,11 @@ export function QualityHold({ id, fileName, title, reasons }: { id: string; file
       <ul className="mt-2 list-disc pl-5 text-sm text-muted">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>
       <p className="mt-3 text-xs text-muted">These checks are automatic and can be wrong in either direction. Compare with the preview before deciding.</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className="btn" disabled={busy} onClick={() => setReplacing(true)}><Upload className="size-4" aria-hidden /> Replace PDF</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => setReplacing(true)}><Upload className="size-4" aria-hidden /> Replace file</button>
         <button type="button" className="btn-primary" disabled={busy} onClick={proceed}><Play className="size-4" aria-hidden /> {busy ? "Working…" : "Continue anyway"}</button>
       </div>
       {error && <p className="mt-3 rounded-lg bg-red-soft px-3 py-2 text-sm text-red">{error}</p>}
-      <ConfirmDialog open={replacing} title="Replace this PDF?" confirmLabel="Remove and upload another" danger busy={busy} onConfirm={replace} onCancel={() => setReplacing(false)}>
+      <ConfirmDialog open={replacing} title="Replace this file?" confirmLabel="Remove and upload another" danger busy={busy} onConfirm={replace} onCancel={() => setReplacing(false)}>
         <span className="font-medium text-ink">{fileName}</span> will be deleted, and you&apos;ll go to the upload page to add a better copy.
       </ConfirmDialog>
     </div>

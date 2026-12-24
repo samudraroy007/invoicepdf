@@ -5,6 +5,8 @@ import { AutoRefresh } from "@/components/bits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
 import { EmptyState, PageHeader } from "@/components/ui";
+import type { Books } from "@/components/SendToBooks";
+import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
 import { repo } from "@/lib/repo";
 import { pageWorkspace } from "@/lib/owner";
 import { issueKind } from "@/lib/review";
@@ -28,11 +30,17 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const sort = sp.sort === "date" || sp.sort === "total" ? sp.sort : "uploaded";
 
   const ws = await pageWorkspace();
-  const [all, clients, templates] = await Promise.all([
+  const providers = ws.perks.integrations ? availableProviders() : [];
+  const [all, clients, templates, connections] = await Promise.all([
     repo.listDocuments(ws.ownerId),
     ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
     ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
+    providers.length ? listConnections(ws.ownerId).catch(() => []) : [], // the page works without them
   ]);
+  const books: Books[] = ws.perks.integrations ? [
+    ...connections.filter((c) => providers.includes(c.provider)).map((c) => ({ id: c.provider, label: `${PROVIDER_NAME[c.provider]} (${c.tenant_name})` })),
+    { id: "tally", label: "Tally on this computer" },
+  ] : [];
   // "none" = not filed; an unknown id (a deleted folder) shows everything.
   const client = typeof sp.client === "string" && (sp.client === "none" || clients.some((c) => c.id === sp.client)) ? sp.client : "";
   let docs = all.filter((d) => {
@@ -75,7 +83,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
             title="No documents yet"
             action={<Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload your first invoice</Link>}
           >
-            Upload supplier invoice PDFs to extract their details and line items. You can review and correct the data here before exporting it.
+            Upload supplier invoice PDFs or photos to extract their details and line items. You can review and correct the data here before exporting it.
           </EmptyState>
         </div>
       ) : (
@@ -121,6 +129,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
         clients={ws.perks.clientFolders ? clients : null}
         templates={templates}
         integrations={ws.perks.integrations}
+        books={books}
         empty={
           <EmptyState icon={SearchX} title="No documents match" action={<Link href="/app/documents" className="btn">Clear search and filters</Link>}>
             {q ? <>Nothing matches &ldquo;{q}&rdquo;{status ? " in this tab" : ""}. </> : status === "duplicates" ? "No possible duplicates found. " : "No documents have this status. "}

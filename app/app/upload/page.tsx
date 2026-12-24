@@ -16,13 +16,13 @@ export default async function UploadPage() {
   const ws = await pageWorkspace();
   const [uploaded, clients] = await Promise.all([repo.listDocumentMeta(ws.ownerId), ws.perks.clientFolders ? repo.listClients(ws.ownerId) : []]);
   const tips = [
-    { icon: FileCheck2, title: "PDF files only", text: `Up to ${MAX_MB} MB and ${MAX_PAGES} pages per file. Password-protected or damaged PDFs can't be read.` },
+    { icon: FileCheck2, title: "PDFs and photos", text: `PDF, JPG or PNG, up to ${MAX_MB} MB and ${MAX_PAGES} pages per file. Password-protected or damaged PDFs can't be read.` },
     { icon: Layers, title: "Batch upload", text: `Up to ${MAX_FILES} files at a time. Each file is checked and processed on its own, so one bad file doesn't stop the rest.` },
     { icon: ScanLine, title: "Digital or scanned", text: "Scans are checked for blank pages, low resolution, faint or blurred text and tilt before extraction. Handwriting isn't reliably supported." },
   ];
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs. Get clean rows back, ready for your books. For your privacy, each document is deleted ${ws.perks.retentionDays} days after upload unless you keep it longer.`} />
+      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs or photos of bills. Get clean rows back, ready for your books. For your privacy, each document is deleted ${ws.perks.retentionDays} days after upload unless you keep it longer.`} />
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
           <div key={t.title} className="flex gap-3 rounded-xl border border-line p-3">

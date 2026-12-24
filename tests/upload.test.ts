@@ -7,7 +7,7 @@ const pdf = (name: string, size = 1000) => ({ name, size, type: "application/pdf
 test("browser checks: type, empty and size limit", () => {
   assert.equal(precheck(pdf("a.pdf"), 20), null);
   assert.equal(precheck({ name: "scan.PDF", size: 5, type: "" }, 20), null);
-  assert.match(precheck({ name: "photo.jpg", size: 5, type: "image/jpeg" }, 20)!, /Only PDF/);
+  assert.match(precheck({ name: "photo.jpg", size: 5, type: "image/jpeg" }, 20)!, /Only PDF, JPG and PNG/);
   assert.equal(precheck(pdf("a.pdf", 0), 20), "This file is empty.");
   assert.equal(precheck(pdf("a.pdf", 21 * 1024 * 1024), 20), "Larger than the 20 MB limit.");
   assert.equal(precheck(pdf("a.pdf", 20 * 1024 * 1024), 20), null);

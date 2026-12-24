@@ -32,15 +32,16 @@ export async function GET(req: Request) {
 
   await repo.addExport({ id: randomUUID(), userId: owner, at: new Date().toISOString(), format, docIds: docs.map((d) => d.id) });
 
+  const accounts = accounting || template ? await repo.listSupplierAccounts(owner) : undefined;
   const day = new Date().toISOString().slice(0, 10);
   const file = (name: string, type: string, body: BodyInit) =>
     new Response(body, { headers: { "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store", "Content-Type": type } });
-  if (accounting) return file(`invoices-${format}-${day}.${accounting.ext}`, accounting.type, accounting.build(docs));
+  if (accounting) return file(`invoices-${format}-${day}.${accounting.ext}`, accounting.type, accounting.build(docs, accounts));
   if (template) {
     const clients = new Map((await repo.listClients(owner)).map((c) => [c.id, c.name]));
     const slug = template.name.replace(/[^\w-]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "template";
-    if (url.searchParams.get("file") === "xlsx") return file(`${slug}-${day}.xlsx`, XLSX, new Uint8Array(await buildTableXlsx(template.name, templateTable(docs, template.columns, clients))));
-    return file(`${slug}-${day}.csv`, "text/csv; charset=utf-8", templateCsv(docs, template.columns, clients));
+    if (url.searchParams.get("file") === "xlsx") return file(`${slug}-${day}.xlsx`, XLSX, new Uint8Array(await buildTableXlsx(template.name, templateTable(docs, template.columns, clients, accounts))));
+    return file(`${slug}-${day}.csv`, "text/csv; charset=utf-8", templateCsv(docs, template.columns, clients, accounts));
   }
   return format === "csv"
     ? file(`invoices-${day}.csv`, "text/csv; charset=utf-8", buildCsv(docs))

@@ -1,18 +1,13 @@
-import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isId } from "@/lib/db";
-import { inspectPdf, MAX_FILES } from "@/lib/extract";
-import { store } from "@/lib/store-upload";
+import { MAX_FILES } from "@/lib/extract";
+import { ingest } from "@/lib/ingest";
 import { startExtraction } from "@/lib/jobs";
 import { revalidateAll } from "@/lib/pipeline";
 import { ownerId, unauthorized, workspace } from "@/lib/owner";
-import { expiryFrom } from "@/lib/retention";
-import { holdSummary, needsConfirmation } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
-import type { Doc } from "@/lib/schema";
 import { removePdfs } from "@/lib/sweep";
-import { sanitizeFileName } from "@/lib/upload";
 
 export async function GET() {
   const owner = await ownerId();
@@ -20,7 +15,7 @@ export async function GET() {
 }
 
 /**
- * Multipart upload: field "files". Each file is validated and quality-screened independently.
+ * Multipart upload: field "files" (PDF, JPG or PNG). Each file is validated and quality-screened independently.
  * Files with quality warnings are stored "on_hold" and extracted only after the user continues.
  */
 export async function POST(req: Request) {
@@ -31,31 +26,8 @@ export async function POST(req: Request) {
   if (!files.length) return NextResponse.json({ error: "No files uploaded" }, { status: 400 });
   if (files.length > MAX_FILES) return NextResponse.json({ error: `Upload at most ${MAX_FILES} files at once` }, { status: 400 });
 
-  const results: { fileName: string; id?: string; error?: string; retry?: boolean; hold?: { title: string; reasons: string[] }; notes?: string[] }[] = [];
-  const accepted: string[] = [];
-  let misconfigured = false;
-  for (const file of files) {
-    const fileName = sanitizeFileName(file.name);
-    const buf = Buffer.from(await file.arrayBuffer());
-    const check = await inspectPdf(buf);
-    if ("error" in check) {
-      results.push({ fileName, error: check.error });
-      continue;
-    }
-    const id = randomUUID();
-    const at = new Date().toISOString();
-    const held = needsConfirmation(check.quality);
-    const doc: Doc = { id, userId: owner, fileName, size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", extractor: null, error: null, invoice: null, issues: [], quality: check.quality, createdAt: at, updatedAt: at, expiresAt: expiryFrom(Date.parse(at), ws.perks.retentionDays) };
-    const failed = await store(doc, buf);
-    if (failed) {
-      misconfigured ||= failed.config;
-      results.push({ fileName, error: failed.error, ...(failed.retry && { retry: true }) });
-      continue;
-    }
-    if (!held) accepted.push(id);
-    const notes = check.quality.warnings.filter((w) => w.level === "note").map((w) => w.message);
-    results.push({ fileName, id, ...(held && { hold: holdSummary(check.quality)! }), ...(notes.length && { notes }) });
-  }
+  const incoming = await Promise.all(files.map(async (f) => ({ name: f.name, buf: Buffer.from(await f.arrayBuffer()) })));
+  const { results, accepted, misconfigured } = await ingest(owner, ws.perks.retentionDays, incoming);
 
   // One durable job per accepted document (Postgres), then return without waiting for extraction. A crash before the
   // enqueue leaves a document "queued" with no job; the stale sweep marks it failed for Reprocess after 15 minutes.

@@ -8,8 +8,8 @@ export const BRAND = {
   // Used by the Terms, Privacy policy and DPA. shortcut: bracketed placeholders, fill in before taking customers.
   legal: {
     entity: "[Legal entity name]",
-    address: "[Registered business address]",
-    jurisdiction: "[Country or state of the governing law]",
+    address: "[Registered business address], India",
+    jurisdiction: "India",
     updated: "December 24, 2026",
   },
 } as const;

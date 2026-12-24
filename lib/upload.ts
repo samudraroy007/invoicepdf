@@ -23,9 +23,9 @@ export type Uploaded = { fileName: string; size: number; createdAt: string };
 
 const sameFile = (a: { name: string; size: number }, b: { name: string; size: number }) => a.name === b.name && a.size === b.size;
 
-/** Browser-side check before upload. Page count and real PDF structure are checked by the server. */
+/** Browser-side check before upload (photos are already PDFs by then: lib/photo.ts). Page count and real PDF structure are checked by the server. */
 export function precheck(file: FileLike, maxMb: number): string | null {
-  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return "Not a PDF. Only PDF files can be uploaded.";
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return "Can't read this file. Only PDF, JPG and PNG files can be uploaded.";
   if (file.size === 0) return "This file is empty.";
   if (file.size > maxMb * 1024 * 1024) return `Larger than the ${maxMb} MB limit.`;
   return null;

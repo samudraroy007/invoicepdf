@@ -61,6 +61,10 @@ export interface Repo {
   /** Creates (no id) or replaces one of the owner's templates. RepoError "conflict" on a duplicate name, "not_found" for another owner's id. */
   saveTemplate(userId: string, t: { id?: string; name: string; columns: TemplateColumn[] }): Promise<ExportTemplate>;
   deleteTemplate(userId: string, id: string): Promise<void>;
+  /** The account/ledger remembered per supplier, keyed by dupKey(supplier name). */
+  listSupplierAccounts(userId: string): Promise<Map<string, string>>;
+  /** null forgets it. */
+  setSupplierAccount(userId: string, supplierKey: string, account: string | null): Promise<void>;
   /** The owner's bank statements (documents of kind "bank_statement"), newest first. Invoice methods never see them. */
   listStatements(userId: string): Promise<Doc[]>;
   getStatement(userId: string, id: string): Promise<Doc | undefined>;

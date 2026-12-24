@@ -64,7 +64,7 @@ test("each distinct price has a stable, unique key for mapping to payment-provid
   assert.equal(byKey.size, PLAN_IDS.length * (4 + Object.keys(LOCAL_PRICES).length));
 });
 
-test("plans: proposed limits, recommended plan and upgrade/downgrade labels", () => {
+test("plans: page limits, recommended plan and upgrade/downgrade labels", () => {
   assert.deepEqual(PLAN_IDS.map((p) => PLANS[p].monthlyPages), [150, 350, 1200, 2000]);
   assert.equal(RECOMMENDED_PLAN, "pro");
   assert.equal(planChange(null, "pro"), "choose");

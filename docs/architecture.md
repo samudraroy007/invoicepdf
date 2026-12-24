@@ -178,5 +178,22 @@ Built (`20261211000000_topups_api_keys.sql`):
   the `order.paid` event on the Razorpay webhook.
 - API: the API plan ($199, 2,000 pages) and Business include it. Keys (`api_keys`, SHA-256 hash only) are made in
   Settings. A request with `Authorization: Bearer ipk_…` acts as the key's owner (`workspace()` in `lib/owner.ts`); the
-  proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Not built: callback
-  webhooks to customer URLs, per-key rate limits.
+  proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Not built: per-key
+  rate limits.
+
+## Photos, supplier accounts, webhooks, email and direct sending
+
+Built (`20261224000000_integrations.sql`; its five tables are server-only):
+- Photos: `lib/photo.ts` turns a JPG/PNG into a one-page PDF, in the browser before a direct upload and in `lib/ingest.ts`
+  for API and email uploads. Everything after that sees a scanned PDF. HEIC, interlaced PNG and CMYK JPG are refused.
+- Supplier accounts: one account/ledger per supplier per workspace (key: `dupKey`), used by the accounting exports, the
+  `account` template field and direct sending.
+- Webhooks (API, Business): `lib/webhooks.ts` posts `invoice.extracted` (from the worker) and `invoice.reviewed`, signed with
+  HMAC-SHA256. Two tries, then dropped. Addresses are checked at connection time, so none can reach a private network.
+- Email in (Pro, Business): Postmark posts to `/api/webhooks/email`. Off until `INBOUND_EMAIL_DOMAIN` and
+  `INBOUND_EMAIL_SECRET` are set. Netlify's 6 MB request limit means about 4 MB of attachments per email.
+- Xero and QuickBooks (Pro, Business): `lib/accounting.ts`. Off until the keys in `.env.example` are set. Only reviewed invoices;
+  `accounting_sends` plus a lookup by supplier and number stops double entry. Xero gets drafts. QuickBooks gets live bills,
+  for US companies in USD only (other countries need a tax code per line). One company per provider per workspace.
+- Tally runs on the customer's computer, which this server can't reach, so the browser posts the Tally XML to
+  `localhost:9000`. The reply can't be read, so the customer checks the Day Book.

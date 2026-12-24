@@ -58,7 +58,7 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
               <span className="hidden text-xs text-muted group-has-[[value=yearly]:checked]:block">Billed annually ({price.yearly.label}/year)</span>
             </p>
             <p className="mt-3 rounded-lg bg-side px-3 py-2 text-sm">
-              <span className="font-medium">{pages(plan.monthlyPages)}</span> per month <span className="text-xs text-muted">(proposed)</span>
+              <span className="font-medium">{pages(plan.monthlyPages)}</span> per month
               <span className="block text-xs text-muted">That&apos;s <span className={showMonthly}>{price.perPage}</span><span className={showYearly}>{price.yearly.perPage}</span> per page</span>
             </p>
             <ul className="mt-5 flex-1 space-y-2.5 text-sm">
@@ -98,7 +98,7 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
             {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{pricing.prices[id].label}</td>)}
           </tr>
           <tr className="border-b border-line">
-            <th scope="row" className="px-4 py-3 text-left font-medium">Pages per month <span className="font-normal text-muted">(proposed)</span></th>
+            <th scope="row" className="px-4 py-3 text-left font-medium">Pages per month</th>
             {PLAN_IDS.map((id) => <td key={id} className="px-4 py-3 text-center tabular-nums">{PLANS[id].monthlyPages.toLocaleString("en-US")}</td>)}
           </tr>
           <tr className="border-b border-line">

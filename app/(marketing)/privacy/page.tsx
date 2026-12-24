@@ -11,6 +11,8 @@ const SUBPROCESSORS = [
   ["Netlify", "Website and app hosting, background processing"],
   ["Google (Gemini API, paid tier)", "AI extraction of invoice data. Paid-tier content is not used to train models"],
   ["OpenRouter, routed only to providers that do not store or train on requests", "Backup AI extraction, used only when enabled"],
+  ["Razorpay", "Payments and subscriptions for paid plans"],
+  ["Postmark", "Receives the invoices you email in, only if you use an email address from us"],
 ] as const;
 
 export default function PrivacyPage() {
@@ -28,9 +30,9 @@ export default function PrivacyPage() {
       <section><h2>2. What we collect</h2>
         <ul>
           <li><strong>Account data:</strong> name, email address, password (stored only as a secure hash by our sign-in provider), or your basic Google profile if you sign in with Google.</li>
-          <li><strong>Your content:</strong> the PDFs you upload, the data we extract, your edits and your export history. Spreadsheets you open in the cleaner are processed in memory and not stored.</li>
+          <li><strong>Your content:</strong> the PDFs and photos you upload or email in, the data we extract, your edits, your export history and the account you choose for each supplier. Spreadsheets you open in the cleaner are processed in memory and not stored.</li>
           <li><strong>Usage and technical data:</strong> pages processed for usage limits, IP address, browser type, and security and error logs. Our logs record ids, counts and statuses, never document contents.</li>
-          <li><strong>Billing data</strong> (once paid plans launch): plan, billing country and payment status. Card details are handled by our payment processor, never by us.</li>
+          <li><strong>Billing data:</strong> plan, billing country and payment status. Card details are handled by our payment processor, never by us.</li>
           <li><strong>Messages</strong> you send us.</li>
         </ul>
       </section>
@@ -51,7 +53,8 @@ export default function PrivacyPage() {
       <section><h2>5. Who we share data with</h2>
         <p>We share personal data only with the service providers (sub-processors) below, only to run the Service, and under contracts that protect it:</p>
         <ul>{SUBPROCESSORS.map(([who, what]) => <li key={who}><strong>{who}:</strong> {what}</li>)}</ul>
-        <p>We will add our payment processor here before paid plans launch. We may also disclose data when the law requires it, to protect rights and safety, or to a successor in a merger or acquisition, which must honour this policy. <strong>We do not sell or rent personal data</strong>, and we do not share it for cross-context behavioural advertising.</p>
+        <p>If you connect Xero, QuickBooks or a webhook address, we send your invoice data there on your instruction. You can disconnect them in Settings at any time.</p>
+        <p>We may also disclose data when the law requires it, to protect rights and safety, or to a successor in a merger or acquisition, which must honour this policy. <strong>We do not sell or rent personal data</strong>, and we do not share it for cross-context behavioural advertising.</p>
       </section>
 
       <section><h2>6. Cookies</h2>
@@ -61,7 +64,7 @@ export default function PrivacyPage() {
       <section><h2>7. How long we keep data</h2>
         <ul>
           <li><strong>Documents are kept for a set time that depends on your plan:</strong> {RETENTION_SUMMARY}. Each uploaded PDF and its extracted data are then permanently deleted automatically. You can choose to keep a document longer, which restarts that period from that moment. You can delete it sooner at any time.</li>
-          <li>Your export history (dates, formats and which documents were included) is kept until you delete your account. Exported files live only on your own device.</li>
+          <li>Your export history (dates, formats and which documents were included) and the account you chose for each supplier are kept until you delete your account. Exported files live only on your own device.</li>
           <li>When a document or your account is deleted, it is removed from our live systems straight away. Copies in our providers&apos; encrypted backups are overwritten within their backup cycle, normally within 30 days.</li>
           <li>Security logs are kept for up to 90 days. Billing records are kept for as long as tax law requires, with your account link removed.</li>
         </ul>

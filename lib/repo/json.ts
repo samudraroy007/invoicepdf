@@ -16,8 +16,8 @@ const STALE_MS = 15 * 60 * 1000;
 const EXPORTS_PER_USER = 200;
 
 type Owned<T> = T & { userId: string };
-// clients and templates were added later; older files don't have them.
-type Db = { documents: Doc[]; exports: ExportRecord[]; clients?: Owned<Client>[]; templates?: Owned<ExportTemplate>[] };
+// clients, templates and supplierAccounts were added later; older files don't have them.
+type Db = { documents: Doc[]; exports: ExportRecord[]; clients?: Owned<Client>[]; templates?: Owned<ExportTemplate>[]; supplierAccounts?: { userId: string; key: string; account: string }[] };
 const nameKey = (s: string) => s.trim().toLowerCase();
 const byName = <T extends { name: string }>(list: T[]) => [...list].sort((a, b) => a.name.localeCompare(b.name));
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -170,6 +170,16 @@ export const jsonRepo: Repo = {
       const saved = { id: t.id ?? randomUUID(), name: t.name.trim(), columns: t.columns, userId };
       db.templates = [...db.templates.filter((x) => x.id !== saved.id), saved];
       return strip(saved);
+    });
+  },
+  async listSupplierAccounts(userId) {
+    return new Map((load().supplierAccounts ?? []).filter((s) => s.userId === userId).map((s) => [s.key, s.account]));
+  },
+  async setSupplierAccount(userId, key, account) {
+    requireOwner(userId);
+    mutate((db) => {
+      const others = (db.supplierAccounts ?? []).filter((s) => !(s.userId === userId && s.key === key));
+      db.supplierAccounts = account ? [...others, { userId, key, account }] : others;
     });
   },
   async listStatements(userId) {

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after as afterResponse, NextResponse } from "next/server";
 import { isId } from "@/lib/db";
 import { ownerId, unauthorized } from "@/lib/owner";
 import { startExtraction } from "@/lib/jobs";
@@ -6,6 +6,7 @@ import { dupScope, revalidateAll } from "@/lib/pipeline";
 import { repo } from "@/lib/repo";
 import { diffInvoices, MAX_CORRECTIONS } from "@/lib/review";
 import { dropInvalidPages, InvoiceSchema } from "@/lib/schema";
+import { notify } from "@/lib/webhooks";
 
 type Ctx = { params: Promise<{ id: string }> };
 const notFound = () => NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -79,6 +80,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   });
   if (doc === "busy") return NextResponse.json({ error: "Document is being processed. Try again when it finishes." }, { status: 409 });
   if (!doc) return notFound();
+  if (body.action === "review") afterResponse(() => notify(owner, "invoice.reviewed", id));
   if (!parsed) return NextResponse.json(doc);
   // The scope was taken before the write: an invoice saved meanwhile (a concurrent extraction or edit) into a group
   // this edit touches is missing from it. Re-take it from the saved state and re-check only when it found new ids.

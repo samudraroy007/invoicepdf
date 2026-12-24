@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, CloudUpload, Copy, FileText, Info, LoaderCircle, RotateCw, X } from "lucide-react";
 import { fileSize } from "@/lib/format";
+import { isPhoto, photoPdfName, photoToPdf } from "@/lib/photo";
 import { SUPABASE_URL } from "@/lib/supabase/config";
 import { applyResults, queueFiles, type QueueItem, type Uploaded, type UploadResult } from "@/lib/upload";
 import { sendDirect } from "@/lib/upload-direct";
@@ -26,6 +27,16 @@ function send(form: FormData, onProgress: (pct: number) => void, xhrRef: { curre
     xhr.onabort = () => reject(new Error("abort"));
     xhr.send(form);
   });
+}
+
+/** Photos become PDFs here, so size, checksum and duplicate checks all see the file that is stored. */
+async function asPdf(file: File): Promise<File> {
+  try {
+    if (!isPhoto(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) return file;
+    return new File([(await photoToPdf(new Uint8Array(await file.arrayBuffer()))) as BlobPart], photoPdfName(file.name), { type: "application/pdf" });
+  } catch {
+    return file; // queueFiles then lists it as a file that can't be uploaded
+  }
 }
 
 const ICON = {
@@ -76,12 +87,14 @@ export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploade
 
   const update = (changes: Map<string, Partial<QueueItem>>) => setItems((list) => list.map((i) => (changes.has(i.key) ? { ...i, ...changes.get(i.key) } : i)));
 
-  function add(list: FileList | null, fromPicker = true) {
-    const picked = [...(list ?? [])];
+  async function add(list: FileList | null, fromPicker = true) {
+    const chosen = [...(list ?? [])];
     if (input.current) input.current.value = "";
     const replaceKey = fromPicker ? replacing.current : null;
     replacing.current = null;
-    if (!picked.length || busy) return;
+    if (!chosen.length || busy) return;
+    const picked: File[] = [];
+    for (const f of chosen) picked.push(await asPdf(f)); // one at a time: photos are big in memory
     if (replaceKey) return void replaceWith(replaceKey, picked[0]);
     const added = queueFiles(items, picked, maxMb, uploaded);
     added.forEach((item, i) => files.current.set(item.key, picked[i]));
@@ -172,11 +185,11 @@ export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploade
         onDrop={(e) => (e.preventDefault(), setOver(false), add(e.dataTransfer.files, false))}
         className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 text-center transition focus-within:ring-2 focus-within:ring-violet/30 ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"} ${over ? "border-violet bg-violet-soft" : "border-line bg-side hover:border-violet/50"}`}
       >
-        <input ref={input} type="file" accept="application/pdf,.pdf" multiple className="sr-only" disabled={busy} onChange={(e) => add(e.target.files)} />
+        <input ref={input} type="file" accept="application/pdf,.pdf,image/jpeg,image/png" multiple className="sr-only" disabled={busy} onChange={(e) => add(e.target.files)} />
         <span className="grid size-12 place-items-center rounded-full bg-panel text-violet shadow-sm"><CloudUpload className="size-5" aria-hidden /></span>
         <span>
-          <span className="block text-sm font-medium">Drop invoice PDFs here or click to choose files</span>
-          <span className="mt-1 block text-xs text-muted">PDF files only · up to {maxMb} MB each · up to {maxFiles} files at a time</span>
+          <span className="block text-sm font-medium">Drop invoice PDFs or photos here, or click to choose files</span>
+          <span className="mt-1 block text-xs text-muted">PDF, JPG or PNG · up to {maxMb} MB each · up to {maxFiles} files at a time</span>
         </span>
       </label>
 
@@ -236,7 +249,7 @@ export function Dropzone({ maxMb, maxFiles, uploaded: initialUploaded, onUploade
                   )}
                   {i.status === "held" && !busy && (
                     <div className="mt-2 flex flex-wrap gap-2">
-                      <button type="button" className="btn px-2 py-1 text-xs" onClick={() => ((replacing.current = i.key), input.current?.click())}>Replace PDF</button>
+                      <button type="button" className="btn px-2 py-1 text-xs" onClick={() => ((replacing.current = i.key), input.current?.click())}>Replace file</button>
                       <button type="button" className="btn px-2 py-1 text-xs" onClick={() => continueHeld(i.key, i.id!)}>Continue anyway</button>
                     </div>
                   )}

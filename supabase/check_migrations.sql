@@ -16,6 +16,7 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261208000000_blocked_emails',                   to_regclass('public.blocked_emails') is not null),
   ('20261209000000_plan_features',                    to_regclass('public.clients') is not null),
   ('20261210000000_bank_statements',                  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'statement')),
-  ('20261211000000_topups_api_keys',                  to_regclass('public.api_keys') is not null)
+  ('20261211000000_topups_api_keys',                  to_regclass('public.api_keys') is not null),
+  ('20261224000000_integrations',                     to_regclass('public.accounting_sends') is not null)
 ) as m(migration, applied)
 order by migration;

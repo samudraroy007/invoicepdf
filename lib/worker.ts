@@ -26,6 +26,7 @@ import type { Job, JobQueue } from "./queue.ts";
 import { extractAndSave, extractStatementAndSave, friendly, logSafe } from "./pipeline.ts";
 import { RepoError } from "./repo/errors.ts";
 import type { Lease } from "./repo/index.ts";
+import { notify } from "./webhooks.ts";
 
 export const LEASE_SECONDS = 150;
 export const HEARTBEAT_MS = 30_000;
@@ -87,6 +88,7 @@ export async function runWorker(queue: JobQueue, o: WorkerOptions = {}) {
     if (!job) break;
     const outcome = await runJob(queue, job, worker, sent, { ...o, leaseSeconds, maxJobMs });
     outcomes.push(outcome);
+    if (outcome === "completed" && job.kind !== "bank_statement") await notify(job.userId, "invoice.extracted", job.documentId); // after the job is saved; never throws
     if (outcome === "rate_limited") break; // claims are paused for everyone: don't keep asking, and never re-lease this job here
   }
   return { worker, claimed: outcomes.length, outcomes };

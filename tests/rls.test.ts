@@ -182,6 +182,11 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   team_members: ["SELECT", "INSERT", "DELETE"], // team invitations
   page_topups: ["SELECT", "INSERT"], // one row per paid top-up order
   api_keys: ["SELECT", "INSERT", "UPDATE"], // hashed keys; revoke is an update
+  supplier_accounts: ["SELECT", "INSERT", "UPDATE", "DELETE"], // remembered ledgers
+  webhooks: ["SELECT", "INSERT", "UPDATE", "DELETE"], // server-only: signing secrets
+  inbound_addresses: ["SELECT", "INSERT", "UPDATE", "DELETE"], // server-only: address tokens
+  accounting_connections: ["SELECT", "INSERT", "UPDATE", "DELETE"], // server-only: encrypted OAuth tokens
+  accounting_sends: ["SELECT", "INSERT", "UPDATE", "DELETE"], // what was sent where; a failed claim is deleted
 };
 
 /** Runs SQL as service_role (bypasses RLS, but not GRANT checks). */

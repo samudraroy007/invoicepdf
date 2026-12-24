@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, SlidersHorizontal, UserRound, Users } from "lucide-react";
+import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, Mail, Send, SlidersHorizontal, UserRound, Users } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
-import { ApiKeysManager, ClientsManager, TeamManager, TemplatesManager } from "@/components/WorkspaceSettings";
+import { AccountingApps, ApiKeysManager, ClientsManager, InboundEmail, TeamManager, TemplatesManager, WebhooksManager } from "@/components/WorkspaceSettings";
+import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
 import { listApiKeys } from "@/lib/api-keys";
+import { getAddress, inboundDomain } from "@/lib/inbound";
+import { integrations } from "@/lib/integrations-db";
+import { listWebhooks } from "@/lib/webhooks";
 import { pageWorkspace, workspaceDb } from "@/lib/owner";
 import { repo } from "@/lib/repo";
 import { listMembers } from "@/lib/team";
@@ -16,7 +20,7 @@ import { MANUAL_PLAN_ID } from "@/lib/billing";
 import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -55,16 +59,22 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   const me = await account();
   const ws = await pageWorkspace();
   const sub = me ? await shownSubscription(me.id) : null;
-  const [clients, templates, members, apiKeys] = await Promise.all([
+  const providers = availableProviders();
+  const mailDomain = integrations.client ? inboundDomain() : null;
+  const [clients, templates, members, apiKeys, hooks, inbound, connections] = await Promise.all([
     ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
     ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
     ws.perks.users > 1 && !ws.member && me ? listMembers(ws.ownerId).catch(() => null) : [],
     ws.perks.api && !ws.member && me ? listApiKeys(workspaceDb.client(), ws.ownerId).catch(() => null) : [],
+    ws.perks.api && !ws.member && integrations.client ? listWebhooks(ws.ownerId).catch(() => null) : [],
+    ws.perks.integrations && mailDomain ? getAddress(ws.ownerId).catch(() => null) : null,
+    ws.perks.integrations && providers.length && !ws.member ? listConnections(ws.ownerId).catch(() => null) : [],
   ]);
   const host = (await headers()).get("host");
   const origin = host ? `${host.startsWith("localhost") ? "http" : "https"}://${host}` : "";
   const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-violet hover:underline">See plans</Link></p>;
   const end = billingDate(sub?.current_period_end ?? null);
+  const accountingResult = (await cookies()).get("accounting_result")?.value ?? null;
   const passwordUpdated = (await searchParams).password === "updated";
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -132,12 +142,32 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
           : upsell("Add as many colleagues as you like with any paid plan.")}
       </Section>
 
-      <Section icon={Code2} title="API" description="Send PDFs from your own software. API and Business plans.">
+      <Section icon={Code2} title="API and webhooks" description="Connect your own software, Zapier or Make. API and Business plans.">
         {ws.member ? <p className="text-sm text-muted">Your team owner manages API keys.</p>
           : !me ? <p className="text-sm text-muted">API keys need accounts, which aren&apos;t connected on this server.</p>
-          : ws.perks.api ? (apiKeys ? <ApiKeysManager keys={apiKeys} origin={origin} /> : <p role="alert" className="text-sm text-red">API keys couldn&apos;t be loaded. Reload to try again.</p>)
+          : ws.perks.api ? (apiKeys && hooks ? <><ApiKeysManager keys={apiKeys} origin={origin} /><WebhooksManager hooks={hooks} /></> : <p role="alert" className="text-sm text-red">API keys couldn&apos;t be loaded. Reload to try again.</p>)
           : upsell("Upload and read invoices from your own software with the API or Business plan.")}
       </Section>
+
+      {/* Shown only once the server has the service's keys (.env.example). */}
+      {mailDomain && (
+        <Section icon={Mail} title="Email invoices in" description="Forward bills instead of uploading them. Pro and Business.">
+          {ws.perks.integrations
+            ? <InboundEmail address={inbound && `${inbound.token}@${mailDomain}`} last={inbound?.last_at ? { at: inbound.last_at, result: inbound.last_result ?? "" } : null} owner={!ws.member} />
+            : upsell("Get a private address for your invoices with the Pro or Business plan.")}
+        </Section>
+      )}
+
+      {providers.length > 0 && (
+        <div id="accounting">
+          <Section icon={Send} title="Accounting apps" description="Send reviewed invoices straight into your books. Pro and Business.">
+            {ws.member ? <p className="text-sm text-muted">Your team owner manages these connections.</p>
+              : !ws.perks.integrations ? upsell("Send bills straight to your accounting software with the Pro or Business plan.")
+              : connections ? <AccountingApps result={accountingResult} apps={providers.map((id) => ({ id, name: PROVIDER_NAME[id], company: connections.find((c) => c.provider === id)?.tenant_name ?? null }))} />
+              : <p role="alert" className="text-sm text-red">Your connections couldn&apos;t be loaded. Reload to try again.</p>}
+          </Section>
+        </div>
+      )}
 
       <Section icon={FolderOpen} title="Client folders" description="Sort invoices by client. Pro and Business.">
         {ws.perks.clientFolders ? <ClientsManager clients={clients} /> : upsell("Keep each client's invoices in their own folder with the Pro or Business plan.")}

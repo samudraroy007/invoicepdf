@@ -20,9 +20,6 @@ export const BILLING_INTERVAL = "month" as const;
 export const YEARLY_MONTHS_CHARGED = 10;
 export const RECOMMENDED_PLAN: PlanId = "pro";
 
-/** Proposed monthly page allowances: initial hypotheses, not final commercial commitments. */
-export const LIMITS_ARE_PROPOSED = true;
-
 export const PLANS: Record<PlanId, { name: string; blurb: string; monthlyPages: number }> = {
   starter: { name: "Starter", blurb: "For independent bookkeepers with a few clients.", monthlyPages: 150 },
   pro: { name: "Pro", blurb: "For accountants handling invoices for many clients.", monthlyPages: 350 },
@@ -49,7 +46,7 @@ export const RETENTION_SUMMARY = `${keptFor(FREE_PERKS.retentionDays)} without a
 /** What each plan includes. Only list things the product actually does today. */
 export const FEATURES: { label: string; plans: readonly PlanId[] }[] = [
   { label: "Invoice and line-item extraction", plans: PLAN_IDS },
-  { label: "Digital and scanned PDFs (AI extraction)", plans: PLAN_IDS },
+  { label: "Digital and scanned PDFs, JPG and PNG photos (AI extraction)", plans: PLAN_IDS },
   { label: "Checks for totals, dates and duplicates", plans: PLAN_IDS },
   { label: "GSTIN, VAT number, HSN and GST rate checks", plans: PLAN_IDS },
   { label: "Review and correct before export", plans: PLAN_IDS },
@@ -58,8 +55,11 @@ export const FEATURES: { label: string; plans: readonly PlanId[] }[] = [
   { label: "Client folders", plans: ["pro", "business"] },
   { label: "Saved export templates", plans: ["pro", "business"] },
   { label: "Tally, Zoho Books, QuickBooks and Xero exports", plans: ["pro", "business"] },
+  { label: "Remembers each supplier's account or ledger", plans: ["pro", "business"] },
   { label: "Unused pages carry over one month", plans: PLAN_IDS },
   { label: "API access", plans: ["business", "api"] },
+  { label: "Webhooks for Zapier, Make and your own software", plans: ["business", "api"] },
+  // Not listed until the server has their keys: emailing invoices in, sending straight to Xero and QuickBooks.
 ];
 
 /** Monthly price in whole US dollars, by plan and tier. */

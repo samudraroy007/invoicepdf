@@ -430,6 +430,28 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       return row;
     },
 
+    async listSupplierAccounts(userId) {
+      const op = "list_supplier_accounts";
+      const u = uuid(op, userId);
+      const out = new Map<string, string>();
+      for (let after = ""; ; ) { // keyset paging, as all(), on this table's own key
+        const page = (await run<{ supplier_key: string; account: string }[]>(op, db().from("supplier_accounts").select("supplier_key,account")
+          .eq("user_id", u).gt("supplier_key", after).order("supplier_key").limit(PAGE))) ?? [];
+        if (!page.length) return out;
+        for (const r of page) out.set(r.supplier_key, r.account);
+        after = page[page.length - 1].supplier_key;
+      }
+    },
+
+    async setSupplierAccount(userId, key, account) {
+      const op = "set_supplier_account";
+      const u = uuid(op, userId);
+      const mine = (q: Q) => q.eq("user_id", u).eq("supplier_key", key);
+      if (!account) return void (await run(op, mine(db().from("supplier_accounts").delete())));
+      const updated = await run<unknown[]>(op, mine(db().from("supplier_accounts").update({ account })).select("supplier_key"));
+      if (!updated?.length) await run(op, db().from("supplier_accounts").insert({ user_id: u, supplier_key: key, account }));
+    },
+
     async listStatements(userId) {
       const op = "list_statements";
       const u = uuid(op, userId);
