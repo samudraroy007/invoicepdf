@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   const { admin, supabase } = await currentAdmin({ allowAal1: true });
   if (!admin) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
-  const { factorId, code } = await request.json().catch(() => ({}));
+  const { factorId, code } = (await request.json().catch(() => null)) ?? {};
   if (typeof factorId !== "string" || typeof code !== "string" || !/^\d{6}$/.test(code)) {
     return NextResponse.json({ error: "Enter the 6-digit code from your authenticator app" }, { status: 400 });
   }

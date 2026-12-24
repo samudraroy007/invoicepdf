@@ -93,6 +93,6 @@ A local `netlify build` from this working directory once packaged `data/db.json`
 
 Functions see only variables whose scope includes **Functions**: on Free every variable has all scopes, and `netlify.toml` variables are never visible to functions. The function bundles fix `NODE_ENV=production` at bundle time and inline nothing else; `tests/netlify-bundle.test.ts` checks this.
 
-## Known blocker (not fixed here)
+## Request size limit
 
-Netlify's synchronous functions accept about 6 MB buffered (about 4.5 MB binary) per request, but the UI and `MAX_UPLOAD_MB` allow 20 MB per file and a multi-file upload sends every file in one request. On Netlify, large uploads will fail until files go straight to Storage (for example signed upload URLs). The limit was deliberately left unchanged in this phase.
+Netlify (and Vercel) accept only a few MB per request to a function, so the app never sends a large file to one: invoice and bank statement PDFs go from the browser straight to Supabase Storage (`/api/uploads`), and the spreadsheet cleaner runs entirely in the browser. The multipart upload APIs are for the local JSON store and small files.

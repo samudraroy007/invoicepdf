@@ -1,4 +1,4 @@
-// Server-side reading of uploaded spreadsheets. Decides the format from the bytes, not the file name.
+// Reads and writes spreadsheets in the browser, so no host's request size limit applies. Decides the format from the bytes, not the file name.
 // Nothing is executed: formulas are read as their last calculated values and macros are never loaded.
 import ExcelJS from "exceljs";
 import { parseCsv, detectDelimiter } from "./csv.ts";
@@ -9,8 +9,8 @@ export const MAX_SHEETS = 20;
 export const MAX_ROWS = 50_000; // per workbook
 export const MAX_COLS = 200;
 
-const isZip = (b: Buffer) => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
-const isOle = (b: Buffer) => b.length > 8 && b.readUInt32BE(0) === 0xd0cf11e0; // legacy .xls / encrypted workbooks
+const isZip = (b: Uint8Array) => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04;
+const isOle = (b: Uint8Array) => b.length > 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // legacy .xls / encrypted workbooks
 
 /** "B3" → zero-based { row: 2, col: 1 }. */
 const ref = (a1: string) => {
@@ -38,7 +38,7 @@ function text(v: ExcelJS.CellValue, notes: Set<string>): string {
 
 export type ParseResult = { workbook: Workbook } | { error: string };
 
-export async function readSpreadsheet(buf: Buffer, fileName: string): Promise<ParseResult> {
+export async function readSpreadsheet(buf: Uint8Array, fileName: string): Promise<ParseResult> {
   if (!buf.length) return { error: "This file is empty." };
   if (buf.length > CLEANER_MAX_MB * 1024 * 1024) return { error: `Larger than the ${CLEANER_MAX_MB} MB limit.` };
   const ext = fileName.toLowerCase().split(".").pop();
@@ -49,7 +49,7 @@ export async function readSpreadsheet(buf: Buffer, fileName: string): Promise<Pa
   if (isZip(buf)) {
     if (ext === "csv") return { error: "The file is named .csv but contains a workbook. Rename it to .xlsx, or export it as CSV." };
     // Zip directory entries are stored as plain text, so a macro project is visible without unpacking it.
-    if (buf.includes("vbaProject.bin")) return { error: "Macro-enabled workbooks aren't accepted. Save a copy as a regular .xlsx (without macros) and upload that." };
+    if (new TextDecoder("latin1").decode(buf).includes("vbaProject.bin")) return { error: "Macro-enabled workbooks aren't accepted. Save a copy as a regular .xlsx (without macros) and upload that." };
     const wb = new ExcelJS.Workbook();
     try { await wb.xlsx.load(buf as unknown as ArrayBuffer); } catch { return { error: "This workbook couldn't be read. It may be damaged, or not an .xlsx file." }; }
     const worksheets = wb.worksheets.filter((w) => w.state !== "veryHidden");
@@ -94,17 +94,22 @@ export async function readSpreadsheet(buf: Buffer, fileName: string): Promise<Pa
 }
 
 /** Cleaned workbook as .xlsx: one worksheet per sheet, header styled like the invoice exports. Values only. */
-export async function buildCleanXlsx(sheets: { name: string; rows: string[][] }[]): Promise<Buffer> {
+export async function buildCleanXlsx(sheets: { name: string; rows: string[][] }[]): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook();
   wb.creator = "InvoicePDF";
-  for (const s of sheets) {
-    const ws = wb.addWorksheet(s.name.slice(0, 31) || "Sheet", { views: [{ state: "frozen", ySplit: 1 }] });
+  // Excel rejects some characters and duplicate sheet names; names can collide after the 31-character cut.
+  const used = new Set<string>();
+  for (const [at, s] of sheets.entries()) {
+    let name = s.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31).trim() || `Sheet${at + 1}`;
+    if (used.has(name.toLowerCase())) name = `${name.slice(0, 27)} (${at + 1})`;
+    used.add(name.toLowerCase());
+    const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
     s.rows.forEach((r, i) => ws.addRow(i === 0 ? r : r.map(typed)));
     ws.getRow(1).font = { bold: true };
     ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F0FD" } };
     ws.eachRow((row) => row.eachCell((c) => { if (c.value instanceof Date) c.numFmt = "yyyy-mm-dd"; }));
   }
-  return Buffer.from(await wb.xlsx.writeBuffer());
+  return new Uint8Array(await wb.xlsx.writeBuffer());
 }
 
 /** Plain numbers and ISO dates become real numbers/dates; codes like "00123" stay text so leading zeros survive. */

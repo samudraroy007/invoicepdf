@@ -437,3 +437,9 @@ test("PATCH edit re-checks duplicates on the affected copies only, never reloadi
   assert.equal((await doc.PATCH(json("PATCH", { action: "review" }), ctx(b.id))).status, 200);
   assert.deepEqual([...new Set(seen)], [b.id], "a review alone loads only its own document");
 });
+
+test("a JSON or empty body where a form or object is expected is a 4xx, never a crash", async () => {
+  for (const body of ["null", "{}", ""]) assert.equal((await docs.POST(new Request("http://t/api/documents", { method: "POST", body }))).status, 400);
+  const res = await doc.PATCH(new Request("http://t/x", { method: "PATCH", body: "null" }), { params: Promise.resolve({ id: randomUUID() }) });
+  assert.equal(res.status, 404);
+});

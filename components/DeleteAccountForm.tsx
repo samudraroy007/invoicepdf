@@ -11,7 +11,8 @@ export function DeleteAccountForm({ email }: { email: string }) {
     <form action={submit} className="rounded-xl border border-red/40 p-4">
       <div className="font-medium text-red">Delete account</div>
       <p className="mt-1 text-sm text-muted">
-        Permanently deletes your account, every uploaded PDF, all extracted data and your export history. This can&apos;t be undone.
+        Permanently deletes your account, every uploaded PDF, all extracted data and your export history.
+        A paid plan is cancelled, so you won&apos;t be charged again. This can&apos;t be undone.
         Download any exports you want to keep first.
       </p>
       <label className="mt-3 block text-sm">

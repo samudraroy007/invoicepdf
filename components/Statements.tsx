@@ -6,6 +6,8 @@ import { CloudUpload, Download, LoaderCircle, Plus, RotateCw, Trash2, X } from "
 import { money, shortDate } from "@/lib/format";
 import type { Doc, Issue } from "@/lib/schema";
 import { statementTotals, type Statement, type Transaction } from "@/lib/statement";
+import { SUPABASE_URL } from "@/lib/supabase/config";
+import { sendDirect, xhrTransport } from "@/lib/upload-direct";
 import { StatusBadge } from "./bits";
 
 async function call(url: string, method: string, body?: unknown | FormData): Promise<string | null> {
@@ -22,22 +24,32 @@ function download(format: "xlsx" | "csv", ids: string[]) {
   a.click();
 }
 
-export function StatementUpload() {
+/** directKey: the public Supabase key when PDFs go straight to Storage; unset = the multipart API. */
+export function StatementUpload({ directKey }: { directKey?: string }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function upload(files: FileList | null) {
     if (!files?.length) return;
-    const form = new FormData();
-    for (const f of files) form.append("files", f);
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/statements", { method: "POST", body: form });
-      const json = await res.json().catch(() => null);
-      const bad = (json?.results ?? []).filter((r: { error?: string }) => r.error).map((r: { fileName: string; error: string }) => `${r.fileName}: ${r.error}`);
-      setError(json?.error ?? (bad.length ? bad.join(" · ") : null));
+      let results: { fileName?: string; error?: string }[];
+      if (directKey) {
+        const list = [...files];
+        const finish = (intentId: string) => fetch("/api/statements", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intentId }) });
+        const got = await sendDirect(list, { url: SUPABASE_URL, key: directKey }, () => {}, { current: null }, { current: false }, xhrTransport, finish);
+        results = got.map((r, i) => ({ ...r, fileName: list[i].name }));
+      } else {
+        const form = new FormData();
+        for (const f of files) form.append("files", f);
+        const json = await (await fetch("/api/statements", { method: "POST", body: form })).json().catch(() => null);
+        if (json?.error) setError(json.error);
+        results = json?.results ?? [];
+      }
+      const bad = results.filter((r) => r.error).map((r) => `${r.fileName}: ${r.error}`);
+      if (bad.length) setError(bad.join(" · "));
     } catch {
       setError("Couldn't reach the server. Check your connection and try again.");
     }

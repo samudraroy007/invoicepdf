@@ -6,16 +6,20 @@ import { createHmac, randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import * as cancel from "../app/api/billing/cancel/route.ts";
+import * as change from "../app/api/billing/change/route.ts";
 import * as subscribe from "../app/api/billing/subscribe/route.ts";
+import * as topup from "../app/api/billing/topup/route.ts";
 import * as webhook from "../app/api/webhooks/razorpay/route.ts";
 import { cancelSubscription, handleWebhook, pageAllowance, planPageLimit, verifySignature, type SubscriptionRow } from "../lib/billing.ts";
 import { createJobQueue } from "../lib/queue.ts";
 import { FREE_MONTHLY_PAGES, PLANS, regionalPricing } from "../lib/pricing.ts";
 import { resolveDisplayPricing } from "../lib/region.ts";
-import { billingDb } from "../lib/razorpay.ts";
+import { deleteAccount } from "../lib/account.ts";
+import { billingDb, shownSubscription } from "../lib/razorpay.ts";
 import plans from "../lib/razorpay-plans.json" with { type: "json" };
 import { migrate } from "./pglite.ts";
 import { pgrest } from "./postgrest.ts";
+import { mockStorage } from "./storage-mock.ts";
 import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
 
 const SECRET = "whsec_test";
@@ -278,6 +282,18 @@ test("top-ups: a paid order adds its pages once, in the month it was paid; other
   assert.equal((await pageAllowance(client, USER_A, nextMonth)).topups, 0, "top-ups end with their month");
 });
 
+test("top-up: amount, currency and pages come from the server; the browser's are ignored", async () => {
+  const calls = fakeRazorpay();
+  await created();
+  await db.query("update public.subscriptions set status = 'active', current_period_end = now() + interval '10 days'");
+  const buy = (body: unknown) => onNetlify("US", () => topup.POST(new Request("http://t/api/billing/topup", { method: "POST", body: JSON.stringify(body), headers: { "x-vercel-ip-country": "PK" } })));
+  assert.equal((await buy({ packs: 2, amount: 1, currency: "INR", country: "PK", pages: 99999 })).status, 200);
+  assert.deepEqual([calls[0].body.amount, calls[0].body.currency], [5000, "USD"]); // 2 x $25, in cents
+  assert.equal((calls[0].body.notes as { pages: number }).pages, 200);
+  for (const packs of [0, -1, 0.5, 11, "1"]) assert.equal((await buy({ packs })).status, 400);
+  assert.equal(calls.length, 1);
+});
+
 test("carry-over: last month's unused plan pages are added once; a plan bought this month carries nothing", async () => {
   await created();
   await db.query("update public.subscriptions set status = 'active', current_period_end = now() + interval '60 days', created_at = now() - interval '70 days'");
@@ -310,4 +326,54 @@ test("API keys: only the hash is stored; a live key finds its owner; a revoked o
   await revokeApiKey(client(), USER_A, row.id);
   assert.equal(await apiKeyOwner(client(), key), null);
   assert.deepEqual(await listApiKeys(client(), USER_A), []);
+});
+
+/** Runs fn with the Supabase store selected, where billing exists. */
+async function onSupabase(fn: () => Promise<void>) {
+  process.env.DATA_STORE = "supabase";
+  try {
+    await fn();
+  } finally {
+    delete process.env.DATA_STORE;
+  }
+}
+
+test("deleting an account cancels its plan at Razorpay first; if Razorpay refuses, nothing is deleted", async () => {
+  await created();
+  await db.query("update public.subscriptions set status = 'active'");
+  const deleted: string[] = [];
+  const admin = Object.assign(client(), { storage: mockStorage().client.storage, auth: { admin: { deleteUser: async (id: string) => (deleted.push(id), { error: null }) } } });
+  await onSupabase(async () => {
+    globalThis.fetch = (async () => Response.json({ error: { description: "down" } }, { status: 500 })) as typeof fetch;
+    await assert.rejects(deleteAccount(USER_A, admin));
+    assert.deepEqual(deleted, []);
+    const calls = fakeRazorpay();
+    await deleteAccount(USER_A, admin);
+    assert.deepEqual(calls.map((c) => c.url), ["https://api.razorpay.com/v1/subscriptions/sub_A/cancel"]);
+    assert.deepEqual(deleted, [USER_A]);
+  });
+});
+
+test("a failed plan stops being shown once a newer plan was used and ended", async () => {
+  await onSupabase(async () => {
+    await created();
+    await db.query("update public.subscriptions set status = 'halted', created_at = now() - interval '9 days'");
+    assert.equal((await shownSubscription(USER_A))?.status, "halted");
+    await created(USER_A, "sub_B");
+    assert.equal((await shownSubscription(USER_A))?.status, "halted", "an unpaid checkout hides nothing");
+    await db.query("update public.subscriptions set status = 'active' where provider_subscription_id = 'sub_B'");
+    assert.equal((await shownSubscription(USER_A))?.provider_subscription_id, "sub_B");
+    await db.query("update public.subscriptions set status = 'cancelled' where provider_subscription_id = 'sub_B'");
+    assert.equal(await shownSubscription(USER_A), null);
+  });
+});
+
+test("change: a new billing period resets the charges left; the same period leaves them alone", async () => {
+  await created(USER_A, "sub_A", testPlans["starter-t1-usd-year"]);
+  await db.query("update public.subscriptions set status = 'active', plan = 'starter'");
+  const calls = fakeRazorpay();
+  const to = async (interval: string) => assert.equal((await change.POST(new Request("http://t/api/billing/change", { method: "POST", body: JSON.stringify({ plan: "business", interval }) }))).status, 200);
+  await to("month");
+  await to("year");
+  assert.deepEqual(calls.map((c) => c.body.remaining_count), [120, undefined]);
 });

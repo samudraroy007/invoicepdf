@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "Refund and cancellation policy" };
+export const metadata: Metadata = { title: "Refund and cancellation policy", description: "Cancel anytime. Payments are non-refundable." };
 
 export default function RefundPage() {
   const { name, supportEmail: email } = BRAND;
@@ -21,10 +21,22 @@ export default function RefundPage() {
         <p>An upgrade starts straight away, and you pay only the difference for the rest of the current period. A downgrade, or a switch between monthly and yearly billing, starts at your next renewal.</p>
       </section>
 
-      <section><h2>Refunds</h2>
-        {/* PLACEHOLDER: replace this paragraph with your refund terms before going live. */}
-        <p><strong>[PLACEHOLDER: refund terms to be written by the business owner, for example whether a new subscription can be refunded within a set number of days, how partial periods are treated, and how long a refund takes to reach the customer.]</strong></p>
-        <p>To ask for a refund, email <a href={`mailto:${email}`}>{email}</a> from your account&apos;s email address with the date of the payment. Approved refunds are returned to the original payment method through Razorpay.</p>
+      <section><h2>No refunds</h2>
+        <p><strong>All payments are final and non-refundable.</strong> This covers monthly and yearly plans, add-ons and page top-ups, including:</p>
+        <ul>
+          <li>the rest of a period after you cancel or delete your account;</li>
+          <li>pages or features you did not use;</li>
+          <li>a renewal you did not cancel before it was charged.</li>
+        </ul>
+        <p>Every account has a free allowance, so you can try {name} with your own documents before you pay.</p>
+      </section>
+
+      <section><h2>The only exceptions</h2>
+        <ul>
+          <li>You were charged twice, or charged after cancelling.</li>
+          <li>The law where you live gives you a right to a refund that cannot be waived.</li>
+        </ul>
+        <p>In these cases, email <a href={`mailto:${email}`}>{email}</a> from your account&apos;s email address with the date of the payment. The money goes back to the original payment method through Razorpay.</p>
       </section>
 
       <section><h2>Failed payments</h2>

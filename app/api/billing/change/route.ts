@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findSubscription, priceKeyOf, providerPlanId, type Interval } from "@/lib/billing";
+import { findSubscription, priceKeyOf, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, type PlanId } from "@/lib/pricing";
 import { billingDb, razorpay, RazorpayError, razorpayKeyId } from "@/lib/razorpay";
@@ -40,6 +40,8 @@ export async function POST(req: Request) {
     const upgrade = PLAN_IDS.indexOf(plan) > PLAN_IDS.indexOf(current.plan) || (plan === current.plan && bank && !current.bank);
     await razorpay("PATCH", `/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`, {
       plan_id: planId, schedule_change_at: upgrade ? "now" : "cycle_end", customer_notify: true,
+      // Charges left are counted in billing periods: 10 yearly ones must not become 10 months.
+      ...(interval !== current.interval && { remaining_count: TOTAL_COUNT[interval] }),
     });
     return NextResponse.json({ scheduled: !upgrade });
   } catch (e) {

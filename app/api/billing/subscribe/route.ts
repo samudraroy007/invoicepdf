@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { APP_TAG, findSubscription, LIVE_STATUSES, providerPlanId, type Interval } from "@/lib/billing";
+import { APP_TAG, findSubscription, LIVE_STATUSES, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, PLANS, type PlanId } from "@/lib/pricing";
 import { billingDb, razorpay, razorpayKeyId } from "@/lib/razorpay";
@@ -9,8 +9,6 @@ import { authConfigured } from "@/lib/supabase/config";
 import { currentUser } from "@/lib/supabase/server";
 
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
-// Razorpay charges a subscription for at most 10 years.
-const TOTAL_COUNT: Record<Interval, number> = { month: 120, year: 10 };
 
 /**
  * POST { plan, interval, bank? } -> { subscriptionId, keyId } for Razorpay Checkout. Every other field is ignored: the country,

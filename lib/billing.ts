@@ -16,6 +16,8 @@ type Mode = keyof typeof plans;
 export const LIVE_STATUSES = ["authenticated", "active", "pending"] as const;
 /** Statuses shown as the current plan on the billing page. */
 export const SHOWN_STATUSES = [...LIVE_STATUSES, "halted", "paused"] as const;
+/** Razorpay charges a subscription for at most 10 years. */
+export const TOTAL_COUNT: Record<Interval, number> = { month: 120, year: 10 };
 /** provider_plan_id of a plan an admin gave by hand (admin hub): no Razorpay subscription behind it, ends at current_period_end. */
 export const MANUAL_PLAN_ID = "admin";
 const STATUSES = new Set(["created", "authenticated", "active", "pending", "halted", "cancelled", "completed", "expired", "paused"]);
@@ -122,6 +124,12 @@ export async function cancelSubscription(client: () => SupabaseClient, sub: Subs
   if (sub.provider_plan_id !== MANUAL_PLAN_ID) await call(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: sub.status === "active" });
   const up = await client().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id);
   if (up.error) throw toRepoError("cancel_subscription", up.error);
+}
+
+/** Before an account is deleted: makes sure Razorpay never charges it again. Throws if Razorpay or the database fails. */
+export async function cancelAllSubscriptions(client: () => SupabaseClient, userId: string, call: (path: string, body: unknown) => Promise<unknown>) {
+  const subs = await rows<SubscriptionRow>("cancel_all", client().from("subscriptions").select("*").eq("user_id", userId).in("status", [...SHOWN_STATUSES]));
+  for (const sub of subs) await cancelSubscription(client, sub, call);
 }
 
 type OrderEntity = { id?: string; amount?: number; amount_paid?: number; currency?: string; notes?: Record<string, unknown> | unknown[] };

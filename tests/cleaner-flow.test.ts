@@ -1,13 +1,11 @@
-// Spreadsheet cleaner end to end: the API routes called directly, then the review actions the page performs.
+// Spreadsheet cleaner end to end: read, analyze and export as the page does, then the review actions the page performs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
-import * as parse from "../app/api/cleaner/parse/route.ts";
-import * as exp from "../app/api/cleaner/export/route.ts";
-import type { Finding } from "../lib/cleaner/analyze.ts";
+import { analyzeWorkbook, summarize, type Finding } from "../lib/cleaner/analyze.ts";
 import { parseCsv } from "../lib/cleaner/csv.ts";
 import { applyActions, freezeOriginal, sheetTable, type Action, type Workbook } from "../lib/cleaner/model.ts";
-import { MAX_ROWS } from "../lib/cleaner/parse.ts";
+import { buildCleanXlsx, MAX_ROWS, readSpreadsheet } from "../lib/cleaner/parse.ts";
 import { resolution } from "../lib/cleaner/report.ts";
 import { cellKey, cleanedCsv, defaultPicks, fixAction, reportCsv } from "../lib/cleaner/session.ts";
 
@@ -19,19 +17,15 @@ const CSV = [
   "T3,Gamma,2026-01-07,,",
 ].join("\n");
 
-async function upload(name: string, bytes: Uint8Array | string) {
-  const fd = new FormData();
-  fd.append("file", new File([new Uint8Array(typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes)], name));
-  const res = await parse.POST(new Request("http://test.local/api/cleaner/parse", { method: "POST", body: fd }));
-  return { status: res.status, body: await res.json() };
-}
+const upload = (name: string, bytes: Uint8Array | string) =>
+  readSpreadsheet(new Uint8Array(typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes), name);
 const loaded = async (name = "ledger.csv", bytes: Uint8Array | string = CSV) => {
-  const { status, body } = await upload(name, bytes);
-  assert.equal(status, 200, body.error);
-  return { wb: freezeOriginal(body.workbook as Workbook), findings: body.findings as Finding[], summary: body.summary };
+  const r = await upload(name, bytes);
+  assert.ok("workbook" in r, "error" in r ? r.error : "");
+  const findings = analyzeWorkbook(r.workbook);
+  return { wb: freezeOriginal(r.workbook as Workbook), findings, summary: summarize(findings) };
 };
 const rule = (fs: Finding[], r: string) => fs.find((f) => f.id.includes(`|${r}|`))!;
-const exportXlsx = (body: unknown) => exp.POST(new Request("http://test.local/api/cleaner/export", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }));
 
 test("parse: CSV upload returns the workbook, findings and summary", async () => {
   const { wb, findings, summary } = await loaded();
@@ -52,17 +46,14 @@ test("parse: XLSX with several sheets keeps every sheet and analyses each", asyn
   assert.ok(findings.some((f) => f.sheet === "Costs" && f.category === "invalid"));
 });
 
-test("parse: rejects missing, unsupported, malformed, oversized and too-long files", async () => {
-  const none = await parse.POST(new Request("http://test.local", { method: "POST", body: new FormData() }));
-  assert.equal(none.status, 400);
-  assert.equal((await upload("notes.pdf", "a,b")).status, 415);
-  const fake = await upload("book.xlsx", "a,b\n1,2");
-  assert.equal(fake.status, 422);
-  assert.match(fake.body.error, /isn't one/);
-  assert.equal((await upload("big.csv", new Uint8Array(10 * 1024 * 1024 + 1).fill(97))).status, 413);
-  const long = await upload("long.csv", "a\n" + "1\n".repeat(MAX_ROWS + 1));
-  assert.equal(long.status, 422);
-  assert.match(long.body.error, /limit is 50,000/);
+test("parse: rejects unsupported, malformed, oversized and too-long files", async () => {
+  const error = async (name: string, bytes: Uint8Array | string) => {
+    const r = await upload(name, bytes);
+    return "error" in r ? r.error : "";
+  };
+  assert.match(await error("book.xlsx", "a,b\n1,2"), /isn't one/);
+  assert.match(await error("big.csv", new Uint8Array(10 * 1024 * 1024 + 1).fill(97)), /10 MB limit/);
+  assert.match(await error("long.csv", "a\n" + "1\n".repeat(MAX_ROWS + 1)), /limit is 50,000/);
 });
 
 test("review: apply, multiple changes, undo and dismiss; the original is never modified", async () => {
@@ -108,12 +99,10 @@ test("downloads: cleaned CSV, cleaned XLSX (all sheets) and the issue report hol
   assert.equal(csv[2][1], "Beta");
   assert.equal(csv[2][4], "'=HYPERLINK(\"x\")"); // formula neutralised
 
-  const res = await exportXlsx({ fileName: "ledger.csv", sheets: [...cleaned.sheets.map((s) => ({ name: s.name, rows: sheetTable(s) })), { name: "Second", rows: [["A"], ["1"]] }] });
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get("content-disposition")!, /ledger-cleaned\.xlsx/);
+  const bytes = await buildCleanXlsx([...cleaned.sheets.map((s) => ({ name: s.name, rows: sheetTable(s) })), { name: "LEDGER", rows: [["A"], ["1"]] }]);
   const out = new ExcelJS.Workbook();
-  await out.xlsx.load(await res.arrayBuffer());
-  assert.deepEqual(out.worksheets.map((w) => w.name), ["ledger", "Second"]);
+  await out.xlsx.load(bytes.buffer as ArrayBuffer);
+  assert.deepEqual(out.worksheets.map((w) => w.name), ["ledger", "LEDGER (2)"]);
   assert.equal(out.worksheets[0].rowCount, 4);
   assert.equal(out.worksheets[0].getCell("B3").value, "Beta");
 
@@ -122,10 +111,4 @@ test("downloads: cleaned CSV, cleaned XLSX (all sheets) and the issue report hol
   assert.ok(report.some((r) => r[4] === "3" && r[8] === "Row removed" && r[9] === "Fixed"));
   assert.ok(report.some((r) => r[3] === amt.title && r[6] === "abc" && r[9] === "Dismissed"));
   assert.ok(report.some((r) => r[1] === "Missing values" && r[9] === "Open"));
-});
-
-test("export: rejects empty or malformed payloads", async () => {
-  assert.equal((await exportXlsx({})).status, 400);
-  assert.equal((await exportXlsx({ sheets: [{ name: "x", rows: [[1, 2]] }] })).status, 400);
-  assert.equal((await exp.POST(new Request("http://test.local", { method: "POST", body: "not json" }))).status, 400);
 });

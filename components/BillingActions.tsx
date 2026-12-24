@@ -40,7 +40,7 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
     setState("busy");
     try {
       if (change) {
-        if (!confirm(`Switch to ${PLANS[plan].name} (${chosenInterval() === "year" ? "yearly" : "monthly"})? An upgrade starts now and charges the difference; a downgrade starts at your next renewal.`)) return setState("idle");
+        if (!confirm(`Switch to ${PLANS[plan].name} (${chosenInterval() === "year" ? "yearly" : "monthly"})? An upgrade starts now and charges the difference; a downgrade, or only a new billing period, starts at your next renewal.`)) return setState("idle");
         const r = await post("/api/billing/change", { plan, interval: chosenInterval() });
         setMsg(r.scheduled ? "Done. Your new plan starts at your next renewal." : "Done. Your new plan will show here in a moment.");
         setState("done");

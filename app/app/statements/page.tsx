@@ -6,7 +6,9 @@ import { AutoRefresh } from "@/components/bits";
 import { StatementUpload, StatementsTable } from "@/components/Statements";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { pageWorkspace } from "@/lib/owner";
+import { direct } from "@/lib/direct-upload";
 import { repo } from "@/lib/repo";
+import { SUPABASE_KEY } from "@/lib/supabase/config";
 
 export const metadata: Metadata = { title: "Bank statements" };
 
@@ -17,7 +19,7 @@ export default async function StatementsPage() {
     <div className="space-y-5">
       <AutoRefresh active={docs.some((d) => d.status === "queued" || d.status === "processing")} state={statusKey(docs)} />
       <PageHeader title="Bank statements" description="Turn bank statement PDFs into Excel, with every running balance checked." />
-      {ws.bank ? <StatementUpload /> : (
+      {ws.bank ? <StatementUpload directKey={direct.client && SUPABASE_KEY ? SUPABASE_KEY : undefined} /> : (
         <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
           <Landmark className="size-5 text-violet" aria-hidden />
           <p className="min-w-0 flex-1 text-muted">Bank statements are an add-on to any paid plan.{ws.member ? " Ask your team owner to add it." : ""}</p>

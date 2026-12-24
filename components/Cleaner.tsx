@@ -8,6 +8,7 @@ import { applyActions, freezeOriginal, sheetTable, type Action, type Row, type W
 import { categoryLabel, resolution, severityLabel, type Resolution } from "@/lib/cleaner/report";
 import { cellKey, cleanedCsv, defaultPicks, fixAction, outName, reportCsv, type Picks } from "@/lib/cleaner/session";
 import { fileSize } from "@/lib/format";
+import { sanitizeFileName } from "@/lib/upload";
 
 type Limits = { maxMb: number; maxRows: number; maxCols: number; maxSheets: number };
 type Summary = { total: number; errors: number; warnings: number; info: number; duplicateRows: number; byCategory: Record<Category, number> };
@@ -79,15 +80,16 @@ function Upload({ limits, onLoaded }: { limits: Limits; onLoaded: (d: Loaded) =>
     if (file.size > limits.maxMb * 1024 * 1024) return setError(`"${file.name}" is ${fileSize(file.size)}. The limit is ${limits.maxMb} MB.`);
     setError(null);
     setBusy({ name: file.name, size: file.size });
-    const form = new FormData();
-    form.append("file", file);
     try {
-      const res = await fetch("/api/cleaner/parse", { method: "POST", body: form });
-      const body = await res.json().catch(() => null);
-      if (res.ok && body?.workbook) onLoaded(body);
-      else setError(body?.error ?? "The server couldn't read this file. Try again.");
+      // Read here, not on the server: the file never leaves this computer. Loaded on demand, as ExcelJS is large.
+      // shortcut: parses on the main thread, so a very large file freezes the page for a few seconds; use a worker if users notice.
+      const [{ readSpreadsheet }, { analyzeWorkbook, summarize }] = await Promise.all([import("@/lib/cleaner/parse"), import("@/lib/cleaner/analyze")]);
+      const result = await readSpreadsheet(new Uint8Array(await file.arrayBuffer()), sanitizeFileName(file.name));
+      if ("error" in result) return setError(result.error);
+      const findings = analyzeWorkbook(result.workbook);
+      onLoaded({ workbook: result.workbook, findings, summary: summarize(findings) });
     } catch {
-      setError("Upload failed. Check your connection, then try again.");
+      setError("This file couldn't be read. Try again.");
     } finally {
       setBusy(null);
     }
@@ -462,15 +464,13 @@ function Downloads({ original, cleaned, sheet, findings, actions, dismissed }: {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/cleaner/export", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileName: original.fileName, sheets: cleaned.sheets.map((s) => ({ name: s.name, rows: sheetTable(s) })) }),
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Export failed.");
-      save(await res.blob(), outName(original.fileName, "cleaned", "xlsx"));
+      const { buildCleanXlsx } = await import("@/lib/cleaner/parse");
+      const bytes = await buildCleanXlsx(cleaned.sheets.map((s) => ({ name: s.name, rows: sheetTable(s) })));
+      save(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), outName(original.fileName, "cleaned", "xlsx"));
       setMsg({ ok: true, text: "Cleaned Excel file downloaded." });
     } catch (e) {
-      setMsg({ ok: false, text: `${(e as Error).message === "Failed to fetch" ? "Couldn't reach the server." : (e as Error).message} Try again.` });
+      console.error(e);
+      setMsg({ ok: false, text: "Export failed. Try again." });
     } finally {
       setBusy(false);
     }

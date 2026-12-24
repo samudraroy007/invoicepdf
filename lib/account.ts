@@ -1,6 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cancelAllSubscriptions } from "./billing.ts";
 import { files } from "./files.ts";
+import { razorpay } from "./razorpay.ts";
 import { repo } from "./repo/index.ts";
 import { RepoError } from "./repo/errors.ts";
 import { supabaseAdmin } from "./supabase/admin.ts";
@@ -26,12 +28,14 @@ export async function removeUserObjects(client: SupabaseClient, userId: string) 
 }
 
 /**
- * Permanently deletes the account and everything it owns. Files go first, so a failure leaves the account in place to
+ * Permanently deletes the account and everything it owns. A paid plan is cancelled at Razorpay before anything is removed,
+ * so a deleted account is never charged; if that fails, nothing is deleted. Files go next, so a failure leaves the account in place to
  * retry rather than an orphaned PDF nobody can delete; deleting the auth user then cascades every owned row
  * (profile, documents, invoices, jobs, exports, usage). Billing events keep a null user, for tax records.
  */
 export async function deleteAccount(userId: string, admin: SupabaseClient = supabaseAdmin()) {
   if (!UUID.test(userId)) throw new RepoError("validation", "account.delete");
+  if (process.env.DATA_STORE === "supabase") await cancelAllSubscriptions(() => admin, userId, (path, body) => razorpay("POST", path, body));
   const removed = await repo.deleteDocuments(userId, (await repo.listDocuments(userId)).map((d) => d.id));
   await Promise.all(removed.map((id) => files.remove(userId, id)));
   if (process.env.DATA_STORE === "supabase") await removeUserObjects(admin, userId);

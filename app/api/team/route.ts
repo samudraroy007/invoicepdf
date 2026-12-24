@@ -11,7 +11,7 @@ async function owner() {
   const ws = await workspace();
   if (!ws || ws.ownerId === "local") return { error: unauthorized() };
   if (ws.member) return { error: NextResponse.json({ error: "Only the team owner can manage members." }, { status: 403 }) };
-  if (ws.perks.users < 2) return { error: upgradeRequired("Team members", "a paid") };
+  if (ws.perks.users < 2) return { error: upgradeRequired("Adding team members", "Starter, Pro, Business or API") };
   return { ws };
 }
 

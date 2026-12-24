@@ -32,7 +32,7 @@ const FEATURES = [
   { icon: ListChecks, title: "Line-item extraction", text: "Description, SKU, quantity, unit, unit price, tax and line total for each row, with its source page." },
   { icon: AlertTriangle, title: "Validation and error flags", text: "Arithmetic checks, missing required fields, invalid dates and possible duplicate invoices are flagged, never silently changed." },
   { icon: FileSpreadsheet, title: "Excel and CSV exports", text: "Typed cells for dates and amounts in Excel. A formula-safe CSV for your accounting software." },
-  { icon: History, title: "Processing history", text: "Every document and export is kept, so you can re-download, correct or reprocess later." },
+  { icon: History, title: "Processing history", text: "Re-download, correct or reprocess any document while it is stored. How long it is kept depends on your plan." },
 ];
 
 const AUDIENCES = [

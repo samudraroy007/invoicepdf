@@ -12,7 +12,7 @@ export const pages = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "p
 
 /** Shown next to every set of plan cards. */
 export function CancelAnytime() {
-  return <p className="text-center text-sm font-medium">Cancel anytime in one click. Plans renew automatically until you cancel.</p>;
+  return <p className="text-center text-sm font-medium">Cancel anytime in one click. Plans renew automatically until you cancel. <Link href="/refund" className="underline">Payments are non-refundable</Link>.</p>;
 }
 
 /** Subtle, read-only note saying which region's prices are shown. There is intentionally no way to change it. */

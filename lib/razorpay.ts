@@ -1,6 +1,6 @@
 // Server-side Razorpay API calls (a few lines of fetch instead of the SDK). Keys are server-only env vars.
 import "server-only";
-import { findSubscription, pageAllowance, SHOWN_STATUSES } from "./billing.ts";
+import { findSubscription, LIVE_STATUSES, pageAllowance, SHOWN_STATUSES } from "./billing.ts";
 import { defaultStore } from "./env.ts";
 import { LOCAL_OWNER } from "./owner.ts";
 import { FREE_MONTHLY_PAGES } from "./pricing.ts";
@@ -14,7 +14,11 @@ export const billingDb = { client: supabaseAdmin };
 /** The plan to show on the billing and settings pages, or null (no plan, or the local store has no billing). */
 export async function shownSubscription(userId: string) {
   if (userId === LOCAL_OWNER || (process.env.DATA_STORE || defaultStore()) !== "supabase") return null;
-  return findSubscription(billingDb.client, userId, SHOWN_STATUSES);
+  const live = await findSubscription(billingDb.client, userId, LIVE_STATUSES);
+  if (live) return live;
+  // A failed plan is shown only while it is the latest one: not after a newer plan was used and ended.
+  const last = await findSubscription(billingDb.client, userId, [...SHOWN_STATUSES, "cancelled", "completed"]);
+  return last && (SHOWN_STATUSES as readonly string[]).includes(last.status) ? last : null;
 }
 
 /** This month's pages: the plan's (or free) allowance, carried-over pages and top-ups. */

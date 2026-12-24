@@ -119,6 +119,17 @@ export default async function BillingPage() {
           action={(id) => {
             const change = planChange(canSubscribe ? null : current, id);
             const primary = change === "upgrade" || (change === "choose" && id === "pro");
+            if (change === "current" && canChange && priced) {
+              // Same card, other billing period: the Monthly | Yearly toggle (CSS only) decides which button shows.
+              const own = <button type="button" disabled className="btn w-full justify-center">Current plan</button>;
+              const other = <PlanButton plan={id} label={`Switch to ${interval === "year" ? "monthly" : "yearly"}`} primary={false} change />;
+              return (
+                <>
+                  <div className="group-has-[[value=yearly]:checked]:hidden">{interval === "year" ? other : own}</div>
+                  <div className="hidden group-has-[[value=yearly]:checked]:block">{interval === "year" ? own : other}</div>
+                </>
+              );
+            }
             if (change === "current" || (!canSubscribe && !canChange))
               return <button type="button" disabled className="btn w-full justify-center">{change === "current" ? "Current plan" : `${ACTION_LABEL[change]} ${PLANS[id].name}`}</button>;
             return <PlanButton plan={id} label={`${ACTION_LABEL[change]} ${PLANS[id].name}`} primary={primary} change={!canSubscribe} />;

@@ -10,6 +10,12 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261128000000_durable_extraction_jobs',        to_regclass('public.provider_cooldowns') is not null),
   ('20261201000000_direct_uploads',                 to_regclass('public.upload_intents') is not null),
   ('20261202000000_upload_content_hash',            exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'upload_intents' and column_name = 'content_sha256')),
-  ('20261205000000_document_retention',             exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'expires_at' and is_nullable = 'NO'))
+  ('20261205000000_document_retention',             exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'expires_at' and is_nullable = 'NO')),
+  ('20261206000000_billing_service_role',             has_table_privilege('service_role', 'public.subscriptions', 'insert')),
+  ('20261207000000_admin_hub',                        to_regclass('public.admin_users') is not null),
+  ('20261208000000_blocked_emails',                   to_regclass('public.blocked_emails') is not null),
+  ('20261209000000_plan_features',                    to_regclass('public.clients') is not null),
+  ('20261210000000_bank_statements',                  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'statement')),
+  ('20261211000000_topups_api_keys',                  to_regclass('public.api_keys') is not null)
 ) as m(migration, applied)
 order by migration;

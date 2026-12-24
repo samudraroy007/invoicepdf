@@ -28,7 +28,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (!owner) return unauthorized();
   const { id } = await params;
   if (!isId(id)) return notFound();
-  const body = await req.json().catch(() => ({}));
+  const body = (await req.json().catch(() => null)) ?? {};
 
   if (body.action === "reprocess" || body.action === "continue") {
     const at = new Date().toISOString();

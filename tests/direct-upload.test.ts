@@ -9,6 +9,7 @@ import { before, beforeEach, test, type TestContext } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PGlite } from "@electric-sql/pglite";
 import * as intentRoute from "../app/api/uploads/route.ts";
+import * as statementsRoute from "../app/api/statements/route.ts";
 import * as finalizeRoute from "../app/api/uploads/[id]/finalize/route.ts";
 import dispatch, { deps as dispatchDeps } from "../netlify/dispatch.ts";
 import { direct } from "../lib/direct-upload.ts";
@@ -16,6 +17,8 @@ import { createSupabaseFiles, files } from "../lib/files.ts";
 import { createJobQueue, jobs } from "../lib/jobs.ts";
 import { repo } from "../lib/repo/index.ts";
 import { createSupabaseRepo } from "../lib/repo/supabase.ts";
+import { workspaceDb } from "../lib/owner.ts";
+import plans from "../lib/razorpay-plans.json" with { type: "json" };
 import { sendDirect, type Transport } from "../lib/upload-direct.ts";
 import { maxPendingUploads, runUploadCleanup } from "../lib/uploads.ts";
 import { asService, asUser, migrate } from "./pglite.ts";
@@ -734,4 +737,23 @@ test("cleanup: the scheduled dispatcher runs it and a cleanup failure never fail
   assert.equal(cleanup.mock.callCount(), 1);
   t.mock.method(dispatchDeps, "cleanup", async () => { throw new Error("boom"); });
   assert.equal((await dispatch()).status, 200);
+});
+
+test("statement upload: the PDF goes through Storage, becomes a statement, and the temporary copy is removed", async (t) => {
+  await db.query("insert into public.subscriptions (user_id, provider_subscription_id, provider_plan_id, plan, status, monthly_page_limit, current_period_end) values ($1, 'sub_bank', $2, 'pro', 'active', 350, now() + interval '9 days')", [USER_A, plans.test["pro-bank-t1-usd-month"]]);
+  workspaceDb.client = sb;
+  process.env.DATA_STORE = "supabase"; // billing, where the add-on lives, exists only there
+  t.after(() => delete process.env.DATA_STORE);
+  const { intentId } = await intent();
+  await put(intentId, SAMPLE);
+  const send = () => statementsRoute.POST(new Request("http://test.local/api/statements", { method: "POST", body: JSON.stringify({ intentId }), headers: { "Content-Type": "application/json" } }));
+  const res = await send();
+  assert.equal(res.status, 201, JSON.stringify(await res.clone().json()));
+  const { id } = await res.json();
+  assert.deepEqual((await db.query("select kind from public.documents")).rows, [{ kind: "bank_statement" }]);
+  assert.deepEqual([...m.objects.keys()], [`${USER_A}/${id}.pdf`]);
+  assert.equal((await row(intentId)).state, "rejected");
+  assert.equal((await send()).status, 409, "a repeat makes no second statement");
+  await db.exec("delete from public.subscriptions");
+  assert.equal((await send()).status, 403, "no add-on, no statement");
 });

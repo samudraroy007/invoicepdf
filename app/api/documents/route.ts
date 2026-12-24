@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   const ws = await workspace();
   if (!ws) return unauthorized();
   const owner = ws.ownerId;
-  const files = (await req.formData()).getAll("files").filter((f): f is File => f instanceof File);
+  const files = ((await req.formData().catch(() => null))?.getAll("files") ?? []).filter((f): f is File => f instanceof File);
   if (!files.length) return NextResponse.json({ error: "No files uploaded" }, { status: 400 });
   if (files.length > MAX_FILES) return NextResponse.json({ error: `Upload at most ${MAX_FILES} files at once` }, { status: 400 });
 

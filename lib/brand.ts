@@ -10,6 +10,6 @@ export const BRAND = {
     entity: "[Legal entity name]",
     address: "[Registered business address]",
     jurisdiction: "[Country or state of the governing law]",
-    updated: "December 5, 2026",
+    updated: "December 24, 2026",
   },
 } as const;

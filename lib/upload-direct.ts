@@ -44,7 +44,7 @@ function storageFailure(error: { status?: number; statusCode?: string }): Result
  * One file at a time. Never throws: each file gets a result in order, the same shape POST /api/documents returns, so a
  * failure or cancel affects only the files not finished yet.
  */
-export async function sendDirect(files: File[], storage: { url: string; key: string }, onProgress: (pct: number) => void, ref: Abortable, cancelled: { current: boolean }, transport: Transport = xhrTransport): Promise<Result[]> {
+export async function sendDirect(files: File[], storage: { url: string; key: string }, onProgress: (pct: number) => void, ref: Abortable, cancelled: { current: boolean }, transport: Transport = xhrTransport, finish = (intentId: string) => fetch(`/api/uploads/${intentId}/finalize`, { method: "POST" })): Promise<Result[]> {
   let part: (pct: number) => void = () => {};
   const bucket = createClient(storage.url, storage.key, {
     accessToken: async () => null, // no session or auth client: the signed token is the only authority needed
@@ -77,7 +77,7 @@ export async function sendDirect(files: File[], storage: { url: string; key: str
           }
         }
         part(100);
-        const fin = await fetch(`/api/uploads/${intent!.intentId}/finalize`, { method: "POST" });
+        const fin = await finish(intent!.intentId!);
         const body = await json<Result>(fin);
         if (fin.ok && body?.id) return body;
         return { error: (fin.status >= 500 ? undefined : body?.error) ?? "The file couldn't be saved. Try again.", retry: body?.retry === true || fin.status >= 500 };
