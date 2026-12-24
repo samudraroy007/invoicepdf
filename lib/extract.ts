@@ -109,7 +109,13 @@ export async function extractInvoice(buf: Buffer, signal?: AbortSignal): Promise
     }
   }
   signal?.throwIfAborted();
-  return { invoice: dropInvalidPages(invoice), extractor };
+  return { invoice: positiveDiscounts(dropInvalidPages(invoice)), extractor };
+}
+
+/** Invoices print a discount as "-57.50" and the AI copies the sign; every check and export subtracts it. A credit note (negative amount) keeps its own signs. */
+function positiveDiscounts(invoice: Invoice): Invoice {
+  const fix = (discount: number | null, amount: number | null) => (discount !== null && (amount ?? 0) >= 0 ? Math.abs(discount) : discount);
+  return { ...invoice, discount: fix(invoice.discount, invoice.subtotal), lineItems: invoice.lineItems.map((l) => ({ ...l, discount: fix(l.discount, l.lineTotal) })) };
 }
 
 /**

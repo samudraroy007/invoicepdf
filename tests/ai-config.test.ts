@@ -140,3 +140,14 @@ test("extractor page numbers: positive whole pages kept, anything else becomes u
   globalThis.fetch = reply([line]);
   await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
 });
+
+test("a discount the AI copied with its minus sign is stored positive; a credit note keeps its signs", async () => {
+  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  const reply = (over: object) => (async () => Response.json({
+    status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), ...over }) }] }],
+  })) as typeof fetch;
+  globalThis.fetch = reply({ subtotal: 575, discount: -57.5 });
+  assert.equal((await extractInvoice(SAMPLE)).invoice.discount, 57.5);
+  globalThis.fetch = reply({ subtotal: -575, discount: -57.5 });
+  assert.equal((await extractInvoice(SAMPLE)).invoice.discount, -57.5);
+});
