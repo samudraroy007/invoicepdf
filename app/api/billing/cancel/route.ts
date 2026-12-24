@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alert } from "@/lib/alert";
 import { cancelSubscription, findSubscription, LIVE_STATUSES } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { billingDb, razorpay } from "@/lib/razorpay";
@@ -19,6 +20,7 @@ export async function POST() {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error(`[billing] cancel failed: ${(e as Error).message}`);
+    await alert("billing: cancel failed", e);
     return NextResponse.json({ error: "Couldn't cancel right now. Try again shortly." }, { status: 503 });
   }
 }

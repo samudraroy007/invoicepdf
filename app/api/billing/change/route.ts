@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alert } from "@/lib/alert";
 import { findSubscription, priceKeyOf, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, type PlanId } from "@/lib/pricing";
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
     if (e instanceof RazorpayError && /upi|emandate|nach/i.test(e.description))
       return bad("Plans paid by UPI or bank mandate can't be changed. Cancel this plan, then choose the new one after it ends.", 409);
     console.error(`[billing] change failed: ${(e as Error).message}`);
+    await alert("billing: plan change failed", e);
     return bad("Couldn't change your plan right now. Try again shortly.", 503);
   }
 }

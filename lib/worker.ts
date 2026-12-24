@@ -20,6 +20,7 @@
 //                       that local deadline, then the lease runs out and another worker takes it (counts as an attempt).
 //   Retries             only 429, 5xx and temporary storage/database errors; 60 s then 120 s; max_attempts (3,
 //                       the table default) counts every claim, crash recoveries included.
+import { alert } from "./alert.ts";
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Job, JobQueue } from "./queue.ts";
@@ -159,10 +160,13 @@ async function runJob(queue: JobQueue, job: Job, worker: string, claimSent: numb
         const cooldownSeconds = cooldownFor(e);
         const outcome = await queue.rateLimit(lease, { cooldownSeconds, lastError: logSafe(e), message: friendly(e as Error) });
         log(outcome === "rate_limited" ? "rate_limited" : outcome === "lease_lost" ? "result_discarded" : "rate_limit_gave_up", { ...ids, cooldownSeconds, outcome });
+        if (outcome === "failed") await alert("worker: AI rate limit, gave up on a file", e);
         return outcome;
       }
       const outcome = await queue.fail(lease, { retry, delaySeconds: retryDelaySeconds(job.attempts), lastError: logSafe(e), message: friendly(e as Error) });
       log(outcome === "retrying" ? "retry_scheduled" : outcome === "failed" ? "failed" : "result_discarded", { ...ids, error: logSafe(e), retry });
+      // Our side or the provider's, not a bad file: a failed call (it has a status) or storage that stayed down.
+      if (outcome === "failed" && (retry || typeof (e as { status?: unknown }).status === "number")) await alert("worker: a file failed", e);
       return outcome;
     } catch (f) {
       // Not recorded: the lease runs out and the job is claimed again (counting an attempt).

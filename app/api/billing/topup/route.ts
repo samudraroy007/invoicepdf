@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alert } from "@/lib/alert";
 import { APP_TAG, entitledSubscription } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { TOPUP_PAGES } from "@/lib/pricing";
@@ -31,6 +32,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ orderId: order.id, keyId });
   } catch (e) {
     console.error(`[billing] top-up order failed: ${(e as Error).message}`);
+    await alert("billing: top-up failed", e);
     return bad("Couldn't start checkout. Try again shortly.", 503);
   }
 }

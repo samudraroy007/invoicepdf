@@ -1,3 +1,9 @@
+import type { Instrumentation } from "next";
+import { alert } from "./lib/alert";
+
+/** Any server error nothing else caught. routePath is the route's file path, so it holds no ids. */
+export const onRequestError: Instrumentation.onRequestError = (err, _request, context) => alert(`crash in ${context.routePath}`, err);
+
 // Runs once when a server instance starts, before it handles requests (Next.js instrumentation).
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;

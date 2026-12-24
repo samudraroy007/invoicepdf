@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alert } from "@/lib/alert";
 import { APP_TAG, findSubscription, LIVE_STATUSES, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, PLANS, type PlanId } from "@/lib/pricing";
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
   } catch (e) {
     if (e instanceof Error && e.name !== "RepoError") console.error(`[billing] subscribe failed: ${e.message}`);
     else logRepoError(toRepoError("create_subscription", e));
+    await alert("billing: checkout failed", e);
     return bad("Couldn't start checkout. Try again shortly.", 503);
   }
 }

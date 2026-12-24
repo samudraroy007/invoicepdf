@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { alert } from "@/lib/alert";
 import { handleWebhook } from "@/lib/billing";
 import { billingDb } from "@/lib/razorpay";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
@@ -16,6 +17,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: status === 200 }, { status });
   } catch (e) {
     logRepoError(toRepoError("razorpay_webhook", e));
+    await alert("billing: Razorpay webhook failed", e);
     return NextResponse.json({ ok: false }, { status: 503 });
   }
 }

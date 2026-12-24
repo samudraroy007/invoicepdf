@@ -2,6 +2,7 @@
 // self-chain missed (a failed trigger, a crashed run whose lease expired, a retry whose delay passed). A dispatcher
 // only: it reads two small counts and makes at most two HTTP requests; it never claims or extracts. Deployed through
 // netlify/functions/extraction-dispatch.mjs. Netlify gives scheduled functions no public URL in production.
+import { alert } from "../lib/alert.ts";
 import { slots, triggerWorkers } from "../lib/dispatch.ts";
 import { workerConfigProblems } from "../lib/env.ts";
 import type { QueueStats } from "../lib/queue.ts";
@@ -30,6 +31,7 @@ export default async function handler(): Promise<Response> {
   const problems = workerConfigProblems();
   if (problems.length) {
     log("config_invalid", { problems });
+    await alert("dispatcher: configuration incomplete");
     return new Response(null, { status: 500 });
   }
   try {
@@ -46,6 +48,7 @@ export default async function handler(): Promise<Response> {
     return Response.json({ ...s, started });
   } catch (e) {
     log("dispatch_failed", { error: (e as { code?: string } | null)?.code ?? (e as Error | null)?.name ?? "Error" });
+    await alert("dispatcher: failed", e);
     return new Response(null, { status: 500 });
   }
 }

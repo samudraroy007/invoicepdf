@@ -2,6 +2,7 @@
 // most one invocation, then starts one more run when due work remains. Deployed through
 // netlify/functions/extraction-worker.mjs after scripts/build-functions.mjs bundles it. The platform answers the caller
 // 202 at once, so the Response here only shows in tests and logs.
+import { alert } from "../lib/alert.ts";
 import { slots, triggerWorkers, workerAuthorized } from "../lib/dispatch.ts";
 import { workerConfigProblems } from "../lib/env.ts";
 import type { QueueStats } from "../lib/queue.ts";
@@ -37,6 +38,7 @@ export default async function handler(req: Request): Promise<Response> {
   const problems = workerConfigProblems();
   if (problems.length) {
     log("config_invalid", { problems });
+    await alert("worker: configuration incomplete");
     return new Response(null, { status: 500 });
   }
 
@@ -57,6 +59,7 @@ export default async function handler(req: Request): Promise<Response> {
     const transient = code === "unavailable" || code === "conflict"; // as retryable() in lib/worker.ts
     log("run_failed", { error: errorName(e), retry: transient });
     if (transient) throw new Error(`worker run failed: ${errorName(e)}`); // no database text in the platform log
+    await alert("worker: run failed", e);
     return new Response(null, { status: 500 });
   }
   log("run_finished", { claimed: run.claimed, outcomes: run.outcomes });
