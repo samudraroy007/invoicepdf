@@ -61,6 +61,20 @@ const percentile = (hist: Uint32Array, total: number, p: number) => {
   return hist.length - 1;
 };
 
+/** Dark areas reaching the picture's edge are the table around a photographed page, not writing: counted as ink, they swamp the text lines. */
+function clearBorderDark(dark: Uint8Array, w: number) {
+  const todo: number[] = [];
+  const take = (i: number) => { if (dark[i]) { dark[i] = 0; todo.push(i); } };
+  for (let x = 0; x < w; x++) { take(x); take(dark.length - w + x); }
+  for (let i = 0; i < dark.length; i += w) { take(i); take(i + w - 1); }
+  for (let i = todo.pop(); i !== undefined; i = todo.pop()) {
+    if (i % w > 0) take(i - 1);
+    if (i % w < w - 1) take(i + 1);
+    if (i >= w) take(i - w);
+    if (i + w < dark.length) take(i + w);
+  }
+}
+
 /**
  * Image statistics for one scanned page. `dpi` converts pixel blur to physical size.
  * `rot90` is true when the page displays the image turned a quarter turn, so its rows are columns on screen.
@@ -78,18 +92,23 @@ export function measureScan(gray: Uint8Array, w: number, h: number, dpi: number,
   // Downsample (block minimum keeps thin strokes) for orientation checks; collect ink points.
   const step = Math.max(1, Math.ceil(Math.max(w, h) / 900));
   const sw = Math.floor(w / step), sh = Math.floor(h / step);
-  const xs: number[] = [], ys: number[] = [];
-  let cx = 0, cy = 0;
+  const dark = new Uint8Array(sw * sh);
   for (let y = 0; y < sh; y++)
     for (let x = 0; x < sw; x++) {
       let min = 255;
       for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) min = Math.min(min, gray[(y * step + dy) * w + x * step + dx]);
-      if (min < threshold) {
-        xs.push(x);
-        ys.push(y);
-        cx += x;
-        cy += y;
-      }
+      if (min < threshold) dark[y * sw + x] = 1;
+    }
+  clearBorderDark(dark, sw);
+  const xs: number[] = [], ys: number[] = [];
+  let cx = 0, cy = 0;
+  for (let i = 0; i < dark.length; i++)
+    if (dark[i]) {
+      const x = i % sw, y = (i - x) / sw;
+      xs.push(x);
+      ys.push(y);
+      cx += x;
+      cy += y;
     }
   if (xs.length < 200) return { contrast, blank: xs.length < 20 };
 

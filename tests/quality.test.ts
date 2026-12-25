@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getDocumentProxy } from "unpdf";
 import { inspectPdf } from "../lib/extract.ts";
-import { assessQuality } from "../lib/quality.ts";
+import { assessQuality, measureScan } from "../lib/quality.ts";
 import { HANDWRITING_MESSAGE, holdSummary, needsConfirmation, POOR_SCAN_MESSAGE, type Quality } from "../lib/quality-messages.ts";
 import { emptyInvoice, type Invoice } from "../lib/schema.ts";
 import { validateInvoice } from "../lib/validate.ts";
@@ -140,4 +140,18 @@ test("10. ambiguous values are flagged only with evidence in the value itself or
 test("dates: future invoice dates and due-before-invoice are flagged", () => {
   assert.ok(validateInvoice(goodInvoice({ invoiceDate: "2027-01-05" }), [], NOW).some((i) => /in the future/.test(i.message)));
   assert.ok(validateInvoice(goodInvoice({ dueDate: "2026-10-01" }), [], NOW).some((i) => /before invoice date/.test(i.message)));
+});
+
+test("4b. a slightly tilted photo with the dark table showing around the page is not called sideways", () => {
+  const w = 900, h = 1200, r = (6 * Math.PI) / 180;
+  const gray = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      // Position on the page, which is turned 6° inside the picture.
+      const u = (x - 450) * Math.cos(r) + (y - 600) * Math.sin(r), v = (y - 600) * Math.cos(r) - (x - 450) * Math.sin(r);
+      const paper = Math.abs(u) < 340 && Math.abs(v) < 470;
+      const ink = paper && u > -280 && u < 200 && v > -400 && v < 0 && (v + 400) % 30 < 8 && (u + 280) % 14 < 9;
+      gray[y * w + x] = ink ? 25 : paper ? 245 : 90;
+    }
+  assert.equal(measureScan(gray, w, h, 150).sideways, false);
 });

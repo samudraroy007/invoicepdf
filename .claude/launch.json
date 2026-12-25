@@ -11,6 +11,16 @@
       "port": 3000
     },
     {
+      "name": "dev-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "env": { "DATA_STORE": "json" },
+      "port": 3000
+    },
+    {
       "name": "dev-mock",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
