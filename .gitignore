@@ -51,6 +51,9 @@ next-env.d.ts
 /data
 /backups
 
+# real bills and answers for the accuracy checker (docs/accuracy.md)
+/accuracy
+
 # financial documents and exports anywhere in the tree; only synthetic samples are committed
 *.pdf
 *.xlsx

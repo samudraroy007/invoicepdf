@@ -17,6 +17,7 @@
     "test:pg": "node --import ./tests/setup.mjs --test --test-concurrency=1 tests/pg/*.pg.ts",
     "backup": "node scripts/backup-data.mjs",
     "assign-owner": "node scripts/assign-owner.mjs",
+    "accuracy": "node --env-file-if-exists=.env.local scripts/accuracy.mjs",
     "sample": "node scripts/make-sample-invoice.mjs",
     "cancel-subscription": "node --env-file=.env.local scripts/cancel-subscription.mjs"
   },
