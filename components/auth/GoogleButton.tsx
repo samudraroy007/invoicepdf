@@ -20,12 +20,12 @@ export function GoogleButton({ next }: { next: string }) {
     } catch (e) {
       console.error("Google sign-in failed to start", e);
     }
-    setError("Couldn't start Google sign-in. Check your connection and try again, or log in with email below.");
+    setError("Couldn't start Google sign-in. Check your connection and try again.");
     setPending(false);
   }
 
   return (
-    <div className="mb-5">
+    <div>
       <button type="button" onClick={start} disabled={pending} className="btn w-full justify-center gap-2 py-2">
         {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <GoogleMark />} Continue with Google
       </button>
@@ -34,9 +34,6 @@ export function GoogleButton({ next }: { next: string }) {
           <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />{error}
         </p>
       )}
-      <div className="mt-5 flex items-center gap-3 text-xs text-muted" aria-hidden>
-        <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
-      </div>
     </div>
   );
 }

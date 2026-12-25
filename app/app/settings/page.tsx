@@ -121,9 +121,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       </Section>
 
       {me ? (
-        <Section icon={KeyRound} title="Security" description="Password and sign-in.">
-          <p className="text-sm text-muted">To change your password, we email a secure link to {me.email}.</p>
-          <div className="flex justify-end"><Link href="/forgot-password" className="btn-primary">Change password</Link></div>
+        <Section icon={KeyRound} title="Security" description="Sign-in.">
+          <p className="text-sm text-muted">You sign in with Google as {me.email}. Passwords and two-step verification are managed in your Google account.</p>
         </Section>
       ) : (
       <Section icon={KeyRound} title="Security" description="Password and sign-in." later>
