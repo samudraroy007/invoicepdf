@@ -10,11 +10,13 @@
 // so `fn` re-decides on fresh data and no concurrent change is overwritten. After one document was saved, a failure
 // stops there and throws: earlier saves stay, later ones are not attempted (partial batch, by design).
 // updateDocumentsIn is the same rounds over only the listed ids (every query restricted to them): single-document
-// writes use it. The whole-history read (loadAll without ids) remains only for listDocuments and the bulk updateDocuments.
+// writes use it. The whole-history read (loadAll without ids) remains only for listDocuments (exports, API, account) and the
+// bulk updateDocuments; the document list and dashboard use searchDocuments and documentStats, which filter in the database.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Client, Doc, ExportFormat, ExportRecord, ExportTemplate } from "../schema.ts";
+import { lastMonths } from "../usage.ts";
 import { logRepoError, RepoError, toRepoError } from "./errors.ts";
-import type { Lease, Repo } from "./index.ts";
+import type { DocStats, Lease, Repo } from "./index.ts";
 import { docToRows, iso, pgUuid, rowsToDoc, stripNul, wellFormed, type DocRows, type DocumentRow, type InvoiceRow, type LineItemRow } from "./mappers.ts";
 
 const PAGE = 1000; // rows asked per request; paging continues until an empty page, so a lower server max-rows is safe
@@ -227,6 +229,32 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const u = uuid(op, userId);
       await recoverStale(op, u);
       return (await loadAll(op, u)).map((l) => l.doc);
+    },
+
+    async searchDocuments(userId, s) {
+      const op = "search_documents";
+      const u = uuid(op, userId);
+      await recoverStale(op, u);
+      const r = await run<{ total: number; page: number; ids: string[]; statuses: Record<string, number> }>(op, db().rpc("search_documents", {
+        p_user_id: u, p_statuses: s.statuses ?? null, p_duplicates: s.duplicates ?? false, p_client: s.client || null,
+        p_q: (s.q && stripNul(wellFormed(s.q)).toLowerCase()) || null, p_sort: s.sort ?? "uploaded",
+        p_page: Math.min(1_000_000, Math.max(1, Math.trunc(s.page ?? 1) || 1)), p_size: s.size,
+      }));
+      const loaded = r.ids.length ? await loadAll(op, u, r.ids) : [];
+      const byId = new Map(loaded.map((l) => [l.doc.id, l.doc]));
+      return { docs: r.ids.flatMap((id) => byId.get(id) ?? []), total: r.total, page: r.page, statuses: r.statuses }; // one deleted in between is left out
+    },
+
+    async documentStats(userId, now = new Date()) {
+      const op = "document_stats";
+      const months = lastMonths(now);
+      const r = await run<{ pages: number; count: number; critical: number; unreviewed: number; currency: string | null; months: DocStats["months"] }>(op, db().rpc("document_stats", {
+        p_user_id: uuid(op, userId), p_month_start: `${months[5]}-01T00:00:00Z`, p_from: months[0], p_to: months[5],
+      }));
+      return {
+        pages: r.pages, check: { count: r.count, critical: r.critical, unreviewed: r.unreviewed }, currency: r.currency,
+        months: months.flatMap((key) => r.months.find((m) => m.key === key) ?? []), // dates are text as extracted: drop anything that isn't a real month
+      };
     },
 
     async getDocument(userId, id) {

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CloudUpload, FileText, SearchX, Search } from "lucide-react";
-import { statusKey } from "@/lib/autorefresh";
+import { countsKey } from "@/lib/autorefresh";
 import { AutoRefresh } from "@/components/bits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { DocumentsTable } from "@/components/DocumentsTable";
@@ -9,7 +9,6 @@ import type { Books } from "@/components/SendToBooks";
 import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
 import { repo } from "@/lib/repo";
 import { pageWorkspace } from "@/lib/owner";
-import { issueKind } from "@/lib/review";
 
 const TABS = [
   { key: "", label: "All" },
@@ -19,6 +18,8 @@ const TABS = [
   { key: "failed", label: "Failed" },
   { key: "duplicates", label: "Duplicates" },
 ];
+// Files held for quality warnings wait on the user, so they're listed under "Needs review".
+const GROUPS: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };
 const PAGE_SIZE = 25;
 
 export const metadata = { title: "Documents" };
@@ -31,8 +32,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   const ws = await pageWorkspace();
   const providers = ws.perks.integrations ? availableProviders() : [];
-  const [all, clients, templates, connections] = await Promise.all([
-    repo.listDocuments(ws.ownerId),
+  const [clients, templates, connections] = await Promise.all([
     ws.perks.clientFolders ? repo.listClients(ws.ownerId) : [],
     ws.perks.templates ? repo.listTemplates(ws.ownerId) : [],
     providers.length ? listConnections(ws.ownerId).catch(() => []) : [], // the page works without them
@@ -43,22 +43,13 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   ] : [];
   // "none" = not filed; an unknown id (a deleted folder) shows everything.
   const client = typeof sp.client === "string" && (sp.client === "none" || clients.some((c) => c.id === sp.client)) ? sp.client : "";
-  let docs = all.filter((d) => {
-    if (client && (d.clientId ?? "none") !== client) return false;
-    // Files held for quality warnings wait on the user, so they're listed under "Needs review".
-    const group: Record<string, string[]> = { processing: ["queued", "processing"], needs_review: ["needs_review", "on_hold"] };
-    if (status === "duplicates") { if (!d.issues.some((i) => issueKind(i) === "duplicate")) return false; }
-    else if (status && !(group[status] ?? [status]).includes(d.status)) return false;
-    if (!q) return true;
-    const i = d.invoice;
-    return [d.fileName, i?.supplierName, i?.invoiceNumber, i?.customerName].some((v) => v?.toLowerCase().includes(q));
+  const duplicates = status === "duplicates";
+  const { docs, total, page, statuses } = await repo.searchDocuments(ws.ownerId, {
+    q, client, sort, duplicates, page: Number(sp.page) || 1, size: PAGE_SIZE,
+    ...(status && !duplicates && { statuses: Object.hasOwn(GROUPS, status) ? GROUPS[status] : [status] }),
   });
-  if (sort === "date") docs = docs.toSorted((a, b) => (b.invoice?.invoiceDate ?? "").localeCompare(a.invoice?.invoiceDate ?? ""));
-  if (sort === "total") docs = docs.toSorted((a, b) => (b.invoice?.total ?? -Infinity) - (a.invoice?.total ?? -Infinity));
-
-  const pages = Math.max(1, Math.ceil(docs.length / PAGE_SIZE));
-  const page = Math.min(pages, Math.max(1, Number(sp.page) || 1));
-  const shown = docs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const uploaded = Object.values(statuses).reduce((a, b) => a + b, 0);
 
   // Changing tab or search resets to page 1 (page is only kept when explicitly passed).
   const href = (p: Record<string, string>) => {
@@ -69,14 +60,14 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
   return (
     <div className="space-y-5">
-      <AutoRefresh active={all.some((d) => d.status === "queued" || d.status === "processing")} state={statusKey(all)} />
+      <AutoRefresh active={!!(statuses.queued || statuses.processing)} state={countsKey(statuses)} />
       <PageHeader
         title="Documents"
-        description={all.length ? `${all.length} uploaded` : "Invoices you upload appear here."}
+        description={uploaded ? `${uploaded} uploaded` : "Invoices you upload appear here."}
         actions={<Link href="/app/upload" className="btn-primary"><CloudUpload className="size-4" aria-hidden /> Upload invoices</Link>}
       />
 
-      {all.length === 0 ? (
+      {uploaded === 0 ? (
         <div className="card">
           <EmptyState
             icon={FileText}
@@ -124,7 +115,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
       </form>
 
       <DocumentsTable
-        docs={shown}
+        docs={docs}
         days={ws.perks.retentionDays}
         clients={ws.perks.clientFolders ? clients : null}
         templates={templates}
@@ -139,7 +130,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
       />
       {pages > 1 && (
         <nav className="flex items-center justify-between gap-3 text-sm" aria-label="Pagination">
-          <span className="text-muted">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, docs.length)} of {docs.length}</span>
+          <span className="text-muted">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}</span>
           <span className="flex gap-2">
             {page > 1 ? <Link href={href({ page: String(page - 1) })} className="btn" rel="prev">Previous</Link> : <span className="btn opacity-50" aria-disabled="true">Previous</span>}
             {page < pages ? <Link href={href({ page: String(page + 1) })} className="btn" rel="next">Next</Link> : <span className="btn opacity-50" aria-disabled="true">Next</span>}

@@ -1,26 +1,13 @@
 import { money } from "@/lib/format";
-import type { Doc } from "@/lib/schema";
+import type { DocStats } from "@/lib/repo";
+import { lastMonths } from "@/lib/usage";
 
 /** Invoice totals and tax per month (by invoice date) for the most common currency. */
-export function MonthlyChart({ docs }: { docs: Doc[] }) {
-  const invoices = docs.map((d) => d.invoice).filter((i) => i?.invoiceDate && i.total !== null);
-  const counts = new Map<string, number>();
-  invoices.forEach((i) => i!.currency && counts.set(i!.currency, (counts.get(i!.currency) ?? 0) + 1));
-  const currency = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-
-  const now = new Date();
-  const months = Array.from({ length: 6 }, (_, k) => {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + k, 1));
-    const key = d.toISOString().slice(0, 7);
-    const inMonth = invoices.filter((i) => i!.invoiceDate!.startsWith(key) && i!.currency === currency);
-    return {
-      key,
-      label: d.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
-      total: inMonth.reduce((s, i) => s + i!.total!, 0),
-      tax: inMonth.reduce((s, i) => s + (i!.taxAmount ?? 0), 0),
-      count: inMonth.length,
-    };
-  });
+export function MonthlyChart({ stats: { currency, months: found } }: { stats: DocStats }) {
+  const months = lastMonths().map((key) => ({
+    label: new Date(`${key}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
+    ...(found.find((m) => m.key === key) ?? { key, total: 0, tax: 0, count: 0 }),
+  }));
 
   const max = Math.max(...months.map((m) => m.total), 1);
   const step = niceStep(max / 4);

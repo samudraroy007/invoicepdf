@@ -18,6 +18,10 @@ export function quotaLimits(env: Record<string, string | undefined> = process.en
   return { maxQueued: n("QUEUE_MAX_PER_USER"), maxPagesMonth: n("MONTHLY_PAGE_LIMIT") };
 }
 
+/** The last six calendar months (UTC) as "YYYY-MM", oldest first. */
+export const lastMonths = (now = new Date()) =>
+  Array.from({ length: 6 }, (_, k) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + k, 1)).toISOString().slice(0, 7));
+
 /** Pages uploaded in the current calendar month (UTC). Failed documents still count: their pages were processed. */
 export function pagesThisMonth(docs: Doc[], now = new Date()) {
   const month = now.toISOString().slice(0, 7); // "YYYY-MM"

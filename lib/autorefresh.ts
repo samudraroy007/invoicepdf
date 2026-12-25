@@ -41,9 +41,13 @@ export function autoRefresher(refresh: () => void, doc: Doc) {
   };
 }
 
-/** AutoRefresh `state` for a list: how many documents are in each status. Small however many documents there are. */
 export function statusKey(docs: { status: string }[]): string {
   const n: Record<string, number> = {};
   for (const d of docs) n[d.status] = (n[d.status] ?? 0) + 1;
+  return countsKey(n);
+}
+
+/** AutoRefresh `state` for a list: how many documents are in each status. Small however many documents there are. */
+export function countsKey(n: Record<string, number>): string {
   return Object.keys(n).sort().map((k) => `${k}:${n[k]}`).join();
 }

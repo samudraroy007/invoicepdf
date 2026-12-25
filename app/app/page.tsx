@@ -2,16 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, FileSpreadsheet, FileText, SearchCheck, Sheet, XCircle } from "lucide-react";
-import { statusKey } from "@/lib/autorefresh";
+import { countsKey } from "@/lib/autorefresh";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
 import { ExportButton } from "@/components/ExportButton";
-import { exportCheck } from "@/lib/review";
 import { MonthlyChart } from "@/components/MonthlyChart";
 import { PageHeader, StatCard } from "@/components/ui";
 import { repo } from "@/lib/repo";
 import { pageOwner } from "@/lib/owner";
 import { money, shortDate } from "@/lib/format";
-import { pagesThisMonth } from "@/lib/usage";
 
 export const metadata: Metadata = { title: "Overview" };
 
@@ -20,14 +18,18 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
 export default async function Dashboard() {
   await connection();
   const owner = await pageOwner();
-  const docs = await repo.listDocuments(owner);
-  const exports = await repo.listExports(owner);
-  const count = (...s: string[]) => docs.filter((d) => s.includes(d.status)).length;
+  const [recent, active, stats, exports] = await Promise.all([
+    repo.searchDocuments(owner, { size: 6 }),
+    repo.searchDocuments(owner, { size: 6, sort: "activity" }),
+    repo.documentStats(owner),
+    repo.listExports(owner),
+  ]);
+  const count = (...s: string[]) => s.reduce((n, k) => n + (recent.statuses[k] ?? 0), 0);
   const busy = count("queued", "processing") > 0;
 
   // Activity derived from real timestamps in the store, newest first.
   const activity = [
-    ...docs.map((d) => {
+    ...active.docs.map((d) => {
       const name = d.invoice?.supplierName ?? d.fileName;
       if (d.status === "failed") return { at: d.updatedAt, icon: XCircle, tone: "text-red", text: `Extraction failed: ${d.fileName}`, href: `/app/documents/${d.id}` };
       if (d.status === "needs_review") return { at: d.updatedAt, icon: AlertTriangle, tone: "text-orange", text: `${name} needs review`, href: `/app/documents/${d.id}` };
@@ -39,11 +41,11 @@ export default async function Dashboard() {
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 6);
 
-  if (docs.length === 0) return <Welcome />;
+  if (recent.total === 0) return <Welcome />;
 
   return (
     <div className="space-y-6">
-      <AutoRefresh active={busy} state={statusKey(docs)} />
+      <AutoRefresh active={busy} state={countsKey(recent.statuses)} />
       <PageHeader
         title="Overview"
         description="Upload supplier invoices, review what was extracted, export to Excel."
@@ -54,19 +56,19 @@ export default async function Dashboard() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Documents processed" value={docs.length - count("queued", "processing")} hint={busy ? `${count("queued", "processing")} in progress` : "all time"} />
+        <StatCard label="Documents processed" value={recent.total - count("queued", "processing")} hint={busy ? `${count("queued", "processing")} in progress` : "all time"} />
         <StatCard label="Successful extractions" value={count("ready", "needs_review")} hint="data extracted" tone="text-green" />
         <StatCard label="Needs review" value={count("needs_review")} hint="flagged fields" tone="text-orange" />
         <StatCard label="Failed" value={count("failed")} hint="can be reprocessed" tone={count("failed") ? "text-red" : ""} />
       </div>
       <p className="-mt-3 text-xs text-muted">
-        {pagesThisMonth(docs).toLocaleString("en-US")} pages uploaded this month ·{" "}
+        {stats.pages.toLocaleString("en-US")} pages uploaded this month ·{" "}
         <Link href="/app/billing" className="text-violet underline">Plan and usage</Link>
       </p>
 
       <>
           <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-            <MonthlyChart docs={docs} />
+            <MonthlyChart stats={stats} />
             <section className="card">
               <h2 className="border-b border-line p-4 font-semibold">Recent activity</h2>
               <ul className="divide-y divide-line">
@@ -89,8 +91,8 @@ export default async function Dashboard() {
             <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
               <h2 className="font-semibold">Recent documents</h2>
               <div className="ml-auto flex gap-2">
-                {docs.some((d) => d.invoice) && (
-                  <ExportButton format="xlsx" label="Export all" check={exportCheck(docs)} />
+                {stats.check.count > 0 && (
+                  <ExportButton format="xlsx" label="Export all" check={stats.check} />
                 )}
                 <Link href="/app/documents" className="btn">View all <ArrowRight className="size-4" aria-hidden /></Link>
               </div>
@@ -108,7 +110,7 @@ export default async function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {docs.slice(0, 6).map((d) => (
+                  {recent.docs.map((d) => (
                     <tr key={d.id} className="border-b border-line last:border-0 hover:bg-side">
                       <td className="px-4 py-3 font-medium">
                         <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? "—"}</Link>

@@ -1,6 +1,7 @@
 // Metadata storage behind one async interface, so a Postgres repository can replace the JSON file later.
 // Persistence and owner scoping only: duplicate checks, review rules and status decisions stay with the callers.
 import { defaultStore } from "../env.ts";
+import type { ExportCheck } from "../review.ts";
 import type { Client, Doc, ExportRecord, ExportTemplate, TemplateColumn } from "../schema.ts";
 import { checkAdminConfig, supabaseAdmin } from "../supabase/admin.ts";
 import { SUPABASE_URL } from "../supabase/config.ts";
@@ -11,12 +12,22 @@ import { createSupabaseRepo } from "./supabase.ts";
 /** What the upload page needs for its duplicate check; set once at upload and never changed. */
 export type DocMeta = Pick<Doc, "fileName" | "size" | "createdAt">;
 
+/** What the document list asks for. No field = no filter. client: "none" = not filed. activity: last change first, or upload while in progress. */
+export type DocSearch = { statuses?: string[]; duplicates?: boolean; client?: string; q?: string; sort?: "uploaded" | "date" | "total" | "activity"; page?: number; size: number };
+/** total: how many matched. page: the one returned (the last, when asked for one past the end). statuses: counts over all the owner's documents. */
+export type DocPage = { docs: Doc[]; total: number; page: number; statuses: Record<string, number> };
+/** The dashboard's totals over all the owner's documents. months: only those with invoices, in the most common currency. */
+export type DocStats = { pages: number; check: ExportCheck; currency: string | null; months: { key: string; total: number; tax: number; count: number }[] };
+
 /** A worker's hold on one extraction job: (worker, attempt) is the fencing token the database checks. */
 export type Lease = { jobId: string; worker: string; attempt: number; documentId: string };
 
 export interface Repo {
   /** The owner's documents, newest first. Jobs interrupted by a restart become retryable failures. */
   listDocuments(userId: string): Promise<Doc[]>;
+  /** One page of the owner's documents, filtered and sorted by the store. Recovers interrupted jobs like listDocuments. */
+  searchDocuments(userId: string, s: DocSearch): Promise<DocPage>;
+  documentStats(userId: string, now?: Date): Promise<DocStats>;
   /** Only the owner's upload metadata (documents table only), newest first. Never blocked by in-flight extractions. */
   listDocumentMeta(userId: string): Promise<DocMeta[]>;
   /** One of the owner's documents; someone else's, unowned or unknown ids all give undefined. */

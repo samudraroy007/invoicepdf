@@ -6,6 +6,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { isId } from "../db.ts";
 import { expiryFrom } from "../retention.ts";
+import { exportCheck, issueKind } from "../review.ts";
+import { lastMonths, pagesThisMonth } from "../usage.ts";
 import type { Client, Doc, ExportRecord, ExportTemplate } from "../schema.ts";
 import { RepoError } from "./errors.ts";
 import type { Repo } from "./index.ts";
@@ -70,6 +72,36 @@ const requireOwner = (userId: string) => {
 export const jsonRepo: Repo = {
   async listDocuments(userId) {
     return listDocuments(userId);
+  },
+  // The same rules as search_documents and document_stats (supabase/migrations/20261228000000_document_search.sql).
+  async searchDocuments(userId, s) {
+    const all = listDocuments(userId);
+    const statuses: Record<string, number> = {};
+    for (const d of all) statuses[d.status] = (statuses[d.status] ?? 0) + 1;
+    const q = s.q?.toLowerCase();
+    const hits = all.filter((d) =>
+      (!s.statuses || s.statuses.includes(d.status)) &&
+      (!s.client || (d.clientId ?? "none") === s.client) &&
+      (!s.duplicates || d.issues.some((i) => issueKind(i) === "duplicate")) &&
+      (!q || [d.fileName, d.invoice?.supplierName, d.invoice?.invoiceNumber, d.invoice?.customerName].some((v) => v?.toLowerCase().includes(q))));
+    const at = (d: Doc) => (["failed", "needs_review", "ready"].includes(d.status) ? d.updatedAt : d.createdAt);
+    if (s.sort === "date") hits.sort((a, b) => (b.invoice?.invoiceDate ?? "").localeCompare(a.invoice?.invoiceDate ?? ""));
+    if (s.sort === "total") hits.sort((a, b) => (b.invoice?.total ?? -Infinity) - (a.invoice?.total ?? -Infinity) || 0); // -Infinity twice gives NaN
+    if (s.sort === "activity") hits.sort((a, b) => at(b).localeCompare(at(a)));
+    const page = Math.min(Math.max(1, Math.ceil(hits.length / s.size)), Math.max(1, Math.trunc(s.page ?? 1) || 1));
+    return { docs: hits.slice((page - 1) * s.size, page * s.size), total: hits.length, page, statuses };
+  },
+  async documentStats(userId, now = new Date()) {
+    const docs = listDocuments(userId);
+    const dated = docs.map((d) => d.invoice).filter((i) => i?.invoiceDate && i.total !== null).map((i) => i!);
+    const uses = new Map<string, number>();
+    for (const i of dated) if (i.currency) uses.set(i.currency, (uses.get(i.currency) ?? 0) + 1);
+    const currency = [...uses].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; // a tie goes to the newest upload's
+    const months = lastMonths(now).map((key) => {
+      const own = dated.filter((i) => i.invoiceDate!.startsWith(key) && i.currency === currency);
+      return { key, total: own.reduce((n, i) => n + i.total!, 0), tax: own.reduce((n, i) => n + (i.taxAmount ?? 0), 0), count: own.length };
+    }).filter((m) => m.count);
+    return { pages: pagesThisMonth(docs, now), check: exportCheck(docs), currency, months };
   },
   async listDocumentMeta(userId) {
     return listDocuments(userId).map(({ fileName, size, createdAt }) => ({ fileName, size, createdAt }));
