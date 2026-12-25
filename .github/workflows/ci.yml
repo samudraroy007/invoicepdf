@@ -19,6 +19,7 @@ jobs:
       - run: npm ci
       # The build first: it writes the route types that the type check reads.
       - run: npm run build
+        env: { DATA_STORE: json } # page data is collected with the store selected; nothing is stored
       - run: npx tsc --noEmit
       - run: npm run lint
 
