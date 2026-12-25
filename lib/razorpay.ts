@@ -1,4 +1,4 @@
-// Server-side Razorpay API calls (a few lines of fetch instead of the SDK). Keys are server-only env vars.
+// What the billing pages and routes read. The Razorpay API calls themselves are in lib/razorpay-api.ts.
 import "server-only";
 import { findSubscription, LIVE_STATUSES, pageAllowance, SHOWN_STATUSES } from "./billing.ts";
 import { defaultStore } from "./env.ts";
@@ -6,7 +6,7 @@ import { LOCAL_OWNER } from "./owner.ts";
 import { FREE_MONTHLY_PAGES } from "./pricing.ts";
 import { supabaseAdmin } from "./supabase/admin.ts";
 
-const API = "https://api.razorpay.com/v1";
+export { razorpay, RazorpayError, razorpayKeyId } from "./razorpay-api.ts";
 
 /** The service-role client the billing routes use. Mutable for tests only. */
 export const billingDb = { client: supabaseAdmin };
@@ -29,34 +29,6 @@ export async function pageLimit(userId: string) {
 
 /** "Mar 5, 2027", in UTC like the rest of billing. */
 export const billingDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }) : null);
-
-export const razorpayKeyId =() => process.env.RAZORPAY_KEY_ID?.trim() || undefined;
-
-export class RazorpayError extends Error {
-  readonly status: number;
-  readonly description: string;
-  constructor(status: number, description: string) {
-    super(`Razorpay error ${status}`);
-    this.status = status;
-    this.description = description;
-  }
-}
-
-/** One Razorpay API call. Throws RazorpayError with Razorpay's error description (never the keys). */
-export async function razorpay<T = Record<string, unknown>>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
-  const id = razorpayKeyId();
-  const secret = process.env.RAZORPAY_KEY_SECRET?.trim();
-  if (!id || !secret) throw new RazorpayError(0, "Razorpay keys are not set");
-  const res = await fetch(API + path, {
-    method,
-    headers: { authorization: "Basic " + Buffer.from(`${id}:${secret}`).toString("base64"), ...(body !== undefined && { "content-type": "application/json" }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new RazorpayError(res.status, String(json?.error?.description ?? ""));
-  return json as T;
-}
 
 /** Billable pages recorded this UTC month (what the limit counts), or null on the local store. */
 export async function recordedPagesThisMonth(userId: string): Promise<number | null> {

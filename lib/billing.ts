@@ -1,6 +1,7 @@
 // Razorpay subscriptions: plan lookup, entitlements and the webhook. Framework-neutral (no Next.js or server-only import)
 // because lib/queue.ts, which standalone workers load, reads the page limit from here. Callers pass the service-role client.
-// Only a signature-verified webhook changes a subscription's status, plan or period (docs/architecture.md, Billing).
+// Only a signature-verified webhook, or the re-check that asks Razorpay itself (lib/payment-recheck.ts), changes a
+// subscription's status, plan or period (docs/architecture.md, Billing).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alert } from "./alert.ts";
@@ -134,8 +135,10 @@ export async function cancelAllSubscriptions(client: () => SupabaseClient, userI
   for (const sub of subs) await cancelSubscription(client, sub, call);
 }
 
-type OrderEntity = { id?: string; amount?: number; amount_paid?: number; currency?: string; notes?: Record<string, unknown> | unknown[] };
-type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; notes?: Record<string, unknown> | unknown[] };
+export type OrderEntity = { id?: string; amount?: number; amount_paid?: number; currency?: string; status?: string; notes?: Record<string, unknown> | unknown[] };
+export type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; paid_count?: number; notes?: Record<string, unknown> | unknown[] };
+type EventBody = { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity }; payment?: { entity?: { id?: string } } } };
+type Call = (path: string, body: unknown) => Promise<unknown>;
 const iso = (s: number | null | undefined) => (typeof s === "number" && s > 0 ? new Date(s * 1000).toISOString() : undefined);
 const AUDITED: Record<string, string> = { "subscription.activated": "subscription.activated", "subscription.cancelled": "subscription.cancelled" };
 
@@ -145,18 +148,25 @@ const AUDITED: Record<string, string> = { "subscription.activated": "subscriptio
  * for 24 hours and disabled). A database failure throws: the route answers 503 and Razorpay retries; the event row stays
  * unprocessed, so the retry is applied rather than treated as a duplicate.
  */
-export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined, call: (path: string, body: unknown) => Promise<unknown>): Promise<{ status: number; result: string }> {
+export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined, call: Call): Promise<{ status: number; result: string }> {
   if (!verifySignature(raw, headers.get("x-razorpay-signature"), secret)) return { status: 400, result: "bad_signature" };
-  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity }; payment?: { entity?: { id?: string } } } };
+  let body: EventBody;
   try {
     body = JSON.parse(raw);
   } catch {
     return { status: 400, result: "bad_json" };
   }
   const eventId = headers.get("x-razorpay-event-id");
-  const event = typeof body.event === "string" ? body.event : "";
-  if (!eventId || !event) return { status: 400, result: "missing_event" };
+  if (!eventId || typeof body.event !== "string" || !body.event) return { status: 400, result: "missing_event" };
+  return applyEvent(client, eventId, body, call);
+}
 
+/**
+ * Applies one event that is known to come from Razorpay: a signature-verified webhook, or what Razorpay's own API
+ * answered (lib/payment-recheck.ts). Never pass anything a browser sent.
+ */
+export async function applyEvent(client: () => SupabaseClient, eventId: string, body: EventBody, call: Call): Promise<{ status: number; result: string }> {
+  const event = String(body.event);
   const sub = body.payload?.subscription?.entity;
   const notes = sub?.notes && !Array.isArray(sub.notes) ? sub.notes : {};
   // A page top-up (one-time Razorpay Order created by /api/billing/topup); every other event is about a subscription.

@@ -60,6 +60,7 @@ beforeEach(async () => {
   const stats = () => queueStats(client);
   workerDeps.load = async () => (loads++, { run: (o) => ((lastOptions = o), runWorker(queue, { ...o, ...fast, ...(runClock && { now: runClock }) })), stats });
   dispatchDeps.load = async () => (loads++, { stats });
+  dispatchDeps.recheck = async () => 0; // tests/payment-recheck.test.ts
   dispatchDeps.sweep = async () => 0; // retention has its own tests (tests/retention.test.ts)
   workerDeps.trigger = dispatchDeps.trigger = jobs.trigger = (n) => (triggered.push(n), triggerImpl(n));
   workerDeps.now = readClock;
@@ -274,6 +275,15 @@ test("the dispatcher starts runs only for due work and free lease slots", async 
   await db.exec("update public.extraction_jobs set run_after = now() + interval '1 minute' where status = 'queued'");
   await db.exec("update public.extraction_jobs set locked_until = now() - interval '1 second' where locked_by = 'held-2'");
   assert.deepEqual(await start(), { active: 1, due: 1, started: 1 }, "a retry not yet due is skipped; an expired lease is due");
+});
+
+test("the dispatcher re-checks payments every run, and a failure there never stops the rest", async () => {
+  let swept = 0;
+  dispatchDeps.sweep = async () => ++swept;
+  dispatchDeps.recheck = async () => { throw new Error("razorpay down"); };
+  await enqueued(USER_A);
+  assert.deepEqual(await (await dispatchHandler()).json(), { active: 0, due: 1, started: 1 });
+  assert.equal(swept, 1);
 });
 
 // 11

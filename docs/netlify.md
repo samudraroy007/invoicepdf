@@ -86,6 +86,7 @@ A local `netlify build` from this working directory once packaged `data/db.json`
 | `NEXT_PUBLIC_SITE_URL` | ✓ (inlined) | ✓ (trigger URL) | ✓ (chain URL) | ✓ (trigger URL) |
 | `SUPABASE_SERVICE_ROLE_KEY` | | ✓ | ✓ | ✓ |
 | `EXTRACTION_WORKER_SECRET` | | ✓ | ✓ | ✓ |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | | ✓ | | ✓ (missed-payment re-check; skipped when unset) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | | | ✓ | |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | | | ✓ (production refuses `:free` models) | |
 | `EXTRACTOR`, `MAX_PAGES`, `MAX_UPLOAD_MB`, `MAX_FILES_PER_UPLOAD` | | ✓ | ✓ | |

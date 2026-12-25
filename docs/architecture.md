@@ -74,7 +74,7 @@ Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel 
 
 1. Server creates a Razorpay subscription for a plan → returns `subscription_id` → browser opens Razorpay Checkout.
 2. The browser's success callback grants **nothing**. It only shows "activating…" and may ask the server to re-fetch the subscription from Razorpay's API (server to server).
-3. Entitlements change only in the webhook handler:
+3. Entitlements change only in the webhook handler (and the re-check in step 7, which runs the same code):
    - verify `X-Razorpay-Signature` = HMAC-SHA256 of the **raw** body with the webhook secret (constant-time compare);
    - insert into `billing_events` keyed by the `x-razorpay-event-id` header (duplicate = already handled, return 200);
    - apply to `subscriptions` only if the event is newer than `last_event_at` (webhooks can arrive out of order).
@@ -82,6 +82,10 @@ Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel 
    Paying twice: subscribe checks the earlier unpaid checkout with Razorpay first (refuses if paid, else cancels it). If a second subscription is still authorised or charged while another is live, the webhook cancels it, refunds the charge and alerts.
 5. Entitlement check (server-side, before enqueueing a job): a live subscription with `current_period_end > now()`, and `sum(usage_records.pages)` for the current period plus this upload's pages ≤ `monthly_page_limit`.
 6. Decide later: the free tier, the grace policy while `pending`, and which payment methods (UPI Autopay / cards / eMandate) your Razorpay account supports for subscriptions.
+7. Missed webhooks: every 5 minutes the dispatcher runs `lib/payment-recheck.ts`. It asks Razorpay about subscriptions still
+   `created` or `authenticated` (5 minutes to 7 days old, at most 40 per run) and lists paid top-up orders of the last 3 days
+   that added no pages, applies both through `applyEvent` (the webhook's own code) and sends an alert when it fixed one.
+   Event ids are fixed (`recheck:…`), so repeating it changes nothing. A recovered top-up counts for the month it is recovered in.
 
 ### Regional pricing (Stage 5: display only)
 
