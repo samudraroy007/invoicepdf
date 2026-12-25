@@ -97,13 +97,15 @@ test("intent: the owner is the session user whatever the body says; the path is 
   const res = await post({ ...ok(), userId: USER_B, storagePath: `${USER_B}/${randomUUID()}.pdf`, documentId: randomUUID() });
   assert.equal(res.status, 201);
   const body = await res.json();
-  assert.deepEqual(Object.keys(body).sort(), ["expiresAt", "intentId", "path", "token"]);
+  assert.deepEqual(Object.keys(body).sort(), ["expiresAt", "intentId", "path", "token", "uploadUrl"]);
   const r = await row(body.intentId);
   assert.equal(r.user_id, USER_A);
   assert.equal(r.storage_path, `${USER_A}/${r.document_id}.pdf`);
   assert.deepEqual(m.calls.signed, [r.storage_path], "the signed URL is for exactly that one path");
   assert.equal(body.path, r.storage_path, "the client gets back the path the database built, nothing it chose");
   assert.equal(body.token, "t0k3n");
+  const url = new URL(body.uploadUrl); // for API key clients: a plain PUT, no SDK
+  assert.ok(url.pathname.endsWith(`/object/upload/sign/documents/${r.storage_path}`) && url.searchParams.get("token") === body.token, "the link writes only that path");
   assert.ok(!JSON.stringify(body).match(/service|secret|sb_/i), "no credentials in the response");
   assert.ok(Date.parse(body.expiresAt) > Date.now());
 });

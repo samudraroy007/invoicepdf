@@ -192,7 +192,7 @@ export function LeaveTeam() {
 type Key = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
 
 /** API keys: make one (shown once), see when each was last used, revoke. */
-export function ApiKeysManager({ keys, origin }: { keys: Key[]; origin: string }) {
+export function ApiKeysManager({ keys, origin, maxMb }: { keys: Key[]; origin: string; maxMb: number }) {
   const { busy, error, run } = useAction();
   const [name, setName] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
@@ -235,8 +235,17 @@ export function ApiKeysManager({ keys, origin }: { keys: Key[]; origin: string }
           ))}
         </ul>
       )}
-      <pre className="overflow-x-auto rounded-lg bg-side p-3 text-xs">{`# Upload PDFs, JPGs or PNGs
+      <pre className="overflow-x-auto rounded-lg bg-side p-3 text-xs">{`# Upload PDFs, JPGs or PNGs: at most 4 MB in one request
 curl -H "Authorization: Bearer ipk_…" -F files=@invoice.pdf ${origin}/api/documents
+
+# Upload a bigger PDF (up to ${maxMb} MB) in three steps
+# 1. Ask for an upload link. size is in bytes; sha256 is the file's SHA-256 checksum in lower case
+curl -H "Authorization: Bearer ipk_…" -H "Content-Type: application/json" -d '{"fileName":"invoice.pdf","type":"application/pdf","size":9000000,"sha256":"…"}' ${origin}/api/uploads
+# 2. Send the file to the uploadUrl you got back (within 30 minutes, no key needed)
+curl -X PUT -H "Content-Type: application/pdf" --data-binary @invoice.pdf "<uploadUrl>"
+# 3. Finish, with the intentId from step 1. If the answer says "retry": true, do this step again
+curl -X POST -H "Authorization: Bearer ipk_…" ${origin}/api/uploads/<intentId>/finalize
+
 # List documents and their extracted data
 curl -H "Authorization: Bearer ipk_…" ${origin}/api/documents
 # One document
@@ -308,7 +317,7 @@ export function InboundEmail({ address, last, owner }: { address: string | null;
     <div className="space-y-3">
       {address ? (
         <>
-          <p className="text-sm text-muted">Forward invoices to this address, or give it to suppliers. Attached PDF, JPG and PNG files are added to your documents and use your monthly pages. Keep each email under 4 MB.</p>
+          <p className="text-sm text-muted">Forward invoices to this address, or give it to suppliers. Attached PDF, JPG and PNG files are added to your documents and use your monthly pages. <strong className="font-medium text-ink">All attachments in one email together must be under 4 MB.</strong> A bigger email is not added: upload those files on the Upload page instead.</p>
           <code className="block rounded-lg bg-side px-3 py-2 text-sm break-all select-all">{address}</code>
           <p className="text-xs text-muted">{last ? `Last email ${last.at.slice(0, 10)}: ${last.result}` : "No email received yet."}</p>
         </>

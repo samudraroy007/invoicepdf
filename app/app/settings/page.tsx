@@ -5,6 +5,7 @@ import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen,
 import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
+import { MAX_MB } from "@/lib/extract";
 import { AccountingApps, ApiKeysManager, ClientsManager, InboundEmail, LeaveTeam, TeamManager, TemplatesManager, WebhooksManager } from "@/components/WorkspaceSettings";
 import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
 import { listApiKeys } from "@/lib/api-keys";
@@ -145,13 +146,13 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       <Section icon={Code2} title="API and webhooks" description="Connect your own software, Zapier or Make. API and Business plans.">
         {ws.member ? <p className="text-sm text-muted">Your team owner manages API keys.</p>
           : !me ? <p className="text-sm text-muted">API keys need accounts, which aren&apos;t connected on this server.</p>
-          : ws.perks.api ? (apiKeys && hooks ? <><ApiKeysManager keys={apiKeys} origin={origin} /><WebhooksManager hooks={hooks} /></> : <p role="alert" className="text-sm text-red">API keys couldn&apos;t be loaded. Reload to try again.</p>)
+          : ws.perks.api ? (apiKeys && hooks ? <><ApiKeysManager keys={apiKeys} origin={origin} maxMb={MAX_MB} /><WebhooksManager hooks={hooks} /></> : <p role="alert" className="text-sm text-red">API keys couldn&apos;t be loaded. Reload to try again.</p>)
           : upsell("Upload and read invoices from your own software with the API or Business plan.")}
       </Section>
 
       {/* Shown only once the server has the service's keys (.env.example). */}
       {mailDomain && (
-        <Section icon={Mail} title="Email invoices in" description="Forward bills instead of uploading them. Pro and Business.">
+        <Section icon={Mail} title="Email invoices in" description="Forward bills instead of uploading them, up to 4 MB per email. Pro and Business.">
           {ws.perks.integrations
             ? <InboundEmail address={inbound && `${inbound.token}@${mailDomain}`} last={inbound?.last_at ? { at: inbound.last_at, result: inbound.last_result ?? "" } : null} owner={!ws.member} />
             : upsell("Get a private address for your invoices with the Pro or Business plan.")}

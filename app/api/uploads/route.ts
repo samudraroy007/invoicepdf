@@ -11,9 +11,9 @@ import { sanitizeFileName } from "@/lib/upload";
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 /**
- * Step 1 of a direct upload: { fileName, size, type, sha256 } -> { intentId, path, token, expiresAt }. The browser then sends the
- * PDF straight to Supabase Storage with the SDK's uploadToSignedUrl(path, token) and calls POST
- * /api/uploads/<intentId>/finalize. Only metadata passes here. The owner is the signed-in user; the path is built by the
+ * Step 1 of a direct upload: { fileName, size, type, sha256 } -> { intentId, path, token, uploadUrl, expiresAt }. The PDF then goes
+ * straight to Supabase Storage (the browser: the SDK's uploadToSignedUrl(path, token); an API key client: PUT to uploadUrl) and
+ * POST /api/uploads/<intentId>/finalize finishes it. Only metadata passes here. The owner is the signed-in user; the path is built by the
  * database from server-generated ids and the token is valid for that path only, so the client can't choose where it
  * writes. Nothing the client declares is trusted: finalize re-checks the real object.
  */
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
       await rejectIntent(sb, owner, intent.id).catch(() => false); // stop it counting as pending
       return bad("Uploads are temporarily unavailable. Try again shortly.", 503);
     }
-    return NextResponse.json({ intentId: intent.id, path: data.path, token: data.token, expiresAt: intent.expiresAt }, { status: 201 });
+    return NextResponse.json({ intentId: intent.id, path: data.path, token: data.token, uploadUrl: data.signedUrl, expiresAt: intent.expiresAt }, { status: 201 });
   } catch (e) {
     const err = toRepoError("create_upload_intent", e);
     if (err.code === "quota") {

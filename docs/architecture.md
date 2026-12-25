@@ -184,6 +184,9 @@ Built (`20261211000000_topups_api_keys.sql`):
 - API: the API plan ($199, 2,000 pages) and Business include it. Keys (`api_keys`, SHA-256 hash only) are made in
   Settings. A request with `Authorization: Bearer ipk_…` acts as the key's owner (`workspace()` in `lib/owner.ts`); the
   proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Request limits: see the last section.
+  Netlify refuses request bodies over about 6 MB, so `POST /api/documents` takes about 4 MB. Bigger PDFs use the browser's own
+  flow with a key: `POST /api/uploads`, `PUT` the file to the `uploadUrl` it returns, then `POST /api/uploads/<intentId>/finalize`.
+  Plan, page, pending and storage limits are the same code for both.
 
 ## Photos, supplier accounts, webhooks, email and direct sending
 
