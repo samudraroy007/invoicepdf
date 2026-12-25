@@ -4,7 +4,7 @@ Built and tested locally only. Nothing has been deployed, and the `2026112800000
 
 ## Flow
 
-upload / reprocess → `startExtraction` (lib/jobs.ts) → `enqueue_extraction_job` (Postgres, durable) → **only after it succeeds**: up to 2 POSTs to the worker function (3 s timeout; errors are logged and ignored) → Netlify answers 202 → `netlify/worker.ts` → `runWorker` (lib/worker.ts, unchanged) → `claim_extraction_job` (cap of 2, fair scheduling, under its own lock) → `extractAndSave` → `complete_extraction_job` → review/export as before.
+upload / reprocess → `startExtraction` (lib/jobs.ts) → `enqueue_extraction_job` (Postgres, durable) → **only after it succeeds**: up to 10 POSTs to the worker function (3 s timeout; errors are logged and ignored) → Netlify answers 202 → `netlify/worker.ts` → `runWorker` (lib/worker.ts, unchanged) → `claim_extraction_job` (cap of 10, fair scheduling, under its own lock) → `extractAndSave` → `complete_extraction_job` → review/export as before.
 
 | Piece | Source | Netlify entry | What it does |
 |---|---|---|---|
@@ -23,7 +23,7 @@ The gap: a worker learned it had lost its lease only when a renewal *succeeded* 
 The fix is local to `lib/worker.ts`, with no migration and the lease length unchanged. Each worker keeps a deadline at 80% of its lease (120 s), timed from when the claim or last successful renewal was **sent**, on its own monotonic clock. The database starts the lease after that moment, so the deadline always falls before `locked_until`. When the deadline passes, the worker aborts its own extraction: the in-flight provider fetch is aborted, no retry or fallback starts, and the run reports `lease_lost` without writing anything. Normal renewals every 30 s keep moving the deadline, so three missed heartbeats in a row are tolerated. Recovery time for a crashed worker is still 150 s.
 
 What remains:
-- An aborted request may still be processed, and billed, on the provider's side. The cap of two leases limits concurrent requests **in flight from our workers**, not provider-side work. For up to one provider timeout after an abort, the provider can still be working on a request we have abandoned.
+- An aborted request may still be processed, and billed, on the provider's side. The cap of ten leases limits concurrent requests **in flight from our workers**, not provider-side work. For up to one provider timeout after an abort, the provider can still be working on a request we have abandoned.
 - The deadline assumes the worker's clock and the database's clock run at the same rate over two minutes, and that the event loop is not blocked for the 30 s safety margin.
 - Tested on PGlite with a stubbed Gemini fetch (`tests/worker.test.ts`, "lease loss during an in-flight provider call"). Real Postgres and a real provider were not used.
 
@@ -41,7 +41,7 @@ The worker URL is public. A rejected call is cheap (milliseconds, nothing loaded
 The rate limit is not authentication. The bearer secret is still checked first, before any configuration read, module load or database call. `extraction-worker.mjs` sets a code-based `rateLimit` of 30 requests per 60 s with `aggregateBy: ["ip", "domain"]`, which Netlify calls "per domain and IP address". That is the only aggregation on Free/Personal/Pro. Free allows 2 code-based rules per project, and this is the only one. Over-limit requests get Netlify's 429.
 
 - **Per client IP only.** It sets no global cap, and an attacker who rotates IPs gets around it (per-domain aggregation is Enterprise with High-Performance Edge only). Netlify also enforces it up to 10 s late.
-- **Legitimate callers.** All of them are our own functions: the upload trigger (at most 2 per upload), the self-chain (at most 1 per run) and the dispatcher (at most 2 per 5 min). A burst of uploads from one function egress IP could go over 30/min. Those extra starts would find both lease slots full anyway. A 429 counts as "not started" in `triggerWorkers`, the upload still succeeds, the job stays durable, and the next dispatch starts it within 5 minutes.
+- **Legitimate callers.** All of them are our own functions: the upload trigger (at most 10 per upload), the self-chain (at most 1 per run) and the dispatcher (at most 10 per 5 min). A burst of uploads from one function egress IP could go over 30/min. Those extra starts would find all lease slots full anyway. A 429 counts as "not started" in `triggerWorkers`, the upload still succeeds, the job stays durable, and the next dispatch starts it within 5 minutes.
 - **Unverified:** that the rule is honoured on a *background* function (the docs list functions generally and don't mention background mode), and whether a 429-blocked request counts as an invocation, bandwidth or credits (the docs don't say). Check the deploy log's post-processing stage for the rule and the usage page after a test.
 
 ## Retries (background functions)

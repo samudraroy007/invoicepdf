@@ -10,6 +10,7 @@ export const BRAND = {
     entity: "[Legal entity name]",
     address: "[Registered business address], India",
     jurisdiction: "India",
-    updated: "December 24, 2026",
+    grievanceOfficer: "[Grievance officer name]", // India: DPDP Act and IT Rules want a named person
+    updated: "December 25, 2026", // changing this asks every customer to accept the Terms again (lib/terms.ts)
   },
 } as const;

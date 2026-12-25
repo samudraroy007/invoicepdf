@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { alert } from "@/lib/alert";
 import { handleWebhook } from "@/lib/billing";
-import { billingDb } from "@/lib/razorpay";
+import { billingDb, razorpay } from "@/lib/razorpay";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
 
 /**
@@ -12,7 +12,7 @@ import { logRepoError, toRepoError } from "@/lib/repo/errors";
 export async function POST(req: Request) {
   const raw = await req.text();
   try {
-    const { status, result } = await handleWebhook(billingDb.client, raw, req.headers, process.env.RAZORPAY_WEBHOOK_SECRET);
+    const { status, result } = await handleWebhook(billingDb.client, raw, req.headers, process.env.RAZORPAY_WEBHOOK_SECRET, (path, body) => razorpay("POST", path, body));
     if (status !== 200) console.warn(`[billing] webhook rejected: ${result}`);
     return NextResponse.json({ ok: status === 200 }, { status });
   } catch (e) {

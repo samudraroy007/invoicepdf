@@ -1,20 +1,21 @@
 @import "tailwindcss";
 
+/* Text colours keep at least 4.5:1 on white, side and their own soft background (WCAG AA). */
 @theme inline {
   --color-canvas: #e9ebef;
   --color-panel: #ffffff;
   --color-side: #f7f8fa;
   --color-line: #eceef2;
   --color-ink: #141a2e;
-  --color-muted: #6b7280;
-  --color-violet: #8b7cf6;
+  --color-muted: #5f6673;
+  --color-violet: #6a55e8;
   --color-violet-soft: #f1effe;
   --color-cyan: #5cc8f2;
-  --color-orange: #f08a3c;
+  --color-orange: #b4540a;
   --color-orange-soft: #fff4ec;
-  --color-green: #2fb36d;
+  --color-green: #1b7a47;
   --color-green-soft: #e8f7ef;
-  --color-red: #e5484d;
+  --color-red: #c9252d;
   --color-red-soft: #fdecec;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
@@ -36,7 +37,7 @@
   @apply rounded-xl border border-line bg-panel;
 }
 @utility btn {
-  @apply inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium sm:min-h-0 cursor-pointer text-ink transition hover:bg-side disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-sm font-medium sm:min-h-0 cursor-pointer text-ink transition hover:bg-side active:scale-[0.98] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-50;
 }
 @utility btn-primary {
   @apply btn border-violet bg-violet text-white hover:bg-violet/90;

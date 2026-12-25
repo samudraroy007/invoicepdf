@@ -37,7 +37,7 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
     <fieldset className="mx-auto flex w-fit gap-1 rounded-full border border-line bg-panel p-1">
       <legend className="sr-only">Billing period</legend>
       <label className={toggleOption}><input type="radio" name="billing-period" value="monthly" defaultChecked className="sr-only" />Monthly</label>
-      <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" className="sr-only" />Yearly <span className="opacity-80">· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
+      <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" className="sr-only" />Yearly <span>· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
     </fieldset>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {PLAN_IDS.map((id) => {
@@ -70,6 +70,10 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
             </ul>
             <div className="mt-8">
               {action ? action(id) : <Link href="/signup" className={`w-full justify-center ${featured ? "btn-primary" : "btn"}`}>Get started with {plan.name}</Link>}
+              <p className="mt-2 text-center text-xs text-muted">
+                Renews automatically at <span className={showMonthly}>{price.label} every month</span><span className={showYearly}>{price.yearly.label} every year</span> until you cancel.
+                {action && <> With bank statements: <span className={showMonthly}>{price.bank.label} every month</span><span className={showYearly}>{price.bank.yearly.label} every year</span>.</>} Cancel anytime in one click. No refunds.
+              </p>
             </div>
           </div>
         );

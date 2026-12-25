@@ -92,12 +92,15 @@ export function createJobQueue(client: () => SupabaseClient): JobQueue {
 /** Live leases and due jobs (either kind), each counted only up to `cap`: all a dispatcher needs to size its starts. */
 export type QueueStats = { active: number; due: number };
 
+/** claim_extraction_job's global cap on live leases. Mirrored here only to avoid starting runs that can't claim. */
+export const MAX_ACTIVE_WORKERS = 10;
+
 /**
  * A snapshot for deciding how many worker runs to start; never the authority (claim_extraction_job re-checks under its
  * lock). "Due" mirrors the claim: queued with run_after reached, or running with an expired lease (crash recovery).
  * Uses this process's clock against the database's; a small skew only shifts a start by one dispatch.
  */
-export async function queueStats(client: () => SupabaseClient, cap = 2, now = new Date()): Promise<QueueStats> {
+export async function queueStats(client: () => SupabaseClient, cap = MAX_ACTIVE_WORKERS, now = new Date()): Promise<QueueStats> {
   const at = now.toISOString();
   const count = async (q: PromiseLike<Res>) => {
     let r: Res;

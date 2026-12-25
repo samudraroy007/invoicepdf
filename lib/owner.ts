@@ -26,7 +26,7 @@ export type Workspace = { ownerId: string; userId: string; member: boolean; plan
 /** Tests swap the client. */
 export const workspaceDb = { client: supabaseAdmin };
 
-const billed = () => (process.env.DATA_STORE || defaultStore()) === "supabase";
+export const billed = () => (process.env.DATA_STORE || defaultStore()) === "supabase";
 
 /** A lookup failure gives the free perks for this request, never an error: perks only add features, page limits are enforced by the queue. */
 async function planOf(userId: string): Promise<{ plan: PlanId | null; bank: boolean }> {
@@ -39,9 +39,9 @@ async function planOf(userId: string): Promise<{ plan: PlanId | null; bank: bool
   }
 }
 
-/** The team that invited this verified email, if any. A lookup failure means "no team": the user keeps their own workspace. */
+/** The team this verified email has joined (an invitation counts only once accepted), if any. A lookup failure means "no team": the user keeps their own workspace. */
 async function teamOwnerOf(email: string): Promise<string | null> {
-  const { data, error } = await workspaceDb.client().from("team_members").select("owner_id").eq("email", email.toLowerCase()).limit(1);
+  const { data, error } = await workspaceDb.client().from("team_members").select("owner_id").eq("email", email.toLowerCase()).not("accepted_at", "is", null).limit(1);
   if (error) console.error("[workspace] team lookup failed");
   return (data as { owner_id: string }[] | null)?.[0]?.owner_id ?? null;
 }

@@ -3,7 +3,7 @@ import { direct } from "@/lib/direct-upload";
 import { MAX_MB } from "@/lib/extract";
 import { ownerId, unauthorized } from "@/lib/owner";
 import { PAGE_LIMIT, UPLOAD_LIMIT, logRepoError, toRepoError } from "@/lib/repo/errors";
-import { createIntent, rejectIntent, UPLOAD_BUCKET } from "@/lib/uploads";
+import { createIntent, rejectIntent, STORAGE_FULL, storageFull, UPLOAD_BUCKET } from "@/lib/uploads";
 import { effectiveLimit, planPageLimit } from "@/lib/billing";
 import { quotaLimits } from "@/lib/usage";
 import { sanitizeFileName } from "@/lib/upload";
@@ -34,6 +34,7 @@ export async function POST(req: Request) {
 
   try {
     const sb = client();
+    if (await storageFull(sb, owner, size)) return bad(STORAGE_FULL, 429);
     const maxPages = effectiveLimit(await planPageLimit(() => sb, owner), quotaLimits().maxPagesMonth);
     const intent = await createIntent(sb, owner, sanitizeFileName(fileName), size, sha256, { maxPages });
     // This owner's identical file was already hash-verified and finalized: no upload URL, finalize returns that document.

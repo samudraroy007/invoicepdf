@@ -7,7 +7,7 @@ import type { Client, ExportTemplate, TemplateColumn } from "@/lib/schema";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 /** Sends JSON to one of the workspace routes; the server's error text, or null when it worked. */
-async function send(url: string, method: "POST" | "DELETE", body: unknown): Promise<string | null> {
+async function send(url: string, method: "POST" | "PATCH" | "DELETE", body: unknown): Promise<string | null> {
   try {
     const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     return res.ok ? null : ((await res.json().catch(() => null))?.error ?? "That didn't work. Try again.");
@@ -143,7 +143,7 @@ export function TeamManager({ members, seats }: { members: string[]; seats: numb
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">{seats === Infinity ? `${members.length + 1} users, no limit.` : `${members.length + 1} of ${seats} users.`} Members work in your documents, clients and templates and use your monthly pages. They sign up or log in with the email you add here; billing stays with you.</p>
+      <p className="text-sm text-muted">{seats === Infinity ? `${members.length + 1} users, no limit.` : `${members.length + 1} of ${seats} users.`} Members work in your documents, clients and templates and use your monthly pages. They sign up or log in with the email you add here and accept your invitation; billing stays with you.</p>
       <form onSubmit={add} className="flex gap-2">
         <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="colleague@yourfirm.com" aria-label="Team member email" required disabled={full} />
         <button className="btn-primary shrink-0" disabled={busy || full}><Plus className="size-4" aria-hidden /> Add member</button>
@@ -161,6 +161,31 @@ export function TeamManager({ members, seats }: { members: string[]; seats: numb
         </ul>
       )}
     </div>
+  );
+}
+
+/** Shown to someone who was invited: nothing is shared until they accept. */
+export function TeamInvite({ invite }: { invite: { ownerId: string; from: string } }) {
+  const { busy, error, run } = useAction();
+  return (
+    <section className="card space-y-3 p-4" aria-label="Team invitation">
+      <p className="text-sm"><strong>{invite.from}</strong> invited you to their team. If you join, you work in their workspace: they can see and delete everything you upload from then on. Accept only if you know this person.</p>
+      <div className="flex gap-2">
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => run(() => send("/api/team", "PATCH", { accept: invite.ownerId }))}>Join team</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => run(() => send("/api/team", "PATCH", { leave: true }))}>Decline</button>
+      </div>
+      <Err error={error} />
+    </section>
+  );
+}
+
+export function LeaveTeam() {
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <button type="button" className="btn" disabled={busy} onClick={() => confirm("Leave this team? You go back to your own workspace. What you uploaded stays with the team.") && run(() => send("/api/team", "PATCH", { leave: true }))}>Leave team</button>
+      <Err error={error} />
+    </>
   );
 }
 

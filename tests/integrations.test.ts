@@ -76,7 +76,7 @@ test("exports use the remembered account; suppliers without one keep the default
 test("webhook addresses: https and public names only; private networks are blocked at connection time", () => {
   assert.equal(hooks.urlProblem("https://hooks.zapier.com/hooks/catch/1/abc"), null);
   for (const u of ["http://x.com", "https://127.0.0.1/a", "https://[::1]/", "https://localhost/", "https://x.com:8443/", "https://u:p@x.com/", "ftp://x.com", "", null, "https://2130706433/"]) assert.ok(hooks.urlProblem(u), String(u));
-  for (const ip of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.0.9", "172.20.0.1", "0.0.0.0", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1"]) assert.ok(hooks.privateAddress(ip), ip);
+  for (const ip of ["::127.0.0.1", "::ffff:0:127.0.0.1", "64:ff9b:1::a9fe:a9fe", "2001::1", "127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.0.9", "172.20.0.1", "0.0.0.0", "::1", "::", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1"]) assert.ok(hooks.privateAddress(ip), ip);
   for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) assert.ok(!hooks.privateAddress(ip), ip);
 });
 

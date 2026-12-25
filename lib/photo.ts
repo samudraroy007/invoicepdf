@@ -127,6 +127,28 @@ async function png(b: Uint8Array): Promise<Image> {
   return { width, height, rotate: 0, data: await pump(out, new CompressionStream("deflate")), dict: `/ColorSpace ${device} ${params(8)}` };
 }
 
+/** Long side kept by shrinkPhoto: about 200 DPI on the page below, well above the quality check's 120. */
+const SHRUNK_SIDE = 2400;
+
+/** Browser only: the photo re-saved smaller as a JPEG, EXIF rotation applied. The original when that isn't smaller or can't be done. */
+export async function shrinkPhoto(file: Blob): Promise<Blob> {
+  try {
+    const img = await createImageBitmap(file);
+    const scale = Math.min(1, SHRUNK_SIDE / Math.max(img.width, img.height));
+    const canvas = new OffscreenCanvas(Math.round(img.width * scale), Math.round(img.height * scale));
+    const g = canvas.getContext("2d")!;
+    g.fillStyle = "#fff"; // JPEG has no transparency: screenshots go onto white paper
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(img, 0, 0, canvas.width, canvas.height);
+    img.close();
+    const small = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+    return small.size < file.size ? small : file;
+  } catch {
+    return file;
+  }
+}
+
 /** The photo as a one-page PDF. Throws an Error whose message is safe to show the customer. Same bytes in, same bytes out. */
 export async function photoToPdf(bytes: Uint8Array): Promise<Uint8Array> {
   const img = await Promise.resolve().then(() => (isJpeg(bytes) ? jpeg(bytes) : isPng(bytes) ? png(bytes) : Promise.reject(bad())))

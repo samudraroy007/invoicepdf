@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InvoicePDF explained in pictures</title>
+<meta name="claude:search" content="A picture guide to the InvoicePDF project in very simple words: what it does, how a bill travels from upload to Excel, plans and prices, safety, data storage, staff admin site, code folders and the launch checklist. Boxes, arrows and short captions.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&display=swap">
+<style>
+/* layout: one column of picture cards; flows go sideways on wide screens, downward on phones */
+:root{--bg:#f3f5fa;--card:#fff;--ink:#1a2038;--mute:#565f7d;--line:#d5daea;--blue:#2f4fd6;--blue-s:#e8edff;--green:#11764a;--green-s:#e0f4ea;--amber:#8a5a00;--amber-s:#fff0cf;--red:#b42335;--red-s:#ffe4e7;
+--d:"Bricolage Grotesque",system-ui,sans-serif;--b:"Atkinson Hyperlegible",system-ui,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10131f;--card:#1a1e30;--ink:#e9ecf8;--mute:#a7aecb;--line:#323852;--blue:#93a6ff;--blue-s:#232c57;--green:#6fd6a4;--green-s:#14372a;--amber:#f2c35c;--amber-s:#3b2e0f;--red:#ff98a3;--red-s:#431c24;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10131f;--card:#1a1e30;--ink:#e9ecf8;--mute:#a7aecb;--line:#323852;--blue:#93a6ff;--blue-s:#232c57;--green:#6fd6a4;--green-s:#14372a;--amber:#f2c35c;--amber-s:#3b2e0f;--red:#ff98a3;--red-s:#431c24;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 var(--b)}
+main{max-width:940px;margin:0 auto;padding:32px 16px 80px;display:flex;flex-direction:column;gap:20px}
+h1,h2,h3{font-family:var(--d);line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:clamp(2rem,6vw,3rem)}h2{font-size:1.55rem}h3{font-size:1.05rem}
+p{margin:0;max-width:65ch}
+nav{display:flex;flex-wrap:wrap;gap:8px}
+nav a{color:var(--blue);background:var(--blue-s);padding:5px 12px;border-radius:99px;text-decoration:none;font-size:.9rem}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px;scroll-margin-top:12px}
+.say{color:var(--mute)}
+.flow{display:flex;gap:6px;align-items:stretch}
+.flow>.box{flex:1;min-width:0}
+.flow>.to{align-self:center;color:var(--mute);font-weight:700}
+.to::after{content:"→"}
+.box{border:2px solid var(--line);border-radius:12px;padding:12px;font-size:.93rem;line-height:1.4;overflow-wrap:anywhere}
+.box b{display:block;font-family:var(--d);font-size:1rem;margin-bottom:2px}
+.ic{display:block;font-size:1.8rem;line-height:1.3}
+.blue{background:var(--blue-s);border-color:var(--blue)}.green{background:var(--green-s);border-color:var(--green)}
+.amber{background:var(--amber-s);border-color:var(--amber)}.red{background:var(--red-s);border-color:var(--red)}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.down{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.down>.to{align-self:center;color:var(--mute);font-weight:700}.down>.to::after{content:"↓"}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.93rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-family:var(--d)}
+code{font-size:.86em;background:var(--blue-s);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.tag{display:inline-block;border-radius:99px;padding:1px 10px;font-size:.85rem;font-weight:700}
+.tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.tree li{border-left:4px solid var(--blue);padding:4px 12px}
+details{border:1px solid var(--line);border-radius:10px;padding:10px 14px}summary{cursor:pointer;font-weight:700}
+details .scroll{margin-top:8px}
+@media (max-width:680px){.flow{flex-direction:column}.flow>.to::after{content:"↓"}section{padding:16px}}
+</style>
+</head>
+<body>
+<main>
+<header style="display:flex;flex-direction:column;gap:12px">
+<h1>InvoicePDF, explained with pictures</h1>
+<p class="say">A robot helper that reads bills and types them into Excel for bookkeepers, so people don't have to.</p>
+<div class="flow">
+ <div class="box"><span class="ic">📄</span><b>Bill goes in</b>PDF or photo</div><div class="to"></div>
+ <div class="box blue"><span class="ic">🤖</span><b>Robot reads it</b>Name, date, items, money</div><div class="to"></div>
+ <div class="box amber"><span class="ic">🧐</span><b>You check it</b>Doubtful bits are highlighted</div><div class="to"></div>
+ <div class="box green"><span class="ic">📊</span><b>Excel comes out</b>Or straight into accounting software</div>
+</div>
+<nav aria-label="Sections"><a href="#places">3 websites</a><a href="#screens">Screens</a><a href="#journey">A bill's journey</a><a href="#read">Reading</a><a href="#checks">Checks</a><a href="#exports">Exports</a><a href="#extras">Extras</a><a href="#money">Money</a><a href="#safety">Safety</a><a href="#memory">Database</a><a href="#world">Outside helpers</a><a href="#admin">Admin</a><a href="#code">Code</a><a href="#launch">Before launch</a></nav>
+</header>
+
+<section id="places">
+<h2>1. Three websites in one project</h2>
+<div class="grid">
+ <div class="box"><span class="ic">🪧</span><b>Shop window</b>Public pages: home, pricing, contact, terms, privacy, data agreement, refund, accessibility. Anyone can look.</div>
+ <div class="box blue"><span class="ic">🏠</span><b>Customer's room</b>The app at <code>/app</code>. You need to sign in (Google only, for now).</div>
+ <div class="box amber"><span class="ic">🔑</span><b>Staff office</b>The <code>admin-hub/</code> folder: a separate small website just for you and your staff.</div>
+</div>
+<p class="say">Signing in the first time: Google → tick "I accept the Terms and I'm 18+" → you're in.</p>
+</section>
+
+<section id="screens">
+<h2>2. The screens inside the app</h2>
+<div class="grid">
+ <div class="box"><span class="ic">🏁</span><b>Overview</b>Your dashboard: counts and a monthly chart.</div>
+ <div class="box"><span class="ic">⬆️</span><b>Upload invoices</b>Drag and drop many files at once.</div>
+ <div class="box"><span class="ic">🗂️</span><b>Documents</b>List of all bills. Open one: PDF on one side, typed values on the other.</div>
+ <div class="box"><span class="ic">📤</span><b>Exports</b>Download your files.</div>
+ <div class="box"><span class="ic">🏦</span><b>Bank statements</b>Paid extra: reads bank statements.</div>
+ <div class="box"><span class="ic">🧹</span><b>Spreadsheet Cleaner</b>Tidies a messy sheet.</div>
+ <div class="box"><span class="ic">💳</span><b>Plan and billing</b>Your plan, pages used, upgrade or cancel.</div>
+ <div class="box"><span class="ic">⚙️</span><b>Settings</b>Name, team, clients, templates, keys, connections, download my data, delete account.</div>
+</div>
+</section>
+
+<section id="journey">
+<h2>3. The journey of one bill</h2>
+<div class="down">
+ <div class="box"><b>① You drop a file</b>Limits: 20 MB, 50 pages, 50 files at once. A photo (JPG/PNG) is turned into a PDF first.</div><div class="to"></div>
+ <div class="box"><b>② The file flies straight to storage</b>Your browser gets a one-time "upload ticket" and sends the file directly into the private cupboard (Supabase Storage). The website itself never carries the heavy box.</div><div class="to"></div>
+ <div class="box amber"><b>③ The doorman looks at it</b>Is it really a PDF? Locked with a password? Blurry, faint, sideways, handwritten? A bad one waits <span class="tag amber">On hold</span> until you press "Continue anyway".</div><div class="to"></div>
+ <div class="box blue"><b>④ It joins the waiting line</b><span class="tag blue">Queued</span> A note is written in the database: "read this one". The note can't get lost if a computer crashes.</div><div class="to"></div>
+ <div class="box blue"><b>⑤ A worker picks it up</b><span class="tag blue">Processing</span> Only 2 bills are read at a time, shared fairly between customers. A clock checks every 5 minutes for forgotten ones.</div><div class="to"></div>
+ <div class="box amber"><b>⑥ You check it</b><span class="tag amber">Needs review</span> Fix anything wrong. Your changes are remembered.</div><div class="to"></div>
+ <div class="box green"><b>⑦ Done</b><span class="tag green">Ready</span> Export it or send it.</div>
+</div>
+<div class="box red"><b>If something breaks</b><span class="tag red">Failed</span> You see a plain message and a "Reprocess" button. Temporary problems are retried automatically, waiting longer each time.</div>
+<h3>The worker's "I'm still here" trick</h3>
+<div class="flow">
+ <div class="box blue"><b>Worker takes a bill</b>and holds a 150-second ticket.</div><div class="to"></div>
+ <div class="box"><b>Every 30 seconds</b>it says "still working!" and the ticket is renewed.</div><div class="to"></div>
+ <div class="box amber"><b>Goes silent?</b>The ticket runs out and another worker takes over. Nothing is saved twice.</div>
+</div>
+</section>
+
+<section id="read">
+<h2>4. How the robot reads</h2>
+<p class="say">It has a first choice, a backup, and a simple last resort.</p>
+<div class="flow">
+ <div class="box blue"><span class="ic">🥇</span><b>Gemini (Google AI)</b>Reads typed and scanned bills.</div><div class="to"></div>
+ <div class="box"><span class="ic">🥈</span><b>OpenRouter AI</b>Used when Gemini is busy or down. Reads only PDFs with real text.</div>
+ <div class="box"><span class="ic">📏</span><b>No AI set up?</b>Simple text-matching rules. Typed PDFs only.</div>
+</div>
+<div class="box red"><b>Privacy rule on the live site</b>Free AI may learn from what you send it, so the live site refuses to use it. Gemini turns on only after you pay Google and set <code>GEMINI_PAID_TIER=true</code>. Until then the live site runs on the simple rules.</div>
+<p class="say">The AI must answer in a fixed form (supplier, number, date, currency, totals, every line item). A blank stays blank. It is never turned into 0. Words printed inside a bill are treated as text, not as orders to the robot.</p>
+</section>
+
+<section id="checks">
+<h2>5. The maths teacher checks the work</h2>
+<p class="say">It only puts red flags. It never changes a number.</p>
+<div class="grid">
+ <div class="box red"><b>Does it add up?</b>100 − 0 discount + 18 tax = 118, but the total says 181 🚩</div>
+ <div class="box red"><b>Each line</b>2 × 50 should be 100 🚩 if it isn't</div>
+ <div class="box amber"><b>Missing?</b>No supplier, number, date, currency or total</div>
+ <div class="box amber"><b>Odd dates</b>Due before issued, or a date in the future</div>
+ <div class="box amber"><b>Twins</b>Same bill uploaded twice (would be paid twice)</div>
+ <div class="box amber"><b>Tax codes</b>GSTIN, VAT and HSN look correct?</div>
+ <div class="box amber"><b>Look-alikes</b>8 read as 3, O read as 0</div>
+ <div class="box amber"><b>Unsure</b>The AI itself says "I'm not sure about this one"</div>
+</div>
+</section>
+
+<section id="exports">
+<h2>6. Getting the data out</h2>
+<div class="flow">
+ <div class="box green"><span class="ic">✅</span><b>Checked bills</b></div><div class="to"></div>
+ <div class="box"><b>Download a file</b>Excel (summary, line items, problems), CSV, Tally, Zoho Books, QuickBooks, Xero, or your own column layout</div>
+ <div class="box"><b>Send it directly</b>Xero (as drafts), QuickBooks (US, dollars only), Tally on your own computer</div>
+ <div class="box"><b>Tell other software</b>API keys and "webhooks": a signed ping when a bill is read or reviewed</div>
+</div>
+<p class="say">It remembers which account each supplier belongs to, and blocks sending the same bill twice. Files are protected against sneaky spreadsheet formulas.</p>
+</section>
+
+<section id="extras">
+<h2>7. The extra toys</h2>
+<div class="grid">
+ <div class="box"><span class="ic">🏦</span><b>Bank statements</b>Free text reader first; kept only if the running balance adds up, otherwise AI. Keeps only the last 4 digits of the account.</div>
+ <div class="box"><span class="ic">🧹</span><b>Spreadsheet Cleaner</b>Finds duplicates, blanks, bad dates and messy formats. You pick the fixes. Runs fully in your browser, no AI.</div>
+ <div class="box"><span class="ic">📁</span><b>Client folders</b>One folder per client. Pro and Business.</div>
+ <div class="box"><span class="ic">👨‍👩‍👧</span><b>Team</b>Invite people by email. They share your documents only after they accept.</div>
+ <div class="box"><span class="ic">📧</span><b>Email a bill in</b>Send it to your private address. Off until it is set up.</div>
+ <div class="box"><span class="ic">🚨</span><b>Error alarm</b>Pings you on Discord or Slack when something breaks.</div>
+</div>
+</section>
+
+<section id="money">
+<h2>8. Money</h2>
+<p class="say">You pay per month for a bucket of pages. Price depends on the visitor's country (the site detects it; nobody can pick).</p>
+<div class="scroll"><table>
+<tr><th>Plan</th><th>Pages a month</th><th>USA</th><th>India</th><th>Files kept</th></tr>
+<tr><td>Free</td><td>20</td><td>$0</td><td>₹0</td><td>3 days</td></tr>
+<tr><td>Starter</td><td>150</td><td>$38.99</td><td>₹1,998.99</td><td>90 days</td></tr>
+<tr><td>Pro (suggested)</td><td>350</td><td>$78.99</td><td>₹4,498.99</td><td>1 year</td></tr>
+<tr><td>Business</td><td>1,200</td><td>$158.99</td><td>₹8,998.99</td><td>2 years</td></tr>
+<tr><td>API</td><td>2,000</td><td>$198.99</td><td>₹16,998.99</td><td>1 year</td></tr>
+</table></div>
+<div class="grid">
+ <div class="box"><b>Pay yearly</b>Pay 10 months, get 12.</div>
+ <div class="box"><b>Leftovers</b>Unused pages move to next month, once.</div>
+ <div class="box"><b>Top-up</b>100 extra pages: $25 or ₹1,299. Paid plans only.</div>
+ <div class="box"><b>Bank add-on</b>About $25 or ₹1,299 more a month.</div>
+</div>
+<p class="say">Cheaper countries pay less in dollars (for example Starter is $28, $21 or $16 before the ".99").</p>
+<h3>How paying works (Razorpay)</h3>
+<div class="flow">
+ <div class="box"><b>You click a plan</b></div><div class="to"></div>
+ <div class="box"><b>Razorpay's window</b>takes your card or UPI</div><div class="to"></div>
+ <div class="box amber"><b>Razorpay phones our server</b>with a secret signature</div><div class="to"></div>
+ <div class="box green"><b>Signature matches?</b>Plan switches on</div>
+</div>
+<p class="say">The browser saying "I paid!" unlocks nothing. Only Razorpay's signed message does.</p>
+</section>
+
+<section id="safety">
+<h2>9. Keeping things safe</h2>
+<div class="down">
+ <div class="box"><b>🚪 Front gate</b>Not signed in? No app, no data. Other websites can't use your login.</div>
+ <div class="box"><b>🐢 Speed limit</b>300 requests a minute per person, 30 for costly actions. Also caps on storage (10 MB per plan page) and reads per day (3 × your pages).</div>
+ <div class="box"><b>👀 Only your own things</b>The database itself lets you read only your own rows. Writing goes through the server.</div>
+ <div class="box"><b>🔒 Locked cupboard</b>PDFs are private. Links to view them expire quickly.</div>
+ <div class="box"><b>🧱 Browser shield</b>Only our own scripts and Razorpay may run on a page. Webhooks can't reach inside our own network.</div>
+ <div class="box"><b>🧽 Auto clean-up</b>Old files are deleted on time (3 days free, up to 2 years). You can keep them longer before then, or delete your whole account, which also cancels billing.</div>
+</div>
+</section>
+
+<section id="memory">
+<h2>10. The filing cabinet (database)</h2>
+<div class="grid">
+ <div class="box"><b>People</b><code>profiles</code> <code>team_members</code> <code>blocked_emails</code></div>
+ <div class="box"><b>Bills</b><code>documents</code> <code>invoices</code> <code>invoice_line_items</code> <code>clients</code> <code>export_templates</code> <code>exports</code> <code>supplier_accounts</code></div>
+ <div class="box"><b>Waiting line</b><code>extraction_jobs</code> <code>upload_intents</code> <code>provider_cooldowns</code> <code>extraction_starts</code></div>
+ <div class="box"><b>Money</b><code>subscriptions</code> <code>billing_events</code> <code>usage_records</code> <code>page_topups</code></div>
+ <div class="box"><b>Connections</b><code>api_keys</code> <code>webhooks</code> <code>inbound_addresses</code> <code>accounting_connections</code> <code>accounting_sends</code></div>
+ <div class="box"><b>Staff and safety</b><code>admin_users</code> <code>admin_audit_logs</code> <code>audit_logs</code> <code>rate_limits</code></div>
+</div>
+<p class="say">Each change to the cabinet is a numbered file in <code>supabase/migrations/</code>. Run <code>supabase/check_migrations.sql</code> to see which are applied. <code>bank_statements</code> and <code>bank_transactions</code> exist but are unused; statements live in <code>documents</code>. On your own computer a simple <code>data/</code> folder can stand in for the database.</p>
+</section>
+
+<section id="world">
+<h2>11. Outside helpers</h2>
+<div class="scroll"><table>
+<tr><th>Helper</th><th>Its job</th></tr>
+<tr><td>🌐 Netlify</td><td>Runs the main website and the background worker</td></tr>
+<tr><td>▲ Vercel</td><td>Runs the staff admin site</td></tr>
+<tr><td>🗄️ Supabase</td><td>Sign-in, database, private file storage</td></tr>
+<tr><td>💳 Razorpay</td><td>Takes payments</td></tr>
+<tr><td>🤖 Gemini / OpenRouter</td><td>AI reading</td></tr>
+<tr><td>📧 Postmark</td><td>Receives emailed bills</td></tr>
+<tr><td>📚 Xero / QuickBooks</td><td>Receive bills you send</td></tr>
+<tr><td>🚨 Discord / Slack</td><td>Error alarms</td></tr>
+</table></div>
+<p class="say">Built with Next.js, React, TypeScript and Tailwind.</p>
+</section>
+
+<section id="admin">
+<h2>12. The staff office (admin hub)</h2>
+<div class="flow">
+ <div class="box"><b>Google sign-in</b></div><div class="to"></div>
+ <div class="box"><b>6-digit phone code</b></div><div class="to"></div>
+ <div class="box"><b>Are you on the staff list?</b></div><div class="to"></div>
+ <div class="box green"><b>You're in</b>Auto sign-out after 15 quiet minutes</div>
+</div>
+<div class="grid">
+ <div class="box"><b>Dashboard</b>Big numbers</div>
+ <div class="box"><b>Customers</b>Plan, pages, documents; change plan, block or delete</div>
+ <div class="box"><b>Subscriptions</b>Cancel a plan, see payments</div>
+ <div class="box"><b>Failed jobs</b>What didn't work</div>
+ <div class="box"><b>Admin users</b>Add or remove staff</div>
+ <div class="box"><b>Audit log</b>Who did what, when</div>
+</div>
+</section>
+
+<section id="code">
+<h2>13. Where the code lives</h2>
+<ul class="tree">
+<li><code>app/</code> the pages, and <code>app/api/</code> the doors the pages knock on</li>
+<li><code>components/</code> the building blocks on screen (buttons, tables, editor)</li>
+<li><code>lib/</code> the brains (table below)</li>
+<li><code>netlify/</code> background worker and 5-minute alarm clock</li>
+<li><code>supabase/</code> database changes</li>
+<li><code>admin-hub/</code> the staff website</li>
+<li><code>tests/</code> robot exams that check the code: <code>npm test</code></li>
+<li><code>scripts/</code> chores: create Razorpay plans, back up, cancel a subscription, make a sample bill, safety checks before deploy</li>
+<li><code>docs/</code> notes and this page · <code>samples/</code> a fake bill · <code>proxy.ts</code> the front gate</li>
+</ul>
+<details><summary>The brains, file by file</summary>
+<div class="scroll"><table>
+<tr><th>Job</th><th>Files in <code>lib/</code></th></tr>
+<tr><td>Take uploads</td><td><code>uploads</code> <code>upload</code> <code>upload-direct</code> <code>direct-upload</code> <code>ingest</code> <code>store-upload</code> <code>photo</code> <code>inbound</code> <code>quality</code> <code>quality-messages</code></td></tr>
+<tr><td>Line and worker</td><td><code>jobs</code> <code>queue</code> <code>worker</code> <code>dispatch</code> <code>pipeline</code> <code>sweep</code> <code>autorefresh</code></td></tr>
+<tr><td>Read and check</td><td><code>extract</code> <code>schema</code> <code>statement</code> <code>validate</code> <code>revalidate</code> <code>review</code> <code>tax-ids</code></td></tr>
+<tr><td>Send out</td><td><code>export</code> <code>export-formats</code> <code>accounting</code> <code>webhooks</code> <code>integrations-db</code></td></tr>
+<tr><td>Money</td><td><code>pricing</code> <code>billing</code> <code>razorpay</code> <code>usage</code> <code>region</code> <code>display-pricing</code></td></tr>
+<tr><td>People and safety</td><td><code>auth</code> <code>owner</code> <code>team</code> <code>account</code> <code>terms</code> <code>api-keys</code> <code>rate-limit</code> <code>csp</code> <code>retention</code></td></tr>
+<tr><td>Storage</td><td><code>repo/</code> (database or local folder) <code>db</code> <code>files</code> <code>storage</code> <code>supabase/</code></td></tr>
+<tr><td>Other</td><td><code>cleaner/</code> <code>brand</code> <code>env</code> <code>alert</code> <code>format</code></td></tr>
+</table></div></details>
+</section>
+
+<section id="launch">
+<h2>14. Before taking real money</h2>
+<p class="say">As of 25 December 2026. Items about live settings are reminders: this guide did not look at your live accounts.</p>
+<div class="grid">
+ <div class="box red"><b>Fill in the blanks</b>Company name, address, grievance officer and support email are still placeholders in <code>lib/brand.ts</code>.</div>
+ <div class="box amber"><b>Live Razorpay</b>Create live plans and turn on webhook events (including <code>order.paid</code>).</div>
+ <div class="box amber"><b>Paid AI</b>Enable Google billing, then set <code>GEMINI_PAID_TIER=true</code>.</div>
+ <div class="box amber"><b>Database and keys</b>Apply any missing migrations; add the keys for email, Xero and QuickBooks.</div>
+ <div class="box amber"><b>Save your work</b>The latest safety changes are not committed yet on branch <code>launch-fixes</code>.</div>
+ <div class="box"><b>Old notes</b><code>README.md</code> and parts of <code>docs/architecture.md</code> describe an earlier version (for example "no login").</div>
+</div>
+</section>
+</main>
+</body>
+</html>

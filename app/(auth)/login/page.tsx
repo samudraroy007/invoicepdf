@@ -6,7 +6,7 @@ import { safeNext } from "@/lib/auth";
 import { authConfigured } from "@/lib/supabase/config";
 import { BRAND } from "@/lib/brand";
 
-export const metadata: Metadata = { title: "Log in" };
+export const metadata: Metadata = { title: "Log in", description: `Log in to ${BRAND.name}.` };
 
 const NOTICE: Record<string, string> = {
   link: "That link is invalid or has expired. Continue with Google below.",

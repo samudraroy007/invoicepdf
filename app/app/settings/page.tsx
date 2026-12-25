@@ -5,7 +5,7 @@ import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen,
 import { logOut } from "@/app/(auth)/actions";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
-import { AccountingApps, ApiKeysManager, ClientsManager, InboundEmail, TeamManager, TemplatesManager, WebhooksManager } from "@/components/WorkspaceSettings";
+import { AccountingApps, ApiKeysManager, ClientsManager, InboundEmail, LeaveTeam, TeamManager, TemplatesManager, WebhooksManager } from "@/components/WorkspaceSettings";
 import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
 import { listApiKeys } from "@/lib/api-keys";
 import { getAddress, inboundDomain } from "@/lib/inbound";
@@ -21,6 +21,7 @@ import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
 import { cookies, headers } from "next/headers";
+import { RETENTION_DAYS } from "@/lib/retention";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -114,7 +115,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
           </Field>
         </div>
         <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 accent-violet" defaultChecked name="notify" />
+          <input type="checkbox" className="mt-0.5 accent-violet" name="notify" />
           <span><span className="font-medium">Email me when a batch finishes</span><span className="block text-muted">Sent once all documents in an upload are processed.</span></span>
         </label>
         <div className="flex justify-end"><button type="button" className="btn-primary">Save preferences</button></div>
@@ -135,7 +136,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
       )}
 
       <Section icon={Users} title="Team" description="Every paid plan: unlimited people share one workspace.">
-        {ws.member ? <p className="text-sm text-muted">You&apos;re a member of a team. Your team owner manages members and billing.</p>
+        {ws.member ? <><p className="text-sm text-muted">You&apos;re a member of a team. Your team owner manages members and billing.</p><LeaveTeam /></>
           : !me ? <p className="text-sm text-muted">Teams need accounts, which aren&apos;t connected on this server.</p>
           : ws.perks.users > 1 ? (members ? <TeamManager members={members} seats={ws.perks.users} /> : <p role="alert" className="text-sm text-red">The team couldn&apos;t be loaded. Reload to try again.</p>)
           : upsell("Add as many colleagues as you like with any paid plan.")}
@@ -178,14 +179,15 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
 
       <Section icon={Database} title="Your data" description="Documents and exports stored by this workspace.">
         <p className="text-sm text-muted">
-          For your privacy, each uploaded PDF and its extracted data are permanently deleted {ws.perks.retentionDays} days after upload on your plan,
-          unless you choose to keep them longer. Select documents on the{" "}
-          <Link href="/app/documents" className="text-violet hover:underline">Documents</Link> page to export or permanently delete them.
+          For your privacy, each uploaded PDF and its extracted data are permanently deleted {ws.perks.retentionDays} days after upload on your plan.
+          {ws.perks.retentionDays > RETENTION_DAYS && "You can choose to keep them longer. "}Select documents on the{" "}
+          <Link href="/app/documents" className="text-violet underline">Documents</Link> page to export or permanently delete them.
           Exported files you&apos;ve downloaded are not affected.
         </p>
         <div className="flex flex-wrap gap-2">
           <Link href="/app/documents" className="btn">Manage documents</Link>
           <Link href="/app/exports" className="btn">Export history</Link>
+          <a href="/api/account/export" download className="btn">Download my data</a>
         </div>
         {me ? <DeleteAccountForm email={me.email} /> : (
           <div className="rounded-xl border border-line p-4">

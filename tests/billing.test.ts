@@ -54,7 +54,8 @@ function delivery(event: string, o: { id?: string; status?: string; at?: number;
   });
   return { raw, headers: new Headers({ "x-razorpay-signature": sign(raw), "x-razorpay-event-id": o.eventId ?? randomUUID() }) };
 }
-const send = (d: { raw: string; headers: Headers }) => handleWebhook(client, d.raw, d.headers, SECRET);
+const undone: string[] = []; // Razorpay calls the webhook made
+const send = (d: { raw: string; headers: Headers }) => handleWebhook(client, d.raw, d.headers, SECRET, async (path) => void undone.push(path));
 const row = async (id = "sub_A") => (await db.query<{ status: string; current_period_end: Date; plan: string; monthly_page_limit: number; last_event_at: Date }>("select * from public.subscriptions where provider_subscription_id = $1", [id])).rows[0];
 const created = (user = USER_A, id = "sub_A", planId = "plan_PROININR0001") =>
   db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit) values ($1, 'pro', 'created', $2, $3, $4)", [user, id, planId, PLANS.pro.monthlyPages]);
@@ -376,4 +377,40 @@ test("change: a new billing period resets the charges left; the same period leav
   await to("month");
   await to("year");
   assert.deepEqual(calls.map((c) => c.body.remaining_count), [120, undefined]);
+});
+
+test("paid twice: the second subscription is cancelled and its charge refunded, once, in any event order", async () => {
+  await created();
+  await created(USER_A, "sub_B");
+  await send(delivery("subscription.activated"));
+  undone.length = 0;
+  assert.equal((await send(delivery("subscription.activated", { id: "sub_B" }))).result, "duplicate_subscription");
+  assert.deepEqual(undone, ["/subscriptions/sub_B/cancel"]);
+  assert.equal((await row("sub_B")).status, "cancelled");
+  // The charge arrives later, older than what was already seen.
+  const raw = JSON.stringify({ entity: "event", event: "subscription.charged", created_at: T0 - 5, payload: {
+    subscription: { entity: { id: "sub_B", status: "active", plan_id: "plan_PROININR0001", notes: { app: "invoicepdf" } } }, payment: { entity: { id: "pay_2" } } } });
+  const charged = { raw, headers: new Headers({ "x-razorpay-signature": sign(raw), "x-razorpay-event-id": "evt_charge" }) };
+  undone.length = 0;
+  assert.equal((await send(charged)).result, "duplicate_subscription");
+  assert.deepEqual(undone, ["/subscriptions/sub_B/cancel", "/payments/pay_2/refund"]);
+  assert.equal((await send(charged)).result, "duplicate", "a redelivery refunds nothing");
+  assert.equal(undone.length, 2);
+  assert.equal((await row("sub_A")).status, "active", "the first plan is untouched");
+});
+
+test("subscribe: a paid earlier checkout refuses a second one; an unpaid one is closed first", async () => {
+  await created();
+  const sent: string[] = [];
+  let status = "authenticated";
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    sent.push(`${init?.method} ${String(url).replace("https://api.razorpay.com/v1", "")}`);
+    return Response.json({ id: "sub_new", status });
+  }) as typeof fetch;
+  assert.equal((await sub({ plan: "pro", interval: "month" })).status, 409);
+  assert.deepEqual(sent, ["GET /subscriptions/sub_A"]);
+  status = "created";
+  sent.length = 0;
+  assert.equal((await sub({ plan: "pro", interval: "month" })).status, 200);
+  assert.deepEqual(sent, ["GET /subscriptions/sub_A", "POST /subscriptions/sub_A/cancel", "POST /subscriptions"]);
 });

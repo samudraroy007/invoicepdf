@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, CloudUpload, Copy, FileText, Info, LoaderCircle, RotateCw, X } from "lucide-react";
 import { fileSize } from "@/lib/format";
-import { isPhoto, photoPdfName, photoToPdf } from "@/lib/photo";
+import { isPhoto, photoPdfName, photoToPdf, shrinkPhoto } from "@/lib/photo";
 import { SUPABASE_URL } from "@/lib/supabase/config";
 import { applyResults, queueFiles, type QueueItem, type Uploaded, type UploadResult } from "@/lib/upload";
 import { sendDirect } from "@/lib/upload-direct";
@@ -29,11 +29,11 @@ function send(form: FormData, onProgress: (pct: number) => void, xhrRef: { curre
   });
 }
 
-/** Photos become PDFs here, so size, checksum and duplicate checks all see the file that is stored. */
+/** Photos are shrunk and become PDFs here, so size, checksum and duplicate checks all see the file that is stored. */
 async function asPdf(file: File): Promise<File> {
   try {
     if (!isPhoto(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) return file;
-    return new File([(await photoToPdf(new Uint8Array(await file.arrayBuffer()))) as BlobPart], photoPdfName(file.name), { type: "application/pdf" });
+    return new File([(await photoToPdf(new Uint8Array(await (await shrinkPhoto(file)).arrayBuffer()))) as BlobPart], photoPdfName(file.name), { type: "application/pdf" });
   } catch {
     return file; // queueFiles then lists it as a file that can't be uploaded
   }

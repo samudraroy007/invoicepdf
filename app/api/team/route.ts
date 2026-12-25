@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
 import { unauthorized, upgradeRequired, workspace } from "@/lib/owner";
 import { currentUser } from "@/lib/supabase/server";
-import { addMember, listMembers, memberEmail, removeMember } from "@/lib/team";
+import { isId } from "@/lib/db";
+import { acceptInvite, addMember, leaveTeam, listMembers, memberEmail, removeMember } from "@/lib/team";
 
 const busy = () => NextResponse.json({ error: "Couldn't save right now. Try again shortly.", retry: true }, { status: 503 });
 
@@ -27,7 +28,7 @@ export async function GET() {
   }
 }
 
-/** POST {email}: invites a person. They sign up or log in with that email to join. */
+/** POST {email}: invites a person. They join only after logging in with that email and accepting (PATCH). */
 export async function POST(req: Request) {
   const o = await owner();
   if ("error" in o) return o.error;
@@ -42,6 +43,22 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch (e) {
     logRepoError(toRepoError("add_member", e));
+    return busy();
+  }
+}
+
+/** PATCH {accept: ownerId} joins the team that invited the signed-in person; {leave: true} declines or leaves. */
+export async function PATCH(req: Request) {
+  const user = await currentUser();
+  if (!user?.email || !user.email_confirmed_at) return unauthorized(); // only a confirmed address proves whose invitation it is
+  const body = await req.json().catch(() => null);
+  try {
+    if (body?.leave === true) await leaveTeam(user.email);
+    else if (typeof body?.accept !== "string" || !isId(body.accept) || !(await acceptInvite(user.email, body.accept)))
+      return NextResponse.json({ error: "That invitation is no longer available." }, { status: 404 });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    logRepoError(toRepoError("answer_invite", e));
     return busy();
   }
 }

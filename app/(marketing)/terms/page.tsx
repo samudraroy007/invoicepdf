@@ -3,7 +3,7 @@ import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
 import { RETENTION_SUMMARY } from "@/lib/pricing";
 
-export const metadata: Metadata = { title: "Terms of service" };
+export const metadata: Metadata = { title: "Terms of service", description: `The agreement between you and ${BRAND.name}: accounts, payments, cancellation and acceptable use.` };
 
 export default function TermsPage() {
   const { name, supportEmail: email, legal } = BRAND;
@@ -45,6 +45,10 @@ export default function TermsPage() {
         </ul>
       </section>
 
+      <section><h2>Copyright complaints</h2>
+        <p>Files you upload are private to your workspace, and we do not publish them. If you believe content on our Service infringes your copyright, email <a href={`mailto:${email}`}>{email}</a> with &quot;Copyright&quot; in the subject. Include the work, where the content is, your contact details, a statement that you believe in good faith that the use is not authorized, a statement under penalty of perjury that your notice is accurate and that you are the owner or may act for them, and your signature. We remove infringing content, tell the person who uploaded it, who may send a counter-notice, and close the accounts of repeat infringers.</p>
+      </section>
+
       <section><h2>6. Plans, fees and payment</h2>
         <p>Some features are free and others require a paid plan. Prices are shown before you buy and may vary by region. Payments are processed by Razorpay; we do not see or store your full card details.</p>
         <p><strong>Automatic renewal.</strong> Paid plans are subscriptions, billed monthly or yearly. When you subscribe, you authorize us, through Razorpay, to charge your chosen payment method at the start of each new period at the then-current price for your plan, until you cancel. Each renewal is for the same period as the one before.</p>
@@ -58,7 +62,7 @@ export default function TermsPage() {
       </section>
 
       <section><h2>8. Automatic deletion</h2>
-        <p>To limit how much of your data we hold, each document (the PDF and its extracted data) is <strong>permanently deleted after a period that depends on your plan</strong> ({RETENTION_SUMMARY}), unless you choose to keep it longer in the app. Keeping it restarts that period from that moment. The app shows how long each document has left. Deleted documents cannot be recovered. You are responsible for exporting or keeping your own copies of anything you need, and we are not liable for data deleted under this section.</p>
+        <p>To limit how much of your data we hold, each document (the PDF and its extracted data) is <strong>permanently deleted after a period that depends on your plan</strong> ({RETENTION_SUMMARY}), unless you are on a paid plan and choose to keep it longer in the app. Keeping it restarts that period from that moment. The app shows how long each document has left. Deleted documents cannot be recovered. You are responsible for exporting or keeping your own copies of anything you need, and we are not liable for data deleted under this section.</p>
       </section>
 
       <section><h2>9. Privacy and security</h2>

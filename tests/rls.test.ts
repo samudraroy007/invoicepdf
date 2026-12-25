@@ -167,6 +167,7 @@ const SERVICE_ROLE_MATRIX: Record<string, string[]> = {
   invoices: ["SELECT", "INSERT", "UPDATE", "DELETE"],
   invoice_line_items: ["SELECT", "INSERT", "DELETE"],
   usage_records: ["SELECT", "INSERT"],
+  extraction_starts: ["SELECT", "INSERT", "UPDATE", "DELETE"], // daily extraction limit; delete = old days
   provider_cooldowns: ["SELECT", "INSERT", "UPDATE"],
   audit_logs: ["INSERT"],
   exports: ["SELECT", "INSERT", "DELETE"], // delete: per-user history trim

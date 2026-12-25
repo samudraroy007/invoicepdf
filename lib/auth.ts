@@ -50,7 +50,7 @@ export function explain(e: { code?: string; message: string; status?: number }):
     case "invalid_credentials": return "Incorrect email or password.";
     case "email_not_confirmed": return "Verify your email first: open the link we sent you, or request a new one on the verification page.";
     case "user_already_exists":
-    case "email_exists": return "An account with this email already exists. Log in instead, or reset your password.";
+    case "email_exists": return "We couldn't create an account with these details. If you already have one, log in or reset your password.";
     case "weak_password": return `That password is too weak. ${e.message}`;
     case "same_password": return "Choose a password different from your current one.";
     case "over_request_rate_limit":

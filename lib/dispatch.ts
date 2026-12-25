@@ -4,10 +4,9 @@
 import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isHttpsUrl } from "./env.ts";
-import type { QueueStats } from "./queue.ts";
+import { MAX_ACTIVE_WORKERS, type QueueStats } from "./queue.ts";
 
-/** claim_extraction_job's global cap on live leases. Mirrored here only to avoid starting runs that can't claim. */
-export const MAX_ACTIVE_WORKERS = 2;
+export { MAX_ACTIVE_WORKERS };
 /** The worker function's route (its config.path in netlify/functions/extraction-worker.mjs). */
 export const WORKER_PATH = "/worker/extraction";
 const TRIGGER_TIMEOUT_MS = 3_000;

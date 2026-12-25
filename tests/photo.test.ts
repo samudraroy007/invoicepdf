@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { getDocumentProxy } from "unpdf";
-import { isPhoto, photoPdfName, photoToPdf } from "../lib/photo.ts";
+import { isPhoto, photoPdfName, photoToPdf, shrinkPhoto } from "../lib/photo.ts";
 import { assessQuality, inspectPage, toGray } from "../lib/quality.ts";
 import { getResolvedPDFJS } from "unpdf";
 import { scanImage } from "./synthetic-pdf.ts";
@@ -86,4 +86,9 @@ test("damaged, interlaced, oversized and non-image files are refused with a plai
   await assert.rejects(photoToPdf(huge), /too large/);
   assert.ok(!isPhoto(Buffer.from("%PDF-1.4")));
   assert.equal(photoPdfName("IMG_1.JPEG"), "IMG_1.pdf");
+});
+
+test("shrinking: where the browser can't do it (no canvas, as here), the original is kept", async () => {
+  const file = new Blob([JPEG as BlobPart]);
+  assert.equal(await shrinkPhoto(file), file);
 });

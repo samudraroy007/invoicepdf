@@ -32,7 +32,7 @@ before(async () => {
   await givePlan(db, [USER_A, USER_B]); // these tests are about the queue, not plan limits
 });
 beforeEach(async () => {
-  await db.exec("delete from public.documents; delete from public.provider_cooldowns; delete from public.usage_records;");
+  await db.exec("delete from public.documents; delete from public.provider_cooldowns; delete from public.usage_records; delete from public.extraction_starts;");
   signInAs(USER_A);
 });
 afterEach(() => {
@@ -179,6 +179,23 @@ test("MONTHLY_PAGE_LIMIT: recorded and pending pages count; the refusal names th
   const d = await addDoc({ pages: 2 });
   assert.deepEqual(await startExtraction(USER_A, [d.id]), [], "3 recorded + 2 = 5 fits");
   await assert.rejects(queue.enqueue(USER_A, (await addDoc({ pages: 9 })).id), (e: RepoError) => e.code === "quota" && e.sqlState === "QP001");
+});
+
+test("files that never use a page (failed, or deleted while being read) can be sent for reading only 3x the monthly allowance a day", async () => {
+  process.env.MONTHLY_PAGE_LIMIT = "5";
+  for (let i = 0; i < 3; i++) {
+    const d = await addDoc({ pages: 5 });
+    assert.deepEqual(await startExtraction(USER_A, [d.id]), [], `round ${i + 1}`);
+    await db.query("delete from public.documents where id = $1", [d.id]);
+  }
+  const d = await addDoc({ pages: 1 });
+  assert.deepEqual(await startExtraction(USER_A, [d.id]), [d.id]);
+  assert.match((await docOf(d.id)).error!, /too many times today/);
+  assert.deepEqual(await startExtraction(USER_B, [(await addDoc({ userId: USER_B, pages: 5 })).id]), [], "other customers are unaffected");
+  await db.query("update public.extraction_starts set day = day - 1");
+  const next = await addDoc({ pages: 1 });
+  assert.deepEqual(await startExtraction(USER_A, [next.id]), [], "a new day starts again");
+  assert.equal((await db.query("select 1 from public.extraction_starts where user_id = $1", [USER_A])).rows.length, 1, "old days are cleared");
 });
 
 test("with no limits configured nothing is refused, however many documents are queued", async () => {

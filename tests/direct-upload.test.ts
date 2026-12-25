@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { before, beforeEach, test, type TestContext } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PGlite } from "@electric-sql/pglite";
+import * as documentsRoute from "../app/api/documents/route.ts";
 import * as intentRoute from "../app/api/uploads/route.ts";
 import * as statementsRoute from "../app/api/statements/route.ts";
 import * as finalizeRoute from "../app/api/uploads/[id]/finalize/route.ts";
@@ -151,6 +152,35 @@ test("intent: the monthly page limit counts recorded usage, queued jobs and pend
   signInAs(USER_B);
   await db.query("insert into public.usage_records (user_id, kind, pages, period_start) values ($1, 'invoice', 99, (date_trunc('month', now() at time zone 'utc') - interval '1 month')::date)", [USER_B]);
   assert.equal((await post(ok())).status, 201);
+});
+
+test("storage: stored files and open upload links together are capped at 10 MB per monthly page, per customer", async () => {
+  process.env.MONTHLY_PAGE_LIMIT = "2"; // 20 MB
+  const MB = 1024 * 1024;
+  await db.query("insert into public.documents (user_id, kind, file_name, storage_path, size_bytes, pages, status) values ($1::uuid, 'invoice', 'held.pdf', $1::text || '/held.pdf', $2, 1, 'on_hold')", [USER_A, 12 * MB]);
+  const full = await post(ok("big.pdf", 9 * MB));
+  assert.equal(full.status, 429);
+  assert.match((await full.json()).error, /uploaded as much as your plan allows/);
+  const a = await intent(ok("fits.pdf", 7 * MB));
+  await db.query("update public.upload_intents set state = 'rejected' where id = $1", [a.intentId]);
+  assert.equal((await post(ok("b.pdf", 2 * MB))).status, 429, "a refused upload's link can still write, so it still counts");
+  // The same cap on uploads that pass through the server.
+  const fd = new FormData();
+  fd.append("files", new File([new Uint8Array(SAMPLE)], "s.pdf", { type: "application/pdf" }));
+  await db.query("update public.documents set size_bytes = $1", [20 * MB]);
+  const res = await documentsRoute.POST(new Request("http://test.local/api/documents", { method: "POST", body: fd }));
+  assert.match((await res.json()).results[0].error, /uploaded as much as your plan allows/);
+  assert.equal(m.objects.size, 0, "nothing was stored");
+  signInAs(USER_B);
+  assert.equal((await post(ok("b.pdf", 9 * MB))).status, 201, "another customer is unaffected");
+  for (const who of [USER_A, null]) await assert.rejects(asUser(db, who, "select public.uploaded_bytes($1)", [USER_A]), /permission denied/);
+});
+
+test("storage: without a paid plan a customer is capped at 50 MB, whatever the page allowance allows", async () => {
+  process.env.MONTHLY_PAGE_LIMIT = "20"; // 200 MB by pages
+  await db.query("insert into public.documents (user_id, kind, file_name, storage_path, size_bytes, pages, status) values ($1::uuid, 'invoice', 'held.pdf', $1::text || '/held.pdf', $2, 1, 'on_hold')", [USER_A, 45 * 1024 * 1024]);
+  assert.equal((await post(ok("big.pdf", 6 * 1024 * 1024))).status, 429);
+  assert.equal((await post(ok("fits.pdf", 4 * 1024 * 1024))).status, 201);
 });
 
 test("database: browser roles can't read or write intents or run any of the functions", async () => {

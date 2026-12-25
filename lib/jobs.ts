@@ -9,7 +9,7 @@ import { defaultStore } from "./env.ts";
 import { logSafe, processMany, processStatements } from "./pipeline.ts";
 import type { Doc } from "./schema.ts";
 import { createJobQueue, type JobQueue } from "./queue.ts";
-import { PAGE_LIMIT, QUEUE_FULL, RepoError } from "./repo/errors.ts";
+import { DAILY_LIMIT, PAGE_LIMIT, QUEUE_FULL, RepoError } from "./repo/errors.ts";
 import { repo } from "./repo/index.ts";
 import { supabaseAdmin } from "./supabase/admin.ts";
 
@@ -25,6 +25,7 @@ const START_FAILED = "Processing couldn't start. Click Reprocess to try again.";
 const LIMIT_MESSAGES: Record<string, string> = {
   [QUEUE_FULL]: "Too many documents are waiting to be processed. Wait for some to finish, then click Reprocess.",
   [PAGE_LIMIT]: "Your monthly page limit has been reached. Upgrade on the Plan and billing page, or click Reprocess once it resets next month.",
+  [DAILY_LIMIT]: "Your files have been read too many times today. Click Reprocess tomorrow, or contact support if a file keeps failing.",
 };
 
 /**
@@ -54,7 +55,7 @@ export async function startExtraction(userId: string, ids: string[], kind: "invo
       if (limit) why.set(docId, limit);
     }
   }
-  // Only after the database confirmed the jobs. At most two starts however big the batch: each run chains to the next
+  // Only after the database confirmed the jobs. At most MAX_ACTIVE_WORKERS starts however big the batch: each run chains to the next
   // job itself. Bounded (3 s) and never throws; a missed start is picked up by the scheduled dispatcher.
   const enqueued = ids.length - failed.length;
   if (enqueued) await jobs.trigger(Math.min(enqueued, MAX_ACTIVE_WORKERS)).catch(() => 0);

@@ -29,6 +29,7 @@ import { asService, givePlan, migrate } from "./pglite.ts";
 import { pgrest } from "./postgrest.ts";
 import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
 import { buildPdf } from "./synthetic-pdf.ts";
+import { MAX_ACTIVE_WORKERS } from "../lib/dispatch.ts";
 
 const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
 const SECRET = "test-worker-secret-0123456789abcdef";
@@ -178,47 +179,37 @@ test("a leased job can't be claimed by another worker until its lease expires", 
   assert.deepEqual([again.id, again.attempts], [job.id, 2]);
 });
 
-test("at most two jobs hold a live lease; an expired lease frees a slot", async () => {
-  const [d1, d2, d3] = [await queued(), await queued(), await queued()];
-  const [j1, j2] = [(await queue.claim("w1", 150))!, (await queue.claim("w2", 150))!];
-  assert.deepEqual([j1.documentId, j2.documentId], [d1.id, d2.id]);
-  assert.equal(await queue.claim("w3", 150), null, "third refused");
-  await expire(j1.id);
-  const j3 = (await queue.claim("w3", 150))!;
-  assert.ok(j3, "the expired lease no longer counts");
-  assert.equal(j3.id, j1.id, "crash recovery of the oldest job");
-  assert.equal(await queue.claim("w4", 150), null);
-  assert.equal((await jobOf(d3.id)).status, "queued");
+test("at most ten jobs hold a live lease; an expired lease frees a slot", async () => {
+  const docs = [];
+  for (let i = 0; i <= MAX_ACTIVE_WORKERS; i++) docs.push(await queued());
+  const held = [];
+  for (let i = 0; i < MAX_ACTIVE_WORKERS; i++) held.push((await queue.claim(`w${i}`, 150))!);
+  assert.deepEqual(held.map((j) => j.documentId), docs.slice(0, MAX_ACTIVE_WORKERS).map((d) => d.id), "a lone customer fills every slot");
+  assert.equal(await queue.claim("over", 150), null, "one more is refused");
+  await expire(held[0].id);
+  const again = (await queue.claim("over", 150))!;
+  assert.equal(again.id, held[0].id, "crash recovery of the oldest job: the expired lease no longer counts");
+  assert.equal(await queue.claim("over2", 150), null);
+  assert.equal((await jobOf(docs.at(-1)!.id)).status, "queued");
 });
 
-test("fairness: a big batch can't hold both slots against another customer's later upload", async () => {
-  const a = [];
-  for (let i = 0; i < 4; i++) a.push(await queued());
-  const b = [await queued({ userId: USER_B }), await queued({ userId: USER_B })];
-  const done = (j: { id: string }) => db.query("update public.extraction_jobs set status = 'succeeded', locked_by = null, locked_until = null where id = $1", [j.id]);
-  const order: string[] = [];
-  const claim = async () => {
-    const j = (await queue.claim(`w${order.length}`, 150))!;
-    order.push(j.documentId);
-    return j;
-  };
+test("fairness: two big batches share every slot, and a later customer gets the next free one", async () => {
+  const a = [], b = [];
+  for (let i = 0; i < 12; i++) a.push(await queued());
+  for (let i = 0; i < 12; i++) b.push(await queued({ userId: USER_B }));
+  let n = 0;
+  const claim = () => queue.claim(`w${n++}`, 150);
+  const held = [];
+  for (let i = 0; i < MAX_ACTIVE_WORKERS; i++) held.push((await claim())!);
+  assert.equal(held.filter((j) => j.userId === USER_B).length, MAX_ACTIVE_WORKERS / 2, "neither batch leaves slots idle or takes them all");
+  assert.equal(await claim(), null, "global cap");
 
-  const a1 = await claim(); // tie on everything: the oldest due job
-  const b1 = await claim(); // A holds a live lease, B none
-  assert.equal(await queue.claim("wx", 150), null, "global cap unchanged");
-  await done(a1);
-  const a2 = await claim(); // A 0 live, B 1
-  await done(b1);
-  const b2 = await claim(); // B 0 live, A 1: B is finished after 4 claims, not after all of A's batch
-  assert.deepEqual(order, [a[0].id, b[0].id, a[1].id, b[1].id]);
-  assert.equal(b2.userId, USER_B);
-
-  // Both idle: the customer whose last claim is older goes first (round-robin), then the other.
-  const b3 = await queued({ userId: USER_B });
-  await done(a2);
-  await done(b2);
-  assert.equal((await claim()).documentId, a[2].id);
-  assert.equal((await claim()).documentId, b3.id);
+  // B leaves; A takes the freed slots. When B returns, its job goes before the rest of A's batch.
+  await db.query("update public.extraction_jobs set status = 'succeeded', locked_by = null, locked_until = null where user_id = $1", [USER_B]);
+  for (let i = 0; i < MAX_ACTIVE_WORKERS / 2; i++) assert.equal((await claim())!.userId, USER_A);
+  const late = await queued({ userId: USER_B });
+  await db.query("update public.extraction_jobs set status = 'succeeded', locked_by = null, locked_until = null where id = $1", [held.find((j) => j.userId === USER_A)!.id]);
+  assert.equal((await claim())!.documentId, late.id);
 });
 
 test("last_claimed_at moves on every claim (retry, crash recovery); started_at keeps the first", async () => {

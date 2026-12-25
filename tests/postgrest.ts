@@ -6,7 +6,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { asService } from "./pglite.ts";
 
-type Filter = { col: string; op: "=" | ">" | "<" | "in" | "cs" | "isnull"; val: unknown };
+type Filter = { col: string; op: "=" | ">" | "<" | "in" | "cs" | "isnull" | "notnull"; val: unknown };
 type Opts = { maxRows?: number; beforeWrite?: (what: string) => Promise<void> | void; beforeSelect?: (table: string, filtered: string[]) => Promise<void> | void };
 
 const ident = (s: string) => {
@@ -43,6 +43,7 @@ class Query {
   gt(col: string, val: unknown) { this.filters.push({ col, op: ">", val }); return this; }
   lt(col: string, val: unknown) { this.filters.push({ col, op: "<", val }); return this; }
   is(col: string) { this.filters.push({ col, op: "isnull", val: null }); return this; }
+  not(col: string) { this.filters.push({ col, op: "notnull", val: null }); return this; } // only .not(col, "is", null)
   in(col: string, val: unknown[]) { this.filters.push({ col, op: "in", val }); return this; }
   contains(col: string, val: string) { this.filters.push({ col, op: "cs", val }); return this; } // jsonb @>, value as JSON text
   order(col: string, o: { ascending?: boolean } = {}) { this.orders.push(`t.${ident(col)} ${o.ascending === false ? "desc" : "asc"}`); return this; }
@@ -57,7 +58,7 @@ class Query {
       const params: unknown[] = [];
       const p = (v: unknown) => (params.push(v), `$${params.length}`);
       const where = this.filters.length
-        ? " where " + this.filters.map((f) => f.op === "in" ? `t.${ident(f.col)}::text = any(${p(f.val)}::text[])` : f.op === "isnull" ? `t.${ident(f.col)} is null` : f.op === "cs" ? `t.${ident(f.col)} @> ${p(f.val)}::jsonb` : `t.${ident(f.col)} ${f.op} ${p(f.val)}`).join(" and ")
+        ? " where " + this.filters.map((f) => f.op === "in" ? `t.${ident(f.col)}::text = any(${p(f.val)}::text[])` : f.op === "isnull" ? `t.${ident(f.col)} is null` : f.op === "notnull" ? `t.${ident(f.col)} is not null` : f.op === "cs" ? `t.${ident(f.col)} @> ${p(f.val)}::jsonb` : `t.${ident(f.col)} ${f.op} ${p(f.val)}`).join(" and ")
         : "";
       const table = `public.${ident(this.table)}`;
       let sql: string;

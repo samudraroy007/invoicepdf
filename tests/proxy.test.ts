@@ -10,9 +10,9 @@ type Fake = { claims: boolean; user: "ok" | "null" | "error"; refresh: boolean; 
 const fake = (globalThis as unknown as { __fakeSupabase: Fake }).__fakeSupabase;
 const { proxy } = await import("../proxy.ts");
 
-async function hit(path: string, state: Partial<Fake>) {
+async function hit(path: string, state: Partial<Fake>, init: { method?: string; headers?: Record<string, string> } = {}) {
   Object.assign(fake, { claims: false, user: "ok", refresh: false, ...state, calls: [] });
-  const res = await proxy(new NextRequest(`http://app.test${path}`));
+  const res = await proxy(new NextRequest(`http://app.test${path}`, init));
   const loc = res.headers.get("location");
   return { res, calls: fake.calls, to: loc && new URL(loc).pathname + new URL(loc).search, rendered: res.headers.get("x-middleware-next") === "1" };
 }
@@ -81,5 +81,50 @@ test("an OAuth code that Supabase sent to the landing page goes to /auth/callbac
   assert.ok((await hit("/", { claims: false })).rendered, "the landing page without a code renders as before");
   assert.ok((await hit("/?code=", { claims: false })).rendered, "an empty code is not forwarded");
   const config = (await import("../proxy.ts")).config;
-  assert.deepEqual(config.matcher[0], { source: "/", has: [{ type: "query", key: "code" }] }, "only / with ?code reaches the proxy");
+  const matches = (p: string) => new RegExp(`^${config.matcher[0]}$`).test(p);
+  for (const p of ["/", "/pricing", "/app/documents/x.png", "/api/documents/x.txt", "/login"]) assert.ok(matches(p), p);
+  for (const p of ["/_next/static/a.js", "/robots.txt", "/favicon.ico", "/internal/worker", "/worker/extraction"]) assert.ok(!matches(p), p);
+});
+
+test("every page gets a CSP with its own nonce, public pages never touch the session, API replies are left alone", async () => {
+  const nonce = async (path: string, claims = true) => {
+    const r = await hit(path, { claims });
+    const policy = r.res.headers.get("content-security-policy") ?? "";
+    assert.match(policy, /script-src 'self' 'nonce-[\w-]{36}' 'strict-dynamic'/, path);
+    assert.doesNotMatch(policy.split(";").find((d) => d.includes("script-src"))!, /unsafe-inline/, path);
+    assert.match(policy, /frame-ancestors 'self'/);
+    return policy.match(/nonce-([\w-]+)/)![1];
+  };
+  assert.notEqual(await nonce("/app"), await nonce("/app"));
+  await nonce("/app", false); // the redirect to login too
+  await nonce("/privacy");
+  assert.deepEqual((await hit("/privacy", { claims: true })).calls, []);
+  assert.equal((await hit("/api/documents", { claims: true })).res.headers.get("content-security-policy"), null);
+});
+
+test("another site's page can't change anything through the visitor's session", async () => {
+  const from = (site: string, method = "POST") => hit("/api/documents", { claims: true }, { method, headers: { "sec-fetch-site": site } });
+  assert.equal((await from("cross-site")).res.status, 403);
+  assert.equal((await from("cross-site", "DELETE")).res.status, 403);
+  for (const ok of ["same-origin", "none"]) assert.ok((await from(ok)).rendered, ok);
+  assert.ok((await from("cross-site", "GET")).rendered, "Xero and QuickBooks send people back with a GET");
+});
+
+test("requests over the limit get 429, counted per signed-in user, and stay open when the counter is down", async () => {
+  const { limiter, LIMITS } = await import("../lib/rate-limit.ts");
+  let hits = 1, bucket = "", fail = false;
+  limiter.client = () => ({ rpc: (_: string, a: { p_bucket: string }) => ({ abortSignal: async () => ((bucket = a.p_bucket), fail ? { data: null, error: { code: "42883" } } : { data: hits, error: null }) }) }) as never;
+  try {
+    assert.ok((await hit("/api/documents", { claims: true })).rendered);
+    assert.equal(bucket, "api:user-1");
+    hits = LIMITS.costly + 1;
+    const r = await hit("/api/billing/topup", { claims: true, refresh: true }, { method: "POST" });
+    assert.deepEqual([r.res.status, r.res.headers.get("retry-after"), bucket], [429, "60", "costly:user-1"]);
+    assert.equal(r.res.cookies.get("sb-test-auth-token")?.value, "refreshed");
+    assert.ok((await hit("/api/documents", { claims: true })).rendered, "ordinary routes have the higher limit");
+    fail = true;
+    assert.ok((await hit("/api/export", { claims: true })).rendered);
+  } finally {
+    limiter.client = null;
+  }
 });

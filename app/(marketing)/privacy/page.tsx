@@ -3,11 +3,12 @@ import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
 import { RETENTION_SUMMARY } from "@/lib/pricing";
 
-export const metadata: Metadata = { title: "Privacy policy" };
+export const metadata: Metadata = { title: "Privacy policy", description: `What ${BRAND.name} collects, why, how long it is kept, who it is shared with and your rights.` };
 
 /** Keep in step with the providers the code actually calls (lib/extract.ts, lib/supabase, netlify.toml). */
 const SUBPROCESSORS = [
   ["Supabase", "Database, sign-in and encrypted file storage"],
+  ["Google", "Sign-in with your Google account"],
   ["Netlify", "Website and app hosting, background processing"],
   ["Google (Gemini API, paid tier)", "AI extraction of invoice data. Paid-tier content is not used to train models"],
   ["OpenRouter, routed only to providers that do not store or train on requests", "Backup AI extraction, used only when enabled"],
@@ -31,8 +32,9 @@ export default function PrivacyPage() {
         <ul>
           <li><strong>Account data:</strong> name, email address, password (stored only as a secure hash by our sign-in provider), or your basic Google profile if you sign in with Google.</li>
           <li><strong>Your content:</strong> the PDFs and photos you upload or email in, the data we extract, your edits, your export history and the account you choose for each supplier. Spreadsheets you open in the cleaner are processed in memory and not stored.</li>
-          <li><strong>Usage and technical data:</strong> pages processed for usage limits, IP address, browser type, and security and error logs. Our logs record ids, counts and statuses, never document contents.</li>
+          <li><strong>Usage and technical data:</strong> pages processed for usage limits, IP address, browser type, and security and error logs. To stop abuse we count requests per minute, using your account id or a scrambled form of your IP address. Our logs record ids, counts and statuses, never document contents.</li>
           <li><strong>Billing data:</strong> plan, billing country and payment status. Card details are handled by our payment processor, never by us.</li>
+          <li><strong>Consent record:</strong> when you accepted our Terms and which version.</li>
           <li><strong>Messages</strong> you send us.</li>
         </ul>
       </section>
@@ -63,7 +65,7 @@ export default function PrivacyPage() {
 
       <section><h2>7. How long we keep data</h2>
         <ul>
-          <li><strong>Documents are kept for a set time that depends on your plan:</strong> {RETENTION_SUMMARY}. Each uploaded PDF and its extracted data are then permanently deleted automatically. You can choose to keep a document longer, which restarts that period from that moment. You can delete it sooner at any time.</li>
+          <li><strong>Documents are kept for a set time that depends on your plan:</strong> {RETENTION_SUMMARY}. Each uploaded PDF and its extracted data are then permanently deleted automatically. On a paid plan you can choose to keep a document longer, which restarts that period from that moment. You can delete it sooner at any time.</li>
           <li>Your export history (dates, formats and which documents were included) and the account you chose for each supplier are kept until you delete your account. Exported files live only on your own device.</li>
           <li>When a document or your account is deleted, it is removed from our live systems straight away. Copies in our providers&apos; encrypted backups are overwritten within their backup cycle, normally within 30 days.</li>
           <li>Security logs are kept for up to 90 days. Billing records are kept for as long as tax law requires, with your account link removed.</li>
@@ -72,6 +74,7 @@ export default function PrivacyPage() {
 
       <section><h2>8. Security</h2>
         <p>Data is encrypted in transit (HTTPS) and at rest. Files are kept in private storage that is never publicly addressable. Database access is limited per account, and staff access is limited to what is needed to run and support the Service.</p>
+        <p>If a breach affects your personal data, we will tell you and the authorities the law names, including the Data Protection Board of India, without delay. Where the law sets a deadline, such as 72 hours under the GDPR, we will meet it.</p>
       </section>
 
       <section><h2>9. International transfers</h2>
@@ -79,7 +82,7 @@ export default function PrivacyPage() {
       </section>
 
       <section><h2>10. Your rights</h2>
-        <p>Depending on where you live (including under the GDPR, the UK GDPR, India&apos;s DPDP Act and US state laws such as the CCPA), you can ask to access, correct, delete or export your personal data, object to or restrict processing, withdraw consent, and nominate someone to act for you. You can delete your account and all of its data yourself in <strong>Settings → Your data → Delete account</strong>, and download your data from the Documents and Exports pages. For anything else, email <a href={`mailto:${email}`}>{email}</a>. We reply within 30 days and will not treat you differently for using your rights. You can also complain to your local data protection authority.</p>
+        <p>Depending on where you live (including under the GDPR, the UK GDPR, India&apos;s DPDP Act and US state laws such as the CCPA), you can ask to access, correct, delete or export your personal data, object to or restrict processing, withdraw consent, and nominate someone to act for you. You can delete your account and all of its data yourself in <strong>Settings → Your data → Delete account</strong>, and download a copy with <strong>Settings → Your data → Download my data</strong>. For anything else, email <a href={`mailto:${email}`}>{email}</a>. We reply within 30 days and will not treat you differently for using your rights. You can also complain to your local data protection authority.</p>
       </section>
 
       <section><h2>11. Children</h2>
@@ -92,6 +95,7 @@ export default function PrivacyPage() {
 
       <section><h2>Contact</h2>
         <p>{legal.entity}, {legal.address}. Privacy questions and requests: <a href={`mailto:${email}`}>{email}</a></p>
+        <p>Grievance officer (India): {legal.grievanceOfficer}, at the same email address. We confirm complaints within 24 hours and answer them within 15 days.</p>
       </section>
     </LegalPage>
   );

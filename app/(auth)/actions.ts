@@ -6,6 +6,7 @@ import * as auth from "@/lib/auth";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
 import { authConfigured } from "@/lib/supabase/config";
 import { supabaseServer } from "@/lib/supabase/server";
+import { recordTermsAccepted } from "@/lib/terms";
 
 /** Where email links point. Set NEXT_PUBLIC_SITE_URL in production; Supabase also checks it against its redirect allow-list. */
 async function site() {
@@ -33,6 +34,16 @@ export async function setNewPassword(_: auth.AuthState, form: FormData) { return
 export async function logOut() {
   if (authConfigured()) await (await supabaseServer()).auth.signOut();
   redirect("/login?signed_out=1");
+}
+
+/** Records that the signed-in person ticked the box: which version of the Terms, and when. */
+export async function acceptTerms(form: FormData) {
+  if (!authConfigured()) redirect("/app");
+  if (form.get("agree") !== "on") redirect("/accept-terms?error=tick");
+  const { data } = await (await supabaseServer()).auth.getUser();
+  if (!data.user) redirect("/login");
+  const saved = await recordTermsAccepted(data.user.id).then(() => true, (e) => (logRepoError(toRepoError("accept_terms", e)), false));
+  redirect(saved ? "/app" : "/accept-terms?error=save");
 }
 
 /** Saves the display name. The row is chosen by the verified session user, never by anything the browser sends; RLS enforces it again. */

@@ -40,8 +40,8 @@ Durable Postgres queue: no extra vendor, and it stays inside the same RLS/backup
 - Worker: a route handler (for example `/api/worker/invoice`, plus a separate one for bank statements) protected by a shared secret. Each run loops `claim_extraction_job(worker_id, kind)` until it is empty or near its time budget.
 - Trigger: a scheduler calls the worker every minute. Options: Vercel Cron (per-minute schedules need a paid plan; Hobby runs once a day) or Supabase `pg_cron` + `pg_net`. The upload route can also call the worker right away so jobs start fast. The scheduler is the safety net.
 - Lease: 150 s, renewed every 30 s while a job runs (`timeout_seconds` is no longer used). If a worker dies, the lease expires and the next claim picks the job up again. Once a job is out of attempts it is marked failed, and so is its document. One extraction can take up to 384 s by the code's own limits (3 Gemini attempts of up to 120 s + 24 s backoff; not a measured figure), so the lease is renewed rather than sized for it.
-- Capacity and fairness: at most 2 jobs hold a live lease at once, across all customers. The next job goes to the customer with the fewest live leases, then to the one claimed least recently (`extraction_jobs.last_claimed_at`, set on every claim including retries and crash recoveries; a never-served customer goes first), then by oldest due job; within a customer it stays first in, first out. A customer already holding a lease is passed over while another customer has due work, so a big batch can't hold both slots against someone else's upload. A customer alone still gets both slots. If the chosen job's document is locked by another transaction, the claim moves on to another customer instead of waiting. Claims are serialized by a transaction advisory lock and use `clock_timestamp()` read after it, so the order of `last_claimed_at` follows the order of claims. This is a policy inside the claim function, not a scheduler: nothing here calls the worker.
-- Fairness limits: a customer who arrives while both slots are busy waits for one slot to free, not for another customer's whole batch; how long that takes depends on the running jobs (up to the extraction limit above, not a measured figure). Deleting a customer's documents deletes their jobs and so their claim history. The candidate query reads the customer list from the queued rows, so its cost grows with the queued backlog, not with finished jobs; revisit if the backlog reaches the hundreds of thousands.
+- Capacity and fairness: at most 10 jobs hold a live lease at once, across all customers. The next job goes to the customer with the fewest live leases, then to the one claimed least recently (`extraction_jobs.last_claimed_at`, set on every claim including retries and crash recoveries; a never-served customer goes first), then by oldest due job; within a customer it stays first in, first out. A customer alone can use every slot; someone arriving later is served as soon as one frees. If the chosen job's document is locked by another transaction, the claim moves on to another customer instead of waiting. Claims are serialized by a transaction advisory lock and use `clock_timestamp()` read after it, so the order of `last_claimed_at` follows the order of claims. This is a policy inside the claim function, not a scheduler: nothing here calls the worker.
+- Fairness limits: a customer who arrives while every slot is busy waits for one slot to free, not for another customer's whole batch; how long that takes depends on the running jobs (up to the extraction limit above, not a measured figure). Deleting a customer's documents deletes their jobs and so their claim history. The candidate query reads the customer list from the queued rows, so its cost grows with the queued backlog, not with finished jobs; revisit if the backlog reaches the hundreds of thousands.
 - Retry only transient errors (429, 5xx, connection) with backoff: `run_after = now() + 30s × 2^attempts`. Refusals, corrupt PDFs and 401 errors fail immediately.
 - Idempotency: one live job per document (unique partial index). Usage is written once per job (`usage_records.job_id` unique). Results are written by replacing the document's invoice rows.
 - Cost tracking: add `response.usage` tokens and computed cost to the job on **every** attempt, including failed ones.
@@ -79,6 +79,7 @@ Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel 
    - insert into `billing_events` keyed by the `x-razorpay-event-id` header (duplicate = already handled, return 200);
    - apply to `subscriptions` only if the event is newer than `last_event_at` (webhooks can arrive out of order).
 4. Events to handle: `subscription.authenticated`, `.activated`, `.charged` (renewal: move the period forward), `.pending` (payment failing, retrying), `.halted` (retries exhausted: revoke), `.cancelled`, `.completed`, `.paused`, `.resumed`, `.updated`.
+   Paying twice: subscribe checks the earlier unpaid checkout with Razorpay first (refuses if paid, else cancels it). If a second subscription is still authorised or charged while another is live, the webhook cancels it, refunds the charge and alerts.
 5. Entitlement check (server-side, before enqueueing a job): a live subscription with `current_period_end > now()`, and `sum(usage_records.pages)` for the current period plus this upload's pages ≤ `monthly_page_limit`.
 6. Decide later: the free tier, the grace policy while `pending`, and which payment methods (UPI Autopay / cards / eMandate) your Razorpay account supports for subscriptions.
 
@@ -178,8 +179,7 @@ Built (`20261211000000_topups_api_keys.sql`):
   the `order.paid` event on the Razorpay webhook.
 - API: the API plan ($199, 2,000 pages) and Business include it. Keys (`api_keys`, SHA-256 hash only) are made in
   Settings. A request with `Authorization: Bearer ipk_…` acts as the key's owner (`workspace()` in `lib/owner.ts`); the
-  proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Not built: per-key
-  rate limits.
+  proxy lets keys reach only `/api/documents`, `/api/statements`, `/api/uploads` and `/api/export`. Request limits: see the last section.
 
 ## Photos, supplier accounts, webhooks, email and direct sending
 
@@ -197,3 +197,21 @@ Built (`20261224000000_integrations.sql`; its five tables are server-only):
   for US companies in USD only (other countries need a tax code per line). One company per provider per workspace.
 - Tally runs on the customer's computer, which this server can't reach, so the browser posts the Tally XML to
   `localhost:9000`. The reply can't be read, so the customer checks the Day Book.
+
+## Consent, request limits and security headers
+
+Storage and AI limits per account (`20261226000000_abuse_limits.sql`; without it uploads still work but nothing is capped):
+- Files stored this month plus open upload links: 10 MB per page of the monthly allowance (`storageFull` in `lib/uploads.ts`).
+- Pages sent for reading per UTC day: 3x the monthly allowance, whatever the result (`QD001` in `enqueue_extraction_job`),
+  because failed and deleted files record no usage.
+
+Built (`20261225000000_consent_rate_limits.sql`; apply it before or with this code, or team members lose their team and
+nothing is counted):
+- Terms: `/accept-terms` records version and time on `profiles` (`lib/terms.ts`). `/app` sends people there until they have
+  accepted `BRAND.legal.updated`, so changing that date asks everyone again. A database error lets people in.
+- Team invitations: nothing is shared until the invited person accepts (`team_members.accepted_at`). Members can leave.
+- Limits: `lib/rate-limit.ts`, called by `proxy.ts` for every `/api` request except webhooks. Per minute: 300 per user, 30 on
+  billing, team, keys, webhooks, accounting, exports; 600 per IP address (keyed hash) for API keys. Open on failure.
+- `proxy.ts` runs on every page and sets a nonce-based Content-Security-Policy (`lib/csp.ts`), so every page renders per
+  request. A new outside script, image or API host must be added there or the browser blocks it.
+- `/api/account/export`: everything stored about the signed-in person, as JSON.

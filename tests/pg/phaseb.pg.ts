@@ -19,6 +19,10 @@ import { USER_A, USER_B } from "../supabase-server-stub.mjs";
 const USER_C = "cccccccc-0000-4000-8000-000000000003";
 import { asService, asUser, beginService, closeAll, connect, enabled, migrate, reset } from "./pgreal.ts";
 
+// These tests pin the locking and fairness of the two-slot claim; 20261227000000_ten_workers.sql only raises the cap and
+// drops the hold-back rule (tests/worker.test.ts covers that).
+const TWO_SLOTS = "20261227000000_ten_workers.sql";
+
 type Conn = { c: Client; pid: number };
 type Tx = Awaited<ReturnType<typeof beginService>>;
 
@@ -145,7 +149,7 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
       admin = { c: await connect(), pid: 0 };
       admin.pid = (await admin.c.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0].pid;
       await reset(admin.c);
-      await migrate(admin.c);
+      await migrate(admin.c, TWO_SLOTS);
       await admin.c.query("insert into auth.users (id) values ($1), ($2), ($3)", [USER_A, USER_B, USER_C]);
     } catch (e) {
       await closeAll();
@@ -916,7 +920,7 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
     afterEach(async () => {
       await admin.c.query("rollback").catch(() => {});
       await reset(admin.c);
-      await migrate(admin.c);
+      await migrate(admin.c, TWO_SLOTS);
       await admin.c.query("insert into auth.users (id) values ($1), ($2), ($3)", [USER_A, USER_B, USER_C]);
     });
     const counts = () => one<{ docs: number; jobs: number; usage: number }>("select (select count(*) from public.documents)::int as docs, (select count(*) from public.extraction_jobs)::int as jobs, (select count(*) from public.usage_records)::int as usage");

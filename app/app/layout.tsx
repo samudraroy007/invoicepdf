@@ -4,8 +4,12 @@ import { Suspense, type ReactNode } from "react";
 import { BRAND } from "@/lib/brand";
 import { Search } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
+import { TeamInvite } from "@/components/WorkspaceSettings";
+import { billed } from "@/lib/owner";
 import { authConfigured } from "@/lib/supabase/config";
 import { currentUser } from "@/lib/supabase/server";
+import { pendingInvite } from "@/lib/team";
+import { hasAcceptedTerms } from "@/lib/terms";
 import Loading from "./loading";
 
 // Private workspace: keep it out of search results.
@@ -21,8 +25,10 @@ async function verifiedUser() {
 
 /** Renders the page only after the session is verified: nothing of the page is rendered or streamed before that. */
 async function Verified({ children }: { children: ReactNode }) {
-  await verifiedUser();
-  return children;
+  const user = await verifiedUser();
+  if (user && !(await hasAcceptedTerms(user.id))) redirect("/accept-terms");
+  const invite = billed() && user?.email && user.email_confirmed_at ? await pendingInvite(user.email).catch(() => null) : null;
+  return <>{invite && <div className="mb-6"><TeamInvite invite={invite} /></div>}{children}</>;
 }
 
 async function AccountSidebar() {
@@ -35,6 +41,7 @@ async function AccountSidebar() {
 export default function AppLayout({ children }: LayoutProps<"/app">) {
   return (
     <div className="min-h-screen bg-canvas md:p-4">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-30 focus:rounded-lg focus:bg-panel focus:px-3 focus:py-2">Skip to content</a>
       <div className="mx-auto flex min-h-screen max-w-[1440px] overflow-clip bg-panel md:min-h-[calc(100vh-32px)] md:rounded-2xl md:border md:border-line md:shadow-sm">
         <Suspense fallback={<Sidebar account={null} />}><AccountSidebar /></Suspense>
         <div className="flex min-w-0 flex-1 flex-col">
@@ -44,7 +51,7 @@ export default function AppLayout({ children }: LayoutProps<"/app">) {
               <input name="q" placeholder="Search supplier, invoice #, file…" aria-label="Search documents" className="input rounded-xl bg-side pl-9" />
             </form>
           </header>
-          <main className="flex-1 px-4 pt-6 pb-24 md:px-8 md:pb-8"><Suspense fallback={<Loading />}><Verified>{children}</Verified></Suspense></main>
+          <main id="main" className="flex-1 px-4 pt-6 pb-24 md:px-8 md:pb-8"><Suspense fallback={<Loading />}><Verified>{children}</Verified></Suspense></main>
         </div>
       </div>
     </div>

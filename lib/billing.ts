@@ -3,6 +3,7 @@
 // Only a signature-verified webhook changes a subscription's status, plan or period (docs/architecture.md, Billing).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { alert } from "./alert.ts";
 import { FREE_MONTHLY_PAGES, PLAN_IDS, PLANS, type PlanId } from "./pricing.ts";
 import plans from "./razorpay-plans.json" with { type: "json" };
 import { toRepoError } from "./repo/errors.ts";
@@ -15,6 +16,7 @@ type Mode = keyof typeof plans;
 /** Statuses that count as "has a plan": subscribe refuses a second one (subscriptions_one_live_per_user). */
 export const LIVE_STATUSES = ["authenticated", "active", "pending"] as const;
 /** Statuses shown as the current plan on the billing page. */
+const isLive = (status: string | undefined) => (LIVE_STATUSES as readonly string[]).includes(status ?? "");
 export const SHOWN_STATUSES = [...LIVE_STATUSES, "halted", "paused"] as const;
 /** Razorpay charges a subscription for at most 10 years. */
 export const TOTAL_COUNT: Record<Interval, number> = { month: 120, year: 10 };
@@ -143,9 +145,9 @@ const AUDITED: Record<string, string> = { "subscription.activated": "subscriptio
  * for 24 hours and disabled). A database failure throws: the route answers 503 and Razorpay retries; the event row stays
  * unprocessed, so the retry is applied rather than treated as a duplicate.
  */
-export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined): Promise<{ status: number; result: string }> {
+export async function handleWebhook(client: () => SupabaseClient, raw: string, headers: Headers, secret: string | undefined, call: (path: string, body: unknown) => Promise<unknown>): Promise<{ status: number; result: string }> {
   if (!verifySignature(raw, headers.get("x-razorpay-signature"), secret)) return { status: 400, result: "bad_signature" };
-  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity } } };
+  let body: { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity }; payment?: { entity?: { id?: string } } } };
   try {
     body = JSON.parse(raw);
   } catch {
@@ -198,6 +200,26 @@ export async function handleWebhook(client: () => SupabaseClient, raw: string, h
   // Out of order: an older event never overwrites a newer one. Same second is applied (activated + charged often share it).
   if (row.last_event_at && at < Date.parse(row.last_event_at)) return done("stale", row.user_id);
 
+  // Paid twice: a subscription that never ran here is being paid while another of theirs is live. Stop it and give the
+  // money back. Before the age check, because the charge to refund can arrive after a newer event.
+  const paymentId = event === "subscription.charged" ? body.payload?.payment?.entity?.id : undefined;
+  if (!row.current_period_start && !isLive(row.status) && (paymentId || isLive(sub.status))) {
+    const [other] = await rows<SubscriptionRow>("other_live", db.from("subscriptions").select("*").eq("user_id", row.user_id).in("status", [...LIVE_STATUSES]).limit(1));
+    if (other) {
+      // A repeat finds it already cancelled or refunded, which is fine; anything else throws so Razorpay retries.
+      const once = (path: string, payload: unknown) => call(path, payload).catch((e) => {
+        if (!/already|not cancellable/i.test((e as { description?: string }).description ?? "")) throw e;
+      });
+      await once(`/subscriptions/${encodeURIComponent(sub.id)}/cancel`, { cancel_at_cycle_end: false });
+      if (paymentId) await once(`/payments/${encodeURIComponent(paymentId)}/refund`, {});
+      const up = await db.from("subscriptions").update({ status: "cancelled" }).eq("id", row.id);
+      if (up.error) throw toRepoError("cancel_duplicate", up.error);
+      console.error(`[billing] ${JSON.stringify({ event: "duplicate_subscription", subscription: row.id, refunded: !!paymentId })}`);
+      await alert(paymentId ? "billing: paid twice, cancelled and refunded" : "billing: paid twice, cancelled");
+      return done("duplicate_subscription", row.user_id, "duplicate_subscription");
+    }
+  }
+
   const patch: Record<string, unknown> = { last_event_at: new Date(at).toISOString() };
   // "authenticated" can share a second with "activated"; it must never move a live subscription back.
   if (sub.status && STATUSES.has(sub.status) && !(sub.status === "authenticated" && row.status !== "created")) patch.status = sub.status;
@@ -208,7 +230,10 @@ export async function handleWebhook(client: () => SupabaseClient, raw: string, h
   if (sub.plan_id && sub.plan_id !== row.provider_plan_id) {
     const p = priceKeyOf(sub.plan_id);
     if (p) Object.assign(patch, { plan: p.plan, provider_plan_id: sub.plan_id, monthly_page_limit: PLANS[p.plan].monthlyPages });
-    else note = "unknown_plan_id";
+    else {
+      note = "unknown_plan_id";
+      await alert("billing: unknown Razorpay plan");
+    }
   }
   // shortcut: read-then-write, so two deliveries for one subscription in the same instant could both pass the age check; add a conditional update if that is ever seen.
   const up = await db.from("subscriptions").update(patch).eq("id", row.id);
@@ -217,6 +242,7 @@ export async function handleWebhook(client: () => SupabaseClient, raw: string, h
     // A second live subscription for the user (they paid twice): keep the event, flag it for a manual refund.
     if (err.sqlState === "23505") {
       console.error(`[billing] ${JSON.stringify({ event: "second_live_subscription", subscription: row.id })}`);
+      await alert("billing: two live subscriptions, check Razorpay");
       return done("conflict", row.user_id, "second_live_subscription");
     }
     throw err;

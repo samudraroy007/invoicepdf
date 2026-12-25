@@ -52,8 +52,13 @@ const FAQ = [
 
 export default async function LandingPage() {
   const { pricing, label } = await getDisplayPricing();
+  const jsonLd = { "@context": "https://schema.org", "@graph": [
+    { "@type": "SoftwareApplication", name: BRAND.name, description: BRAND.description, applicationCategory: "BusinessApplication", operatingSystem: "Web" },
+    { "@type": "FAQPage", mainEntity: FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
+  ] };
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       {/* Hero */}
       <section className="relative overflow-hidden border-b border-line">
         <div className="absolute inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_at_top,var(--color-violet-soft),transparent_65%)]" aria-hidden />
@@ -152,7 +157,7 @@ export default async function LandingPage() {
 
       {/* Pricing */}
       <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 lg:py-24">
-        <SectionHeading eyebrow="Pricing" title="Three simple plans" text="Every plan reads, checks and exports your invoices. Bigger plans add more pages and extras like client folders and accounting software exports." />
+        <SectionHeading eyebrow="Pricing" title="Simple plans" text="Every plan reads, checks and exports your invoices. Bigger plans add more pages and extras like client folders and accounting software exports." />
         <div className="mx-auto mt-8 max-w-3xl"><CancelAnytime /></div>
         <div className="mt-10 space-y-3">
           <RegionNote label={label} />

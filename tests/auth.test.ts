@@ -37,7 +37,8 @@ test("signup: validates, sends the name as metadata and asks for verification", 
 
   const taken = fakeAuth({ signUp: { error: { code: "user_already_exists", message: "User already registered", status: 422 } } });
   const r = await auth.signUp(taken.sb, form({ name: "A", email: "a@b.co", password: "12345678" }), SITE);
-  assert.match(r!.error!, /already exists/);
+  assert.match(r!.error!, /couldn't create an account/);
+  assert.doesNotMatch(r!.error!, /already exists/, "a stranger can't use sign-up to learn who has an account");
   assert.equal(r!.redirect, undefined, "a failed signup never moves on");
 });
 

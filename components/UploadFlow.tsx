@@ -129,7 +129,7 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { 
         {done && rows.length === 0 ? (
           <p className="p-8 text-center text-sm text-muted">Nothing could be extracted.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Uploaded files">
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-muted">
                 <tr className="border-b border-line">

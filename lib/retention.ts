@@ -1,4 +1,4 @@
-// How long a document (its PDF and extracted data) is kept before it is permanently deleted, unless the owner extends
+// How long a document (its PDF and extracted data) is kept before it is permanently deleted, unless the owner of a paid plan extends
 // it. Pure values only: safe for client components. The database default in
 // supabase/migrations/20261205000000_document_retention.sql must match RETENTION_DAYS.
 

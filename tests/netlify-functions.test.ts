@@ -23,6 +23,7 @@ import workerHandler, { deps as workerDeps, FINISH_MARGIN_MS, INVOCATION_MS } fr
 import { givePlan, migrate } from "./pglite.ts";
 import { pgrest } from "./postgrest.ts";
 import { signInAs, USER_A, USER_B } from "./supabase-server-stub.mjs";
+import { MAX_ACTIVE_WORKERS } from "../lib/dispatch.ts";
 
 const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
 const SECRET = "netlify-test-secret-0123456789abcdef";
@@ -189,12 +190,10 @@ test("the budget handed to the worker stays inside Netlify's 15 minutes; a secon
 });
 
 // 6
-test("a worker run never claims past the database's two live leases", async () => {
-  await enqueued(USER_A);
-  await enqueued(USER_B);
+test("a worker run never claims past the database's live-lease cap", async () => {
+  for (let i = 0; i < MAX_ACTIVE_WORKERS; i++) await enqueued(i % 2 ? USER_B : USER_A);
   const third = await enqueued(USER_A);
-  assert.ok(await queue.claim("other-1", 120));
-  assert.ok(await queue.claim("other-2", 120));
+  for (let i = 0; i < MAX_ACTIVE_WORKERS; i++) assert.ok(await queue.claim(`other-${i}`, 120));
   assert.deepEqual(await body(await call(`Bearer ${SECRET}`)), { claimed: 0, outcomes: [], chained: 0 });
   assert.equal((await jobOf(third.id)).status, "queued");
   assert.deepEqual(triggered, [], "no chain from a run that claimed nothing");
@@ -264,13 +263,13 @@ test("the dispatcher starts runs only for due work and free lease slots", async 
   assert.deepEqual(triggered, [], "no due work: no request at all");
 
   for (let i = 0; i < 4; i++) await enqueued(i % 2 ? USER_B : USER_A);
-  assert.deepEqual(await start(), { active: 0, due: 2, started: 2 });
+  assert.deepEqual(await start(), { active: 0, due: 4, started: 4 }, "only as many runs as there are bills");
   assert.ok(await queue.claim("held-1", 120));
-  assert.deepEqual(await start(), { active: 1, due: 2, started: 1 });
+  assert.deepEqual(await start(), { active: 1, due: 3, started: 3 });
   assert.ok(await queue.claim("held-2", 120));
-  assert.deepEqual(await start(), { active: 2, due: 2, started: 0 });
-  assert.deepEqual(triggered, [], "both slots leased: nothing started");
-  assert.equal(slots({ active: 3, due: 2 }), 0, "never negative");
+  assert.deepEqual(await start(), { active: 2, due: 2, started: 2 });
+  assert.equal(slots({ active: MAX_ACTIVE_WORKERS, due: 2 }), 0, "every slot leased: nothing started");
+  assert.equal(slots({ active: MAX_ACTIVE_WORKERS + 1, due: 2 }), 0, "never negative");
 
   await db.exec("update public.extraction_jobs set run_after = now() + interval '1 minute' where status = 'queued'");
   await db.exec("update public.extraction_jobs set locked_until = now() - interval '1 second' where locked_by = 'held-2'");
@@ -278,12 +277,12 @@ test("the dispatcher starts runs only for due work and free lease slots", async 
 });
 
 // 11
-test("redundant dispatches and the extra runs they start never run a job twice or more than two at once", async () => {
+test("redundant dispatches and the extra runs they start never run a job twice or more than the cap at once", async () => {
   const ds = [await enqueued(USER_A), await enqueued(USER_A), await enqueued(USER_B)];
   const outs = await Promise.all([dispatchHandler(), dispatchHandler()]);
   assert.deepEqual(outs.map((r) => r.status), [200, 200]);
   const starts = triggered.reduce((a, b) => a + b, 0);
-  assert.equal(starts, 4, "each overlapping dispatch saw the same snapshot");
+  assert.equal(starts, 6, "each overlapping dispatch saw the same snapshot");
 
   let live = 0;
   let peak = 0;
@@ -300,7 +299,7 @@ test("redundant dispatches and the extra runs they start never run a job twice o
   try {
     const runs = await Promise.all(Array.from({ length: starts }, () => call(`Bearer ${SECRET}`).then(body)));
     assert.equal(runs.reduce((a, r) => a + r.claimed, 0), 3, "every job claimed exactly once");
-    assert.ok(peak <= 2, `peak concurrent extractions ${peak}`);
+    assert.ok(peak <= MAX_ACTIVE_WORKERS, `peak concurrent extractions ${peak}`);
     for (const d of ds) assert.deepEqual([(await jobOf(d.id)).status, (await jobOf(d.id)).attempts], ["succeeded", 1]);
   } finally {
     files.get = realGet;
@@ -308,7 +307,7 @@ test("redundant dispatches and the extra runs they start never run a job twice o
 });
 
 // 12
-test("a failed or slow trigger never fails the upload or loses the durable job; a batch starts at most two runs", async () => {
+test("a failed or slow trigger never fails the upload or loses the durable job; a batch starts at most the capped number of runs", async () => {
   triggerImpl = async () => { throw new Error("trigger exploded"); };
   const fd = new FormData();
   fd.append("files", new File([new Uint8Array(SAMPLE)], "inv.pdf", { type: "application/pdf" }));
@@ -327,9 +326,9 @@ test("a failed or slow trigger never fails the upload or loses the durable job; 
 
   triggered = [];
   jobs.trigger = (n) => (triggered.push(n), Promise.resolve(n));
-  const batch = await Promise.all(Array.from({ length: 6 }, () => addDoc()));
+  const batch = await Promise.all(Array.from({ length: MAX_ACTIVE_WORKERS + 2 }, () => addDoc()));
   assert.deepEqual(await startExtraction(USER_A, batch.map((x) => x.id)), []);
-  assert.deepEqual(triggered, [2], "one capped trigger for the whole batch, after the jobs exist");
+  assert.deepEqual(triggered, [MAX_ACTIVE_WORKERS], "one capped trigger for the whole batch, after the jobs exist");
 
   triggered = [];
   const gone = randomUUID();

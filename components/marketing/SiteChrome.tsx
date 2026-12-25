@@ -46,7 +46,7 @@ export function SiteFooter() {
   const cols = [
     { title: "Product", links: [["Features", "/#features"], ["How it works", "/#how-it-works"], ["Pricing", "/pricing"], ["FAQ", "/#faq"]] },
     { title: "Account", links: [["Log in", "/login"], ["Get started", "/signup"], ["Open the app", "/app"]] },
-    { title: "Company", links: [["Contact", "/contact"], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"], ["Refund and cancellation", "/refund"], ["Data processing addendum", "/dpa"]] },
+    { title: "Company", links: [["Contact", "/contact"], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"], ["Refund and cancellation", "/refund"], ["Data processing addendum", "/dpa"], ["Accessibility", "/accessibility"]] },
   ];
   return (
     <footer className="border-t border-line bg-side">
@@ -65,7 +65,7 @@ export function SiteFooter() {
         ))}
       </div>
       <div className="border-t border-line">
-        <p className="mx-auto max-w-6xl px-4 py-5 text-xs text-muted sm:px-6">© {new Date().getFullYear()} {BRAND.name}</p>
+        <p className="mx-auto max-w-6xl px-4 py-5 text-xs text-muted sm:px-6">© {new Date().getFullYear()} {BRAND.legal.entity} · {BRAND.legal.address} · <a href={`mailto:${BRAND.supportEmail}`} className="hover:text-ink">{BRAND.supportEmail}</a></p>
       </div>
     </footer>
   );

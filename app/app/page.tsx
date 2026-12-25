@@ -60,8 +60,8 @@ export default async function Dashboard() {
         <StatCard label="Failed" value={count("failed")} hint="can be reprocessed" tone={count("failed") ? "text-red" : ""} />
       </div>
       <p className="-mt-3 text-xs text-muted">
-        {pagesThisMonth(docs).toLocaleString("en-US")} pages uploaded this month · no monthly limit during the preview ·{" "}
-        <Link href="/app/billing" className="text-violet hover:underline">Plan and usage</Link>
+        {pagesThisMonth(docs).toLocaleString("en-US")} pages uploaded this month ·{" "}
+        <Link href="/app/billing" className="text-violet underline">Plan and usage</Link>
       </p>
 
       <>

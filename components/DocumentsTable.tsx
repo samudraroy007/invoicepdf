@@ -7,6 +7,7 @@ import { fileSize, money, shortDate } from "@/lib/format";
 import type { Client, Doc, ExportFormat, ExportTemplate } from "@/lib/schema";
 import { StatusBadge } from "./bits";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { RETENTION_DAYS } from "@/lib/retention";
 import { DeletesIn, extendDocuments } from "./Retention";
 import { exportCheck, issueKind } from "@/lib/review";
 
@@ -111,7 +112,7 @@ export function DocumentsTable({ docs, empty, days, clients = null, templates = 
               </select>
             </label>
           )}
-          <button className="btn" disabled={!sel.length || busy} onClick={keep} title={`Keep the selected documents ${days} more days from now`}><Clock className="size-4" aria-hidden /> Keep {days} more days</button>
+          {days > RETENTION_DAYS && <button className="btn" disabled={!sel.length || busy} onClick={keep} title={`Keep the selected documents ${days} more days from now`}><Clock className="size-4" aria-hidden /> Keep {days} more days</button>}
           <button className="btn" disabled={!sel.length || busy} onClick={() => setAsking("reprocess")}><RotateCw className="size-4" aria-hidden /> Reprocess</button>
           <button className="btn text-red" disabled={!sel.length || busy} onClick={() => setAsking("delete")}><Trash2 className="size-4" aria-hidden /> Delete</button>
         </div>

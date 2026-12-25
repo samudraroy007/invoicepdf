@@ -1,6 +1,6 @@
 // Netlify Scheduled Function body (every 5 minutes, UTC): starts worker runs for due jobs the upload trigger or a
 // self-chain missed (a failed trigger, a crashed run whose lease expired, a retry whose delay passed). A dispatcher
-// only: it reads two small counts and makes at most two HTTP requests; it never claims or extracts. Deployed through
+// only: it reads two small counts and makes at most MAX_ACTIVE_WORKERS HTTP requests; it never claims or extracts. Deployed through
 // netlify/functions/extraction-dispatch.mjs. Netlify gives scheduled functions no public URL in production.
 import { alert } from "../lib/alert.ts";
 import { slots, triggerWorkers } from "../lib/dispatch.ts";
@@ -36,7 +36,7 @@ export default async function handler(): Promise<Response> {
   }
   try {
     const s = await (await deps.load()).stats();
-    // Free slots only: live leases count against the cap of 2. Overlapping or repeated dispatches can still start
+    // Free slots only: live leases count against the cap of 10. Overlapping or repeated dispatches can still start
     // extra runs; those find nothing to claim (claim_extraction_job enforces the cap under its lock) and exit.
     const n = slots(s);
     const started = n ? await deps.trigger(n) : 0;

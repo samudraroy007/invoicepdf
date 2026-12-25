@@ -8,6 +8,7 @@ import { pageWorkspace } from "@/lib/owner";
 import { MAX_FILES, MAX_MB, MAX_PAGES } from "@/lib/extract";
 import { direct } from "@/lib/direct-upload";
 import { SUPABASE_KEY } from "@/lib/supabase/config";
+import { RETENTION_DAYS } from "@/lib/retention";
 
 export const metadata: Metadata = { title: "Upload invoices" };
 
@@ -22,7 +23,7 @@ export default async function UploadPage() {
   ];
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs or photos of bills. Get clean rows back, ready for your books. For your privacy, each document is deleted ${ws.perks.retentionDays} days after upload unless you keep it longer.`} />
+      <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs or photos of bills. Get clean rows back, ready for your books. For your privacy, each document is deleted ${ws.perks.retentionDays} days after upload${ws.perks.retentionDays > RETENTION_DAYS ? " unless you keep it longer" : ""}.`} />
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
           <div key={t.title} className="flex gap-3 rounded-xl border border-line p-3">

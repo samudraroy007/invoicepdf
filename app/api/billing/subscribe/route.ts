@@ -36,6 +36,15 @@ export async function POST(req: Request) {
 
   try {
     if (await findSubscription(billingDb.client, user.id, LIVE_STATUSES)) return bad("You already have a plan. Change or cancel it on this page.", 409);
+    // An earlier checkout may be paid with its webhook still on the way, or still open in another tab.
+    const earlier = await findSubscription(billingDb.client, user.id, ["created"]);
+    if (earlier) {
+      const path = `/subscriptions/${encodeURIComponent(earlier.provider_subscription_id)}`;
+      const { status } = await razorpay<{ status: string }>("GET", path);
+      if ((LIVE_STATUSES as readonly string[]).includes(status)) return bad("You've already paid. Your plan is being activated: refresh in a minute.", 409);
+      // Close it, so it can't be paid as well. If this fails, the webhook still cancels and refunds a second payment.
+      if (status === "created") await razorpay("POST", `${path}/cancel`, { cancel_at_cycle_end: false }).catch((e) => console.error(`[billing] old checkout not closed: ${(e as Error).message}`));
+    }
     const sub = await razorpay<{ id: string }>("POST", "/subscriptions", {
       plan_id: planId, total_count: TOTAL_COUNT[interval], customer_notify: true,
       notes: { app: APP_TAG, user_id: user.id, plan, price_key: priceKey },

@@ -3,7 +3,7 @@ import { LegalPage } from "@/components/marketing/LegalPage";
 import { BRAND } from "@/lib/brand";
 import { RETENTION_SUMMARY } from "@/lib/pricing";
 
-export const metadata: Metadata = { title: "Data processing addendum" };
+export const metadata: Metadata = { title: "Data processing addendum", description: `How ${BRAND.name} processes personal data in your invoices on your behalf.` };
 
 export default function DpaPage() {
   const { name, supportEmail: email, legal } = BRAND;
@@ -55,7 +55,7 @@ export default function DpaPage() {
       </section>
 
       <section><h2>8. Deletion and return</h2>
-        <p>{name} deletes each document (the PDF and its extracted data) automatically after a period set by the Customer&apos;s plan ({RETENTION_SUMMARY}), unless the Customer chooses to keep it longer, which restarts that period from that moment. The Customer can also export its data at any time and delete documents or its whole account in the app. Deletion removes the data from live systems immediately. Backup copies held by sub-processors are overwritten within their backup cycle, normally within 30 days, unless the law requires them to be kept.</p>
+        <p>{name} deletes each document (the PDF and its extracted data) automatically after a period set by the Customer&apos;s plan ({RETENTION_SUMMARY}), unless the Customer is on a paid plan and chooses to keep it longer, which restarts that period from that moment. The Customer can also export its data at any time and delete documents or its whole account in the app. Deletion removes the data from live systems immediately. Backup copies held by sub-processors are overwritten within their backup cycle, normally within 30 days, unless the law requires them to be kept.</p>
       </section>
 
       <section><h2>9. Audits</h2>

@@ -1,9 +1,11 @@
 // Storing one uploaded PDF and its record, shared by invoice and bank statement uploads (moved from app/api/documents).
 import "server-only";
+import { direct } from "./direct-upload.ts";
 import { files as pdfs, putOutcome } from "./files.ts";
 import { repo } from "./repo/index.ts";
 import { isDefinitive, logRepoError, RepoError, toRepoError } from "./repo/errors.ts";
 import type { Doc } from "./schema.ts";
+import { STORAGE_FULL, storageFull } from "./uploads.ts";
 
 const STORE_FAILED = "The file couldn't be saved. Try again.";
 const PUT_FAILED = {
@@ -20,6 +22,7 @@ type StoreFailure = { error: string; retry: boolean; config: boolean };
  * file's failure can't stop the rest of the batch. The owner is always the signed-in user and the id a fresh UUID.
  */
 export async function store(doc: Doc, buf: Buffer): Promise<StoreFailure | null> {
+  if (direct.client && (await storageFull(direct.client(), doc.userId, buf.length))) return { error: STORAGE_FULL, retry: false, config: false };
   try {
     await pdfs.put(doc.userId, doc.id, buf);
   } catch (e) {

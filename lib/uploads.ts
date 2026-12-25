@@ -2,8 +2,10 @@
 // server-only import): the scheduled dispatcher runs cleanup from here. It holds no credentials; callers pass the
 // service-role client. The user id always comes from the verified session, never from a request.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { RepoError, toRepoError } from "./repo/errors.ts";
+import { effectiveLimit, entitledSubscription, planPageLimit } from "./billing.ts";
+import { logRepoError, RepoError, toRepoError } from "./repo/errors.ts";
 import { pgUuid } from "./repo/mappers.ts";
+import { quotaLimits } from "./usage.ts";
 
 export const UPLOAD_BUCKET = "documents";
 /** How long a customer has to finish and finalize an upload. The signed URL itself lives 2 hours (Supabase fixes that). */
@@ -48,6 +50,28 @@ const obj = (op: string, v: unknown) => {
   if (!v || typeof v !== "object") throw new RepoError("unavailable", op);
   return v as Record<string, unknown>;
 };
+
+const BYTES_PER_PAGE = 10 * 1024 * 1024; // above a phone photo or a dense scan
+const FREE_STORAGE_BYTES = 50 * 1024 * 1024;
+export const STORAGE_FULL = "You've uploaded as much as your plan allows this month. Delete files you don't need, or upgrade on the Plan and billing page.";
+
+/**
+ * True when `size` more bytes would take this customer over 10 MB per page of their monthly allowance, or over 50 MB
+ * without a paid plan. Held files and
+ * files over the page limit are stored without ever using a page, so pages alone don't bound storage.
+ * Open on failure, like the request limits. shortcut: check-then-store, so a parallel burst can overshoot by what is in
+ * flight; move it into the inserts if that is ever abused.
+ */
+export async function storageFull(client: SupabaseClient, userId: string, size: number): Promise<boolean> {
+  try {
+    const pages = effectiveLimit(await planPageLimit(() => client, userId), quotaLimits().maxPagesMonth);
+    const cap = (await entitledSubscription(() => client, userId)) ? Infinity : FREE_STORAGE_BYTES;
+    return Number(await rpc(client, "uploaded_bytes", { p_user_id: userId })) + size > Math.min(cap, pages * BYTES_PER_PAGE);
+  } catch (e) {
+    logRepoError(toRepoError("uploaded_bytes", e));
+    return false;
+  }
+}
 
 /**
  * Atomically checks the customer's limits and records the intent; the storage path is built by the database. sha256 is

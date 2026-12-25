@@ -34,6 +34,7 @@ export class RepoError extends Error {
 /** enqueue_extraction_job's limit errors (custom SQLSTATEs). */
 export const QUEUE_FULL = "QF001";
 export const PAGE_LIMIT = "QP001";
+export const DAILY_LIMIT = "QD001";
 /** create_upload_intent: too many uploads pending for this customer. */
 export const UPLOAD_LIMIT = "QU001";
 
@@ -49,7 +50,7 @@ export function toRepoError(op: string, e: unknown): RepoError {
 
 function categorize(state?: string): RepoErrorCode {
   if (!state) return "unavailable";
-  if (state === QUEUE_FULL || state === PAGE_LIMIT || state === UPLOAD_LIMIT) return "quota";
+  if (state === QUEUE_FULL || state === PAGE_LIMIT || state === DAILY_LIMIT || state === UPLOAD_LIMIT) return "quota";
   if (state === "23505" || state === "40001" || state === "40P01") return "conflict"; // unique, serialization, deadlock
   if (state.startsWith("23") || state.startsWith("22")) return "validation"; // integrity / data exceptions
   if (state === "42501" || state === "28000" || state === "28P01") return "config"; // permission / auth to the database

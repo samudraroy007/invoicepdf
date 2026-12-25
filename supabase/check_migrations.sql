@@ -17,6 +17,9 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261209000000_plan_features',                    to_regclass('public.clients') is not null),
   ('20261210000000_bank_statements',                  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'documents' and column_name = 'statement')),
   ('20261211000000_topups_api_keys',                  to_regclass('public.api_keys') is not null),
-  ('20261224000000_integrations',                     to_regclass('public.accounting_sends') is not null)
+  ('20261224000000_integrations',                     to_regclass('public.accounting_sends') is not null),
+  ('20261225000000_consent_rate_limits',              to_regclass('public.rate_limits') is not null),
+  ('20261226000000_abuse_limits',                     to_regclass('public.extraction_starts') is not null),
+  ('20261227000000_ten_workers',                      pg_get_functiondef(to_regprocedure('public.claim_extraction_job(text, text, int)')) like '%>= 10 then%')
 ) as m(migration, applied)
 order by migration;

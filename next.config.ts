@@ -5,7 +5,18 @@ import type { NextConfig } from "next";
 const hubUrl = process.env.ADMIN_HUB_URL?.trim().replace(/\/+$/, "") ?? "";
 const adminHub = /^https:\/\/[^/\s]+$/.test(hubUrl) ? hubUrl : null;
 
+// The Content-Security-Policy needs a fresh nonce per request, so proxy.ts sets it.
+const securityHeaders = [
+  { key: "X-Frame-Options", value: "SAMEORIGIN" }, // the review page frames its own PDF
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Strict-Transport-Security", value: "max-age=63072000" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" }, // Razorpay opens bank pages in a popup
+];
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // The tracer follows path.join(process.cwd(), "data") into the local store; keep private files out of every route's
   // server trace (and so out of standalone / Netlify output). Keys match with `contains`, so "*" is every route.
   outputFileTracingExcludes: { "*": ["./data/**", "./backups/**", "./**/.env*"] },
@@ -23,6 +34,7 @@ const nextConfig: NextConfig = {
   headers() {
     const noStore = [{ key: "Cache-Control", value: "private, no-store" }];
     return Promise.resolve([
+      { source: "/:path*", headers: securityHeaders },
       { source: "/app/:path*", headers: noStore },
       { source: "/app", headers: noStore },
       { source: "/api/:path*", headers: noStore },
@@ -30,6 +42,8 @@ const nextConfig: NextConfig = {
   },
   // Every page reads per-request local data, so Cache Components (default on) stays off.
   turbopack: {
+    // unzipper (inside exceljs) can read from Amazon S3 if this optional package exists. We never do.
+    resolveAlias: { "@aws-sdk/client-s3": "./node_modules/server-only/empty.js" },
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

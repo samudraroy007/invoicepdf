@@ -5,6 +5,8 @@ import { before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import * as extend from "../app/api/documents/extend/route.ts";
 import { pdfPath, savePdf } from "../lib/db.ts";
+import { workspaceDb } from "../lib/owner.ts";
+import { PERKS } from "../lib/pricing.ts";
 import { repo } from "../lib/repo/index.ts";
 import { createSupabaseRepo } from "../lib/repo/supabase.ts";
 import { expiresSoon, expiryFrom, RETENTION_DAYS, timeLeft } from "../lib/retention.ts";
@@ -41,14 +43,23 @@ test("a new document expires one retention period after upload", async () => {
   assert.ok(Math.abs(left - RETENTION_DAYS * DAY) < 60_000);
 });
 
-test("Extend: own documents get a full period from now; another user's ids are ignored; signed out is refused", async () => {
+test("Extend: own documents get a full period from now; another user's ids are ignored; signed out is refused", async (t) => {
   const mine = doc(USER_A, { expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
   const theirs = doc(USER_B, { expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
   mutateStore((db) => void db.documents.push(mine, theirs));
   signInAs(USER_A);
+  assert.equal((await post([mine.id])).status, 403, "free files can't be extended");
+  assert.equal(stored(mine.id)!.expiresAt, mine.expiresAt);
+  // A paid plan, looked up on the Supabase store only.
+  const real = workspaceDb.client, sub = { plan: "pro", status: "pending", provider_plan_id: "p", current_period_end: null };
+  const query: object = new Proxy({}, { get: (_, k) => (k === "then" ? (ok: (v: unknown) => void) => ok({ data: [sub], error: null }) : () => query) });
+  workspaceDb.client = (() => ({ from: () => query })) as never;
+  const store = process.env.DATA_STORE;
+  process.env.DATA_STORE = "supabase";
+  t.after(() => { workspaceDb.client = real; process.env.DATA_STORE = store; if (store === undefined) delete process.env.DATA_STORE; });
   const res = await post([mine.id, theirs.id, "not-an-id"]);
   assert.equal((await res.json()).extended, 1);
-  assert.ok(Date.parse(stored(mine.id)!.expiresAt!) - Date.now() > (RETENTION_DAYS - 0.01) * DAY);
+  assert.ok(Date.parse(stored(mine.id)!.expiresAt!) - Date.now() > (PERKS.pro.retentionDays - 0.01) * DAY);
   assert.equal(stored(theirs.id)!.expiresAt, theirs.expiresAt);
   signInAs(null);
   assert.equal((await post([mine.id])).status, 401);

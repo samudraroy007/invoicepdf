@@ -34,3 +34,26 @@ export async function removeMember(ownerId: string, email: string) {
   if (error) throw toRepoError("remove_member", error);
 }
 
+/** The invitation waiting for this confirmed email, with the inviter's address so the person can judge it. */
+export async function pendingInvite(email: string): Promise<{ ownerId: string; from: string } | null> {
+  const { data, error } = await table().select("owner_id").eq("email", email.toLowerCase()).is("accepted_at", null).limit(1);
+  if (error) throw toRepoError("pending_invite", error);
+  const ownerId = (data as { owner_id: string }[])[0]?.owner_id;
+  if (!ownerId) return null;
+  const { data: p, error: e } = await workspaceDb.client().from("profiles").select("email").eq("user_id", ownerId).limit(1);
+  if (e) throw toRepoError("pending_invite", e);
+  return { ownerId, from: (p as { email: string | null }[])[0]?.email ?? "an unknown account" };
+}
+
+/** Joins the team the person was shown. ownerId stops a newer invitation from being accepted in its place. False: it is gone. */
+export async function acceptInvite(email: string, ownerId: string): Promise<boolean> {
+  const { data, error } = await table().update({ accepted_at: new Date().toISOString() }).eq("email", email.toLowerCase()).eq("owner_id", ownerId).is("accepted_at", null).select("email");
+  if (error) throw toRepoError("accept_invite", error);
+  return (data as unknown[]).length > 0;
+}
+
+/** Declines an invitation, or leaves a joined team. */
+export async function leaveTeam(email: string) {
+  const { error } = await table().delete().eq("email", email.toLowerCase());
+  if (error) throw toRepoError("leave_team", error);
+}

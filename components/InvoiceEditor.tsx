@@ -181,7 +181,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
                 <dd className={`truncate text-sm ${v === null ? "text-muted italic" : "font-medium"} ${kind ? "tabular-nums" : ""}`} title={v === null ? undefined : String(v)}>
                   {v === null ? "Not found" : kind ? money(v as number, saved.currency) : v}
                 </dd>
-                {first && issueKind(first) !== "missing" && <p className="mt-0.5 line-clamp-2 text-xs text-muted">{first.message}</p>}
+                {first && issueKind(first) !== "missing" && <dd className="mt-0.5 line-clamp-2 text-xs text-muted">{first.message}</dd>}
               </div>
             );
           })}
