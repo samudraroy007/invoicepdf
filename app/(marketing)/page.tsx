@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowRight, Briefcase, Building2, Calculator, Check, ChevronDown, CloudUpload, FileSpreadsheet,
   History, Layers, ListChecks, ScanSearch, SearchCheck, Table2, X,
 } from "lucide-react";
+import { Example } from "@/components/marketing/Example";
 import { ProductPreview } from "@/components/marketing/ProductPreview";
 import { BRAND } from "@/lib/brand";
 import { MAX_MB, MAX_PAGES } from "@/lib/extract";
@@ -75,7 +76,7 @@ export default async function LandingPage() {
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/app/upload" className="btn-primary px-4 py-2.5 text-base">Convert invoices <ArrowRight className="size-4" aria-hidden /></Link>
-              <Link href="/#how-it-works" className="btn px-4 py-2.5 text-base">See how it works</Link>
+              <Link href="/#example" className="btn px-4 py-2.5 text-base">See an example</Link>
             </div>
             <p className="mt-4 text-sm text-muted">Batch upload · digital and scanned PDFs · review before export</p>
           </div>
@@ -123,6 +124,12 @@ export default async function LandingPage() {
             ))}
           </ol>
         </div>
+      </section>
+
+      {/* Example */}
+      <section id="example" className="mx-auto max-w-6xl scroll-mt-20 border-b border-line px-4 py-20 sm:px-6 lg:py-24">
+        <SectionHeading eyebrow="Example" title="See what you get, without signing up" text="This is a made-up bill and the data read from it. Fields to double-check are marked, then everything goes into one Excel file." />
+        <div className="mt-12"><Example /></div>
       </section>
 
       {/* Features */}
