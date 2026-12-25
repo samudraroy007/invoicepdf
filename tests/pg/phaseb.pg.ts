@@ -20,7 +20,7 @@ const USER_C = "cccccccc-0000-4000-8000-000000000003";
 import { asService, asUser, beginService, closeAll, connect, enabled, migrate, reset } from "./pgreal.ts";
 
 // These tests pin the locking and fairness of the two-slot claim; 20261227000000_ten_workers.sql only raises the cap and
-// drops the hold-back rule (tests/worker.test.ts covers that).
+// drops the hold-back rule (test 29 applies it and covers that).
 const TWO_SLOTS = "20261227000000_ten_workers.sql";
 
 type Conn = { c: Client; pid: number };
@@ -980,6 +980,40 @@ describe("Phase B on real PostgreSQL (127.0.0.1:54329/phaseb_test)", { skip: !en
       await admin.c.query("rollback");
       await blocker.c.query("rollback");
       assert.equal((await one<{ t: string | null }>("select to_regclass('public.provider_cooldowns')::text as t")).t, null);
+    });
+  });
+
+  // 29 ---------------------------------------------------------------------------------------------------------------
+  // After 28: it upgrades the two-slot schema that 28 leaves behind, as production is upgraded.
+  describe("29. the ten-slot claim", { timeout: 120_000 }, () => {
+    before(async () => {
+      for (const f of fs.readdirSync("supabase/migrations").filter((x) => x.endsWith(".sql") && x >= TWO_SLOTS).sort())
+        await admin.c.query(fs.readFileSync(`supabase/migrations/${f}`, "utf8"));
+    });
+
+    test("29a. sixteen connections at once lease exactly ten of sixteen jobs, each once; a freed or expired lease lets one more in", async () => {
+      const ws = await Promise.all(Array.from({ length: 16 }, open));
+      await feed(ws[0], USER_A, 16);
+      const got = (await Promise.all(ws.map((w, i) => claim(w, `w${i}`)))).filter((j): j is Job => j !== null);
+      assert.equal(got.length, 10);
+      assert.equal(new Set(got.map((j) => j.id)).size, 10, "no job was handed to two connections");
+      assert.equal(await active(), 10);
+
+      await finish(got[0].id);
+      await expire(got[1].id);
+      const more = (await Promise.all(ws.map((w, i) => claim(w, `again${i}`)))).filter((j) => j !== null);
+      assert.equal(more.length, 2, "two leases ended, so sixteen new claims get two");
+      assert.equal(await active(), 10);
+    });
+
+    test("29b. one customer's batch fills idle slots, and a customer who arrives later is served next", async () => {
+      const w = await open();
+      await feed(w, USER_A, 12);
+      for (let i = 0; i < 6; i++) assert.equal((await claim(w, `a${i}`))?.user_id, USER_A, "nobody else is waiting: no slot is held back");
+      await feed(w, USER_B, 2);
+      const next = [];
+      for (let i = 0; i < 5; i++) next.push((await claim(w, `b${i}`))?.user_id ?? null);
+      assert.deepEqual(next, [USER_B, USER_B, USER_A, USER_A, null], "fewest leases first, then the rest, up to ten");
     });
   });
 });

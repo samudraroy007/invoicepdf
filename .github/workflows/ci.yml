@@ -1,0 +1,57 @@
+# Tests, types, lint and build on every push and pull request. Uses no secrets: tests block the network, and the build
+# needs no keys (configuration is checked when the server starts, not here).
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      # The build first: it writes the route types that the type check reads.
+      - run: npm run build
+      - run: npx tsc --noEmit
+      - run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # A throwaway server that lives only as long as this job; not a secret.
+      PHASEB_PG_URL: postgres://postgres:throwaway@127.0.0.1:54329/phaseb_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      # Not a "services:" container: those report their own address and port 5432, and tests/pg/target.ts refuses any
+      # server that is not exactly 127.0.0.1:54329. On the host network the server really is that.
+      - name: Start Postgres
+        run: |
+          docker run -d --name pg --network host -e POSTGRES_PASSWORD=throwaway -e POSTGRES_DB=phaseb_test \
+            postgres:17 -p 54329 -c listen_addresses=127.0.0.1
+          for i in $(seq 60); do
+            docker exec pg psql -h 127.0.0.1 -p 54329 -U postgres -d phaseb_test -c 'select 1' > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs pg; exit 1
+      - run: npm run test:pg
