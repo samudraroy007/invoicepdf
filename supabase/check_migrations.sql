@@ -21,6 +21,7 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261225000000_consent_rate_limits',              to_regclass('public.rate_limits') is not null),
   ('20261226000000_abuse_limits',                     to_regclass('public.extraction_starts') is not null),
   ('20261227000000_ten_workers',                      pg_get_functiondef(to_regprocedure('public.claim_extraction_job(text, text, int)')) like '%>= 10 then%'),
-  ('20261228000000_document_search',                   to_regprocedure('public.document_stats(uuid, timestamptz, text, text)') is not null)
+  ('20261228000000_document_search',                   to_regprocedure('public.document_stats(uuid, timestamptz, text, text)') is not null),
+  ('20261229000000_admin_weekly',                      to_regprocedure('public.admin_weekly(int)') is not null)
 ) as m(migration, applied)
 order by migration;

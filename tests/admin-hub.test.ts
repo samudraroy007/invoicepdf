@@ -37,9 +37,35 @@ test("admin_list_customers: plan, this month's pages, search and one-customer fi
   assert.deepEqual(one.rows.map((r) => r.email), ["a@example.com"]);
 });
 
+test("admin_weekly: each customer once per step, in the week of the first time, even after the document is gone", async () => {
+  const users = [1, 2, 3].map((n) => `00000000-0000-4000-8000-0000000000c${n}`);
+  const [x, y, z] = users;
+  const monday = "(date_trunc('week', now() at time zone 'utc') at time zone 'utc')";
+  await db.exec("delete from public.usage_records; delete from public.subscriptions; delete from auth.users where email in ('b@example.com')");
+  for (const u of users) await db.query("insert into auth.users (id) values ($1)", [u]);
+  await db.exec(`update public.profiles set created_at = ${monday} - interval '1 second'`); // last week, just
+  await db.exec(`update public.profiles set created_at = ${monday} where user_id = '${x}'`);
+  // x: the file is long deleted, only its usage is left; then a newer document. y: a document this week. z: nothing.
+  await db.query(`insert into public.usage_records (user_id, kind, pages, period_start, created_at) values ($1, 'invoice', 1, current_date, ${monday} - interval '8 days')`, [x]);
+  for (const u of [x, y]) await db.query("insert into public.documents (user_id, kind, file_name, storage_path, size_bytes, pages, status) values ($1::uuid, 'invoice', 'a.pdf', $1::text || '/a', 1, 1, 'ready')", [u]);
+  for (const ago of ["0 days", "7 days"]) await db.query(`insert into public.exports (user_id, format, document_ids, created_at) values ($1, 'csv', array[gen_random_uuid()], ${monday} - interval '${ago}')`, [x]);
+  const plan = (u: string, id: string, planId: string, start: string | null) => db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit, current_period_start) values ($1, 'pro', 'cancelled', $2, $3, 1, $4)", [u, id, planId, start]);
+  await plan(x, "s1", "plan_1", new Date().toISOString());
+  await plan(x, "s2", "plan_1", new Date().toISOString());
+  await plan(y, "s3", "admin", new Date().toISOString()); // given by an admin
+  await plan(z, "s4", "plan_1", null); // never paid
+  const { rows } = await asService<Record<string, unknown>>(db, "select signups::int, first_uploads::int, first_exports::int, paid::int from public.admin_weekly(3)");
+  assert.deepEqual(rows, [
+    { signups: 1, first_uploads: 1, first_exports: 0, paid: 1 },
+    { signups: 3, first_uploads: 0, first_exports: 1, paid: 0 },
+    { signups: 0, first_uploads: 1, first_exports: 0, paid: 0 },
+  ]);
+  assert.equal((await asService(db, "select * from public.admin_weekly()")).rows.length, 12);
+});
+
 test("signed-in customers and anon can't read admin tables or run the admin reports", async () => {
   for (const user of [A, null]) {
-    for (const sql of ["select * from public.admin_users", "select * from public.admin_audit_logs", "select public.admin_stats()", "select * from public.admin_list_customers()"]) {
+    for (const sql of ["select * from public.admin_users", "select * from public.admin_audit_logs", "select public.admin_stats()", "select * from public.admin_list_customers()", "select * from public.admin_weekly()"]) {
       await assert.rejects(asUser(db, user, sql), /permission denied/, `${user ?? "anon"}: ${sql}`);
     }
   }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PageTitle } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
+import { day } from "@/lib/format";
 import { db, must } from "@/lib/supabase";
 
 type Stats = {
@@ -8,9 +9,13 @@ type Stats = {
   jobs_waiting: number; jobs_failed_24h: number; live_plans: Record<string, number>;
 };
 
+type Week = { week: string; signups: number; first_uploads: number; first_exports: number; paid: number };
+
 export default async function Dashboard() {
   const admin = await requireAdmin();
-  const s = must(await db().rpc("admin_stats")) as Stats;
+  const [stats, weekly] = await Promise.all([db().rpc("admin_stats"), db().rpc("admin_weekly")]);
+  const s = must(stats) as Stats;
+  const weeks = must(weekly) as Week[];
   const plans = Object.entries(s.live_plans);
   const cards = [
     { label: "Customers", value: s.users, sub: `${s.users_today} joined today` },
@@ -31,6 +36,22 @@ export default async function Dashboard() {
             <div className="text-xs text-muted mt-0.5">{c.sub}</div>
           </div>
         ))}
+      </div>
+      <h2 className="mt-8 text-lg font-semibold">New customers per week</h2>
+      <p className="mt-1 mb-3 text-sm text-muted">Each customer counts once per column, in the week of their first time. Weeks start on Monday. Deleted accounts and plans given by an admin are not counted.</p>
+      <div className="card overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr><th className="th">Week of</th><th className="th">Signed up</th><th className="th">First upload</th><th className="th">First export</th><th className="th">Started paying</th></tr>
+          </thead>
+          <tbody className="tabular-nums">
+            {weeks.map((w) => (
+              <tr key={w.week}>
+                <td className="td">{day(w.week)}</td><td className="td">{w.signups}</td><td className="td">{w.first_uploads}</td><td className="td">{w.first_exports}</td><td className="td">{w.paid}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );
