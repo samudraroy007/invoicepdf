@@ -55,12 +55,12 @@ test("extraction failure marks the document failed with a message", async () => 
 });
 
 test("failure messages never name the extraction provider or its env var", async () => {
-  const d = add({}, buildPdf([{ text: [] }])); // no text layer: the heuristic extractor's error names GEMINI_API_KEY
+  const d = add({}, buildPdf([{ text: [] }])); // no text layer: the heuristic extractor's error names OPENAI_API_KEY
   await processDocument("u1", d.id);
   const r = get(d.id)!;
   assert.equal(r.status, "failed");
   assert.match(r.error!, /scanned/);
-  assert.doesNotMatch(r.error!, /gemini|openrouter|anthropic|claude|api_key/i);
+  assert.doesNotMatch(r.error!, /gemini|openrouter|openai|anthropic|claude|api_key/i);
 });
 
 test("re-extraction that reads nothing clears the old invoice's review and corrections", async () => {

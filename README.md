@@ -8,7 +8,7 @@ Upload PDFs (bulk, drag and drop) → data is extracted in the background → fl
 
 ```powershell
 npm install
-copy .env.example .env.local   # then set ANTHROPIC_API_KEY
+copy .env.example .env.local   # then set OPENAI_API_KEY
 npm run dev                    # http://localhost:3000
 ```
 
@@ -20,7 +20,7 @@ The badge in the top bar shows which mode is active.
 
 | Mode | When | What it handles |
 |---|---|---|
-| **AI extraction** | `ANTHROPIC_API_KEY` set | Claude (`claude-opus-5-5`) reads the PDF directly, both digital and scanned, with no separate OCR step. Output is schema-constrained and validated with Zod. Refusals fall back to another model on the server side. |
+| **AI extraction** | `OPENAI_API_KEY` set | GPT-6 Luna reads the PDF directly, both digital and scanned. The reply follows a strict schema and is validated with Zod. |
 | **Heuristic mode** | no key, or `EXTRACTOR=heuristic` | Regex rules over the PDF text layer. No AI, digital PDFs only. Supplier/customer names are always flagged for review. |
 
 Neither mode is 100% accurate. Every result goes through `lib/validate.ts`, which **flags** problems and never changes values: missing fields, low-confidence fields, subtotal + tax ≠ total, line items ≠ subtotal, qty × price ≠ line total, invalid or inconsistent dates, and duplicate supplier + invoice numbers. Missing values stay `null` and are never shown as 0.
@@ -29,7 +29,7 @@ Neither mode is 100% accurate. Every result goes through `lib/validate.ts`, whic
 
 ```
 lib/schema.ts     invoice schema (Zod), shared types
-lib/extract.ts    PDF checks (magic bytes, size, pages, encryption), Claude + heuristic extractors
+lib/extract.ts    PDF checks (magic bytes, size, pages, encryption), OpenAI and heuristic extractors
 lib/validate.ts   consistency checks
 lib/pipeline.ts   background job: claim → extract → validate → save; friendly errors; concurrency 3
 lib/export.ts     ExcelJS workbook + CSV (formula-injection safe)

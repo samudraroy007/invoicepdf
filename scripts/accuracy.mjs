@@ -2,7 +2,7 @@
 //
 //   npm run accuracy               counts the bills and estimates the cost; reads nothing with AI
 //   npm run accuracy -- --free     no AI and no cost: the basic text reader
-//   npm run accuracy -- --ai       reads every bill with the paid AI provider (real cost)
+//   npm run accuracy -- --ai       reads every bill with the AI (real cost on a paid account)
 //
 // Folder: accuracy/ (git-ignored), or --dir=<folder>. Each bill (bill1.pdf, .jpg or .png) has an answer file with the same
 // name (bill1.json) holding any of the fields in FIELDS. A field you leave out is not scored; null means "not on the bill".
@@ -14,9 +14,9 @@ import { pathToFileURL } from "node:url";
 /** Answer-file field -> name in the report. */
 export const FIELDS = { supplierName: "supplier", invoiceNumber: "number", invoiceDate: "date", total: "total", taxAmount: "tax", supplierTaxId: "GSTIN", lineItems: "line items" };
 
-// Google's standard paid price in US dollars per million tokens for gemini-4-hydrogen (the default model in
-// lib/extract.ts), read on 2026-12-25 from https://aistudio.google.com/docs/pricing. Output includes thinking.
-const PRICE = { input: 1.5, output: 7.5 };
+// OpenAI's standard paid price in US dollars per million tokens for gpt-6-luna (the default model in lib/extract.ts),
+// read on 2026-12-31 from https://developers.openai.com/api/docs/pricing. Output includes thinking.
+const PRICE = { input: 0.1, output: 0.5 };
 // Deliberately high guesses: a page is about 560 image tokens plus its text. A real run prints what was actually used.
 const PAGE_TOKENS = 1500, PROMPT_TOKENS = 1500, ANSWER_TOKENS = 4000;
 
@@ -156,8 +156,7 @@ const dollars = (input, output) => `$${((input * PRICE.input + output * PRICE.ou
 async function main() {
   const { values: o } = parseArgs({ options: { ai: { type: "boolean" }, free: { type: "boolean" }, dir: { type: "string", default: "accuracy" } } });
   if (o.ai && o.free) throw new Error("Choose --free or --ai, not both.");
-  // Production rules: an AI provider is used only when it is paid and private. Free tiers may train on what they are
-  // sent, so real bills must never reach them (aiConfig in lib/extract.ts).
+  // Read the settings the way the live site does.
   process.env.NODE_ENV = "production";
   if (!o.ai) process.env.EXTRACTOR = "heuristic";
   const { activeExtractor, aiConfig, extractInvoice, inspectPdf } = await import("../lib/extract.ts");
@@ -183,9 +182,9 @@ async function main() {
 
   if (!o.free) {
     const cost = dollars(ready.length * PROMPT_TOKENS + pages * PAGE_TOKENS, ready.length * ANSWER_TOKENS);
-    console.log(`Bills: ${ready.length}, pages: ${pages}. Estimated AI cost: about ${cost} at gemini-4-hydrogen prices (you are set to ${aiConfig().geminiModel}).`);
+    console.log(`Bills: ${ready.length}, pages: ${pages}. Estimated AI cost: about ${cost} at gpt-6-luna prices (you are set to ${aiConfig().openaiModel}).`);
     if (!o.ai) return console.log("Nothing was sent to AI. Add --free to score without AI, or --ai to run it and pay.");
-    if (activeExtractor() === "heuristic") throw new Error("No paid, private AI provider is set up. In .env.local set GEMINI_API_KEY, and GEMINI_PAID_TIER=true once billing is on for the Google project.");
+    if (activeExtractor() === "heuristic") throw new Error("No AI key is set up. In .env.local set OPENAI_API_KEY.");
   }
 
   const used = { input: 0, output: 0 };
@@ -199,7 +198,7 @@ async function main() {
   const results = await run(ready, extractInvoice);
   console.info = info;
   console.log(report(results));
-  if (o.ai) console.log(`\nTokens used: ${used.input} in, ${used.output} out, about ${dollars(used.input, used.output)}. Google's bill is the exact figure.`);
+  if (o.ai) console.log(`\nTokens used: ${used.input} in, ${used.output} out, about ${dollars(used.input, used.output)}. The provider's bill is the exact figure.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

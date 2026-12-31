@@ -76,18 +76,63 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
             <InvoiceEditor key={doc.updatedAt} doc={doc} />
           </div>
         ) : (
-          <div className="card flex flex-col items-center justify-center gap-2 p-10 text-center text-sm text-muted" role="status">
-            {busy ? (
-              <>
-                <LoaderCircle className="size-6 animate-spin text-violet" aria-hidden />
-                <span className="font-medium text-ink">Extracting data…</span>
-                <span>This page updates automatically. Editing is available once extraction finishes.</span>
-              </>
-            ) : (
-              <span>No extracted data. Reprocess this document to try again.</span>
-            )}
+          <div className="space-y-4">
+            <div className="card flex flex-col items-center justify-center gap-2 p-10 text-center text-sm text-muted" role="status">
+              {busy ? (
+                <>
+                  <LoaderCircle className="size-6 animate-spin text-violet" aria-hidden />
+                  <span className="font-medium text-ink">Extracting data…</span>
+                  <span>This page updates automatically. Editing is available once extraction finishes.</span>
+                </>
+              ) : (
+                <span>No extracted data. Reprocess this document to try again.</span>
+              )}
+            </div>
+            {busy && <InvoiceSkeleton />}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Placeholder shaped like InvoiceEditor: key details, edit fields, line items. */
+function InvoiceSkeleton() {
+  return (
+    <div className="space-y-4 motion-safe:animate-pulse" aria-hidden>
+      <div className="card p-4">
+        <div className="mb-3 h-5 w-40 rounded-md bg-line" />
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+          {Array.from({ length: 9 }, (_, i) => (
+            <div key={i}>
+              <div className="h-4 w-16 rounded-md bg-line" />
+              <div className="mt-1 h-5 w-4/5 rounded-md bg-line" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="card p-4">
+        <div className="mb-3 h-5 w-36 rounded-md bg-line" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i}>
+              <div className="h-4 w-24 rounded-md bg-line" />
+              <div className="mt-1 h-9 rounded-lg bg-line" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="card">
+        <div className="border-b border-line p-4"><div className="h-5 w-24 rounded-md bg-line" /></div>
+        <div className="divide-y divide-line">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="flex gap-4 px-4 py-3">
+              <div className="h-5 flex-1 rounded-md bg-line" />
+              <div className="h-5 w-12 rounded-md bg-line" />
+              <div className="h-5 w-20 rounded-md bg-line" />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -392,7 +392,7 @@ test("non-retryable failures fail at the first attempt with a safe message", asy
   assert.deepEqual([(await jobOf(scanned.id)).status, (await jobOf(scanned.id)).attempts], ["failed", 1]);
   const doc = (await repo.getDocument(USER_A, scanned.id))!;
   assert.equal(doc.status, "failed");
-  assert.doesNotMatch(doc.error!, /gemini|openrouter|_API_KEY/i);
+  assert.doesNotMatch(doc.error!, /openai|_API_KEY/i);
 
   const d = await queued();
   failWith(t, status(401));
@@ -612,21 +612,21 @@ test("a heartbeat that reports the lease lost stops extraction before anything i
 
 // ---------- lease loss during an in-flight provider call ----------
 
-const GEMINI = "generativelanguage.googleapis.com";
-const geminiOk = () => Response.json({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-1", total: 10 }) }] }] });
+const AI_HOST = "api.openai.com";
+const aiOk = () => Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-1", total: 10 }) }] }] });
 /** Never answers; rejects only when the request is aborted, like a real fetch. */
 const inFlight = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-/** Gemini becomes the active extractor (a throwaway .env.local) and every request goes to `reply`; no network. */
-function gemini(t: TestContext, reply: (signal: AbortSignal, n: number) => Promise<Response>) {
+/** The AI becomes the active extractor (a throwaway .env.local) and every request goes to `reply`; no network. */
+function ai(t: TestContext, reply: (signal: AbortSignal, n: number) => Promise<Response>) {
   const cwd = process.cwd();
   const extractor = process.env.EXTRACTOR;
   const realFetch = globalThis.fetch;
-  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "gem-")));
-  fs.writeFileSync(".env.local", "GEMINI_API_KEY=g-test-key\n");
+  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "ai-")));
+  fs.writeFileSync(".env.local", "OPENAI_API_KEY=test-key\n");
   delete process.env.EXTRACTOR;
   const calls: AbortSignal[] = [];
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    assert.equal(new URL(url).host, GEMINI);
+    assert.equal(new URL(url).host, AI_HOST);
     calls.push(init.signal!);
     return reply(init.signal!, calls.length);
   }) as typeof fetch;
@@ -645,8 +645,8 @@ test("renewals that keep failing: the worker aborts its in-flight provider call 
   const d = await queued();
   let abortedAfter = -1;
   const t0 = performance.now();
-  const calls = gemini(t, (signal, n) => {
-    if (n > 1) return Promise.resolve(geminiOk());
+  const calls = ai(t, (signal, n) => {
+    if (n > 1) return Promise.resolve(aiOk());
     signal.addEventListener("abort", () => (abortedAfter = performance.now() - t0));
     return inFlight(signal);
   });
@@ -671,7 +671,7 @@ test("renewals that keep failing: the worker aborts its in-flight provider call 
 
 test("past MAX_JOB_MS the worker stops renewing and aborts its in-flight provider call before its lease runs out", async (t) => {
   const d = await queued();
-  const calls = gemini(t, inFlight);
+  const calls = ai(t, inFlight);
   let renewCalls = 0;
   const spy: JobQueue = { ...dbLease(queue), renew: async (l, s) => (renewCalls++, queue.renew(l, s)) };
   const t0 = performance.now();
@@ -686,7 +686,7 @@ test("past MAX_JOB_MS the worker stops renewing and aborts its in-flight provide
 
 test("successful renewals keep moving the local lease deadline: a provider call longer than the lease completes", async (t) => {
   const d = await queued();
-  const calls = gemini(t, async () => (await sleep(1500), geminiOk()));
+  const calls = ai(t, async () => (await sleep(1500), aiOk()));
   const r = await runWorker(dbLease(queue), { heartbeatMs: 20, leaseSeconds: 1 }); // local deadline 0.8 s, renewed every 20 ms
   assert.deepEqual(r.outcomes, ["completed"]);
   assert.deepEqual([calls.length, calls[0].aborted], [1, false]);

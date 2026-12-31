@@ -1,7 +1,7 @@
 # Accuracy checker
 
 Scores the app's own extraction (`lib/extract.ts`) against answers written by hand. Everything stays in `accuracy/`, which
-git ignores. Only `--ai` sends bills anywhere: to the paid AI provider, under the same privacy rules as production.
+git ignores. Only `--ai` sends bills anywhere: to OpenAI.
 
 1. Make a folder called `accuracy` in the project and put bills in it: `bill1.pdf`, `bill2.jpg`, and so on.
 2. For each bill, write a file with the same name ending in `.json`:

@@ -13,7 +13,7 @@ export const ENV_FILES = [".env", ".env.local", ".env.development", ".env.develo
 // Blanked even if no env file names them today.
 const ALWAYS_BLANK = [
   "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY",
-  "EXTRACTION_WORKER_SECRET", "NEXT_PUBLIC_SITE_URL", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_PAID_TIER", "ANTHROPIC_API_KEY",
+  "EXTRACTION_WORKER_SECRET", "NEXT_PUBLIC_SITE_URL", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_PAID_TIER", "ANTHROPIC_API_KEY",
 ];
 
 export const envFileNames = (text) => [...text.matchAll(/^\s*(?:export\s+)?([\w.-]+)\s*[=:]/gm)].map((m) => m[1]);

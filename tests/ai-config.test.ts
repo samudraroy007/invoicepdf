@@ -1,11 +1,15 @@
-// AI extractor selection and the Gemini request/response contract (Gemini API stubbed; no network).
+// AI extractor selection and the OpenAI request/response contract (API stubbed; no network).
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
-import { activeExtractor, aiConfig, extractInvoice } from "../lib/extract.ts";
-import { emptyInvoice } from "../lib/schema.ts";
+import { afterEach, mock, test } from "node:test";
+import { pdfPath, savePdf } from "../lib/db.ts";
+import { activeExtractor, aiConfig, extractInvoice, retryAfterSeconds } from "../lib/extract.ts";
+import { processDocument } from "../lib/pipeline.ts";
+import { emptyInvoice, type Doc } from "../lib/schema.ts";
+import { mutateStore, readStore } from "./store.ts";
 
 const SAMPLE = fs.readFileSync("samples/sample-invoice.pdf");
 const start = process.cwd();
@@ -15,6 +19,7 @@ afterEach(() => {
   process.chdir(start);
   process.env = { ...saved };
   globalThis.fetch = realFetch;
+  mock.reset(); // restores methods and real timers
 });
 
 /** Run in a throwaway project folder holding only these env files, in development mode. */
@@ -25,129 +30,167 @@ function project(files: Record<string, string>) {
   Object.assign(process.env, { NODE_ENV: "development" });
   delete process.env.EXTRACTOR;
 }
+const KEYED = { ".env.local": "OPENAI_API_KEY=test-key\n" };
+
+const good = { ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-2026-0142", total: 802.13 };
+const reply = (value: unknown = good) => Response.json({
+  status: "completed",
+  output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: typeof value === "string" ? value : JSON.stringify(value) }] }],
+  usage: { input_tokens: 1000, output_tokens: 200 },
+});
+const fail = (status: number, message = "x", headers: Record<string, string> = {}) => Response.json({ error: { message } }, { status, headers });
+
+function stub(answer: () => Response | Promise<Response>) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return answer();
+  }) as typeof fetch;
+  return calls;
+}
+type Rejection = Error & { status?: number; retryAfterSeconds?: number; transient?: boolean };
 
 test("development ignores inherited AI variables and reads only the project's env files", () => {
-  Object.assign(process.env, { ANTHROPIC_API_KEY: "inherited", GEMINI_API_KEY: "inherited", GEMINI_MODEL: "auto" });
+  Object.assign(process.env, { OPENAI_API_KEY: "inherited", OPENAI_MODEL: "auto" });
   project({});
-  assert.equal(aiConfig().geminiKey, undefined);
-  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
+  assert.deepEqual(aiConfig(), { openaiKey: undefined, openaiModel: "gpt-6-luna" });
   assert.equal(activeExtractor(), "heuristic");
 
-  project({ ".env": "GEMINI_MODEL=from-env\n", ".env.local": "GEMINI_API_KEY=project-key\n" });
-  assert.equal(aiConfig().geminiKey, "project-key");
-  assert.equal(aiConfig().geminiModel, "from-env");
-  assert.ok(!("anthropicKey" in aiConfig()), "no Anthropic setting is read at all");
+  project({ ".env": "OPENAI_MODEL=from-env\n", ".env.local": "OPENAI_API_KEY=project-key\n" });
+  assert.deepEqual(aiConfig(), { openaiKey: "project-key", openaiModel: "from-env" });
 });
 
-test("provider priority: Gemini, then OpenRouter, then heuristics; Anthropic is never selected", () => {
-  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
-  assert.equal(activeExtractor(), "gemini");
-  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nGEMINI_API_KEY=g-key\n" });
-  assert.equal(activeExtractor(), "gemini");
-  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\nOPENROUTER_API_KEY=o-key\n" });
-  assert.equal(activeExtractor(), "openrouter");
-  project({ ".env.local": "ANTHROPIC_API_KEY=a-key\n" });
+test("only an OpenAI key turns the AI on; other providers' keys do nothing; EXTRACTOR=heuristic turns it off", () => {
+  project({ ".env.local": "GEMINI_API_KEY=g\nOPENROUTER_API_KEY=o\nANTHROPIC_API_KEY=a\n" });
   assert.equal(activeExtractor(), "heuristic");
-  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  project(KEYED);
+  assert.equal(activeExtractor(), "openai");
   process.env.EXTRACTOR = "heuristic";
   assert.equal(activeExtractor(), "heuristic");
 });
 
-test("production uses the host environment", () => {
-  process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "ai-config-")));
-  fs.writeFileSync(".env.local", "GEMINI_API_KEY=ignored\n");
-  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "host-key" });
-  delete process.env.GEMINI_MODEL;
-  delete process.env.GEMINI_PAID_TIER;
-  assert.equal(aiConfig().geminiKey, undefined, "the free tier may train on invoices: off in production");
-  process.env.GEMINI_PAID_TIER = "true";
-  assert.equal(aiConfig().geminiKey, "host-key");
-  assert.equal(aiConfig().geminiModel, "gemini-4-hydrogen");
-});
-
-test("a Gemini timeout is a transient, user-safe error and moves on to the fallback", async () => {
-  project({ ".env.local": "GEMINI_API_KEY=g-key\nOPENROUTER_API_KEY=o-key\n" });
-  const hosts: string[] = [];
-  globalThis.fetch = (async (url: string) => {
-    hosts.push(new URL(url).host);
-    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-  }) as typeof fetch;
-  await assert.rejects(extractInvoice(SAMPLE), (e: Error & { transient?: boolean }) => e.transient === true && /took too long/.test(e.message));
-  assert.deepEqual(hosts, ["generativelanguage.googleapis.com", "openrouter.ai"], "one Gemini attempt, then the fallback; no retry loop");
-
-  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
-  hosts.length = 0;
-  await assert.rejects(extractInvoice(SAMPLE), (e: Error) => /took too long/.test(e.message));
-  assert.deepEqual(hosts, ["generativelanguage.googleapis.com"], "a timeout is not retried");
-});
-
-test("Gemini request sends the PDF with the invoice schema, unstored, and parses the reply", async () => {
-  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
-  const reply = { ...emptyInvoice(), supplierName: "Northwind Office Supply LLC", invoiceNumber: "INV-2026-0142", total: 802.13 };
-  type Body = {
-    model: string; store: boolean; input: { data: string; mime_type: string }[];
-    response_format: { mime_type: string; schema: { $schema?: string; properties: { total: { type: unknown } } } };
-  };
-  let sent: { url: string; headers: Record<string, string>; body: Body } | null = null;
-  globalThis.fetch = (async (url: string, init: RequestInit) => {
-    sent = { url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) };
-    return Response.json({
-      status: "completed",
-      steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify(reply) }] }],
-      usage: { total_input_tokens: 1000, total_output_tokens: 200 },
-    });
-  }) as typeof fetch;
-
+test("the request sends the PDF with a strict schema, unstored, and parses the reply", async () => {
+  project(KEYED);
+  const calls = stub(() => reply());
   const { invoice, extractor } = await extractInvoice(SAMPLE);
-  assert.equal(extractor, "gemini");
-  assert.equal(invoice.invoiceNumber, "INV-2026-0142");
+  assert.equal(extractor, "openai");
   assert.equal(invoice.total, 802.13);
-
-  assert.equal(sent!.url, "https://generativelanguage.googleapis.com/v1beta/interactions");
-  assert.equal(sent!.headers["x-goog-api-key"], "g-key");
-  assert.equal(sent!.body.model, "gemini-4-hydrogen");
-  assert.equal(sent!.body.store, false);
-  assert.equal(sent!.body.input[0].mime_type, "application/pdf");
-  assert.equal(Buffer.from(sent!.body.input[0].data, "base64").equals(SAMPLE), true);
-  assert.equal(sent!.body.response_format.mime_type, "application/json");
-  assert.equal(sent!.body.response_format.schema.$schema, undefined);
-  assert.deepEqual(sent!.body.response_format.schema.properties.total.type, ["number", "null"]);
+  assert.equal(calls[0].url, "https://api.openai.com/v1/responses");
+  assert.equal((calls[0].init.headers as Record<string, string>).Authorization, "Bearer test-key");
+  assert.ok(calls[0].init.signal, "has a timeout");
+  const body = JSON.parse(calls[0].init.body as string);
+  assert.equal(body.model, "gpt-6-luna");
+  assert.equal(body.store, false);
+  assert.equal(Buffer.from(body.input[0].content[0].file_data.split(",")[1], "base64").equals(SAMPLE), true);
+  assert.equal(body.text.format.strict, true);
+  assert.deepEqual(body.text.format.schema.properties.total.type, ["number", "null"]);
+  assert.ok(!/"default"|\$schema/.test(JSON.stringify(body.text)));
 });
 
-test("Gemini bad-key errors surface as 401; malformed replies fail validation", async () => {
-  project({ ".env.local": "GEMINI_API_KEY=bad\n" });
-  globalThis.fetch = (async () => Response.json({ error: { message: "API key not valid. Please pass a valid API key." } }, { status: 400 })) as typeof fetch;
-  await assert.rejects(extractInvoice(SAMPLE), (e: Error & { status?: number }) => e.status === 401);
-
-  globalThis.fetch = (async () => Response.json({ steps: [{ type: "model_output", content: [{ type: "text", text: '{"total":"lots"}' }] }] })) as typeof fetch;
+test("bad replies and bad keys fail without a retry", async () => {
+  project(KEYED);
+  for (const status of [400, 401, 403]) {
+    const calls = stub(() => fail(status));
+    await assert.rejects(extractInvoice(SAMPLE), (e: Rejection) => e.status === status);
+    assert.equal(calls.length, 1);
+  }
+  stub(() => reply('{"total":"lots"}'));
   await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
+  stub(() => reply(""));
+  await assert.rejects(extractInvoice(SAMPLE), /Empty response/);
+  stub(() => Response.json({ status: "incomplete" }));
+  await assert.rejects(extractInvoice(SAMPLE), /did not finish/);
+});
+
+test("a 429 is thrown at once with the provider's Retry-After, or with no delay when it gives none", async () => {
+  project(KEYED);
+  const calls = stub(() => fail(429, "quota", { "retry-after": "37" }));
+  await assert.rejects(extractInvoice(SAMPLE), (e: Rejection) => e.status === 429 && e.retryAfterSeconds === 37);
+  assert.equal(calls.length, 1, "no local retry");
+  stub(() => fail(429));
+  await assert.rejects(extractInvoice(SAMPLE), (e: Rejection) => e.status === 429 && e.retryAfterSeconds === undefined);
+});
+
+test("a server error is retried", async () => {
+  project(KEYED);
+  let n = 0;
+  stub(() => (++n === 1 ? fail(503) : reply()));
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const run = extractInvoice(SAMPLE);
+  for (let i = 0; i < 20 && n < 2; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(6000); }
+  assert.equal((await run).extractor, "openai");
+  assert.equal(n, 2);
+});
+
+test("a timeout is a transient, user-safe error and is not retried", async () => {
+  project(KEYED);
+  const calls = stub(() => { throw new DOMException("aborted due to timeout", "TimeoutError"); });
+  await assert.rejects(extractInvoice(SAMPLE), (e: Rejection) => e.transient === true && /took too long/.test(e.message));
+  assert.equal(calls.length, 1);
+});
+
+test("an abort (lost lease) cancels the in-flight request; an already-aborted signal calls nothing", async () => {
+  project(KEYED);
+  const lost = new Error("lease lost");
+  const none = stub(() => reply());
+  await assert.rejects(extractInvoice(SAMPLE, AbortSignal.abort(lost)), (e) => e === lost);
+  assert.equal(none.length, 0);
+
+  const ac = new AbortController();
+  globalThis.fetch = (async (_: string, init: RequestInit) => new Promise<Response>((_res, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof fetch;
+  const run = extractInvoice(SAMPLE, ac.signal);
+  await new Promise((r) => setTimeout(r, 10));
+  ac.abort(lost);
+  await assert.rejects(run, (e) => e === lost);
 });
 
 test("extractor page numbers: positive whole pages kept, anything else becomes unknown (null), never page 1", async () => {
-  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
+  project(KEYED);
   const line = { description: "x", sku: null, quantity: 1, unit: null, unitPrice: 1, discount: null, taxRate: null, taxAmount: null, lineTotal: 1 };
-  const pages = [1, 3, 0, -2, 1.5, null];
-  const reply = (lineItems: unknown[]) => (async () => Response.json({
-    status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), total: 1, lineItems }) }] }],
-  })) as typeof fetch;
-
-  globalThis.fetch = reply(pages.map((sourcePage) => ({ ...line, sourcePage })));
+  stub(() => reply({ ...good, lineItems: [1, 3, 0, -2, 1.5, null].map((sourcePage) => ({ ...line, sourcePage })) }));
   const { invoice } = await extractInvoice(SAMPLE);
   assert.deepEqual(invoice.lineItems.map((l) => l.sourcePage), [1, 3, null, null, null, null]);
   assert.deepEqual(invoice.lineItems[2], { ...line, sourcePage: null, hsnCode: null }, "only the page changes");
 
   // A line with no sourcePage key at all breaks the output contract: the extraction fails and nothing is stored.
-  globalThis.fetch = reply([line]);
+  stub(() => reply({ ...good, lineItems: [line] }));
   await assert.rejects(extractInvoice(SAMPLE), (e: Error) => e.name === "ZodError");
 });
 
 test("a discount the AI copied with its minus sign is stored positive; a credit note keeps its signs", async () => {
-  project({ ".env.local": "GEMINI_API_KEY=g-key\n" });
-  const reply = (over: object) => (async () => Response.json({
-    status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ ...emptyInvoice(), ...over }) }] }],
-  })) as typeof fetch;
-  globalThis.fetch = reply({ subtotal: 575, discount: -57.5 });
+  project(KEYED);
+  stub(() => reply({ ...good, subtotal: 575, discount: -57.5 }));
   assert.equal((await extractInvoice(SAMPLE)).invoice.discount, 57.5);
-  globalThis.fetch = reply({ subtotal: -575, discount: -57.5 });
+  stub(() => reply({ ...good, subtotal: -575, discount: -57.5 }));
   assert.equal((await extractInvoice(SAMPLE)).invoice.discount, -57.5);
+});
+
+test("a failed document keeps its PDF, can be reprocessed, and logs carry no key or invoice data", async () => {
+  project(KEYED);
+  const lines: string[] = [];
+  for (const m of ["info", "warn", "error", "log"] as const) mock.method(console, m, (...a: unknown[]) => void lines.push(a.map(String).join(" ")));
+  const at = new Date().toISOString();
+  const d: Doc = { id: randomUUID(), userId: "u1", fileName: "a.pdf", size: 1, pages: 1, status: "queued", extractor: null, error: null, invoice: null, issues: [], createdAt: at, updatedAt: at };
+  savePdf(d.id, SAMPLE);
+  mutateStore((db) => void db.documents.push(d));
+  const get = () => readStore().documents.find((x) => x.id === d.id)!;
+
+  stub(() => fail(400, "bad request"));
+  await processDocument("u1", d.id);
+  assert.equal(get().status, "failed");
+  assert.ok(get().error);
+  assert.equal(fs.existsSync(pdfPath(d.id)), true);
+
+  stub(() => reply());
+  await processDocument("u1", d.id);
+  assert.deepEqual([get().status, get().extractor], ["needs_review", "openai"]);
+  for (const secret of ["test-key", "Northwind", "INV-2026-0142", "Extract this invoice"]) assert.ok(!lines.join("\n").includes(secret), `log leaks ${secret}`);
+});
+
+test("retryAfterSeconds: seconds or an HTTP date; nothing when absent, zero, past or unparseable", () => {
+  const h = (v?: string) => ({ headers: new Headers(v ? { "retry-after": v } : {}) });
+  assert.equal(retryAfterSeconds(h("30")), 30);
+  assert.equal(retryAfterSeconds(h("1.2")), 2);
+  assert.equal(retryAfterSeconds(h(new Date(1_000_000 + 90_000).toUTCString()), 1_000_000), 90);
+  for (const bad of [undefined, "0", "soon", new Date(0).toUTCString()]) assert.equal(retryAfterSeconds(h(bad), 1_000_000), undefined, String(bad));
 });

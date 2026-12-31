@@ -11,7 +11,7 @@ const PATH_RULES = [
   ["data/uploads", /(^|\/)data\/uploads\//],
   ["backups", /(^|\/)backups\//],
 ];
-const SECRET_NAMES = "SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|EXTRACTION_WORKER_SECRET|GEMINI_API_KEY|OPENROUTER_API_KEY";
+const SECRET_NAMES = "SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|EXTRACTION_WORKER_SECRET|GEMINI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY";
 const CONTENT_RULES = [
   ["env-style secret assignment", new RegExp(`(^|[\\s"'])(${SECRET_NAMES})\\s*=\\s*["']?[^\\s"'\`$]`, "m")],
   ["Supabase secret key", /sb_secret_[A-Za-z0-9_-]{16,}/],

@@ -48,21 +48,20 @@ test("a run uses the app's extraction, reports each bill and field, and scores a
   assert.match(text, /b\.pdf: could not be read/);
 });
 
-test("command: by default it only estimates; --ai refuses free providers; a bill without an answer is listed", () => {
+test("command: by default it only estimates; --ai refuses without a key; a bill without an answer is listed", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "accuracy-test-"));
   try {
     for (const f of ["bill1.pdf", "bill2.pdf"]) fs.copyFileSync(SAMPLE, path.join(dir, f));
     fs.writeFileSync(path.join(dir, "bill1.json"), JSON.stringify({ total: 1 }));
     assert.deepEqual(loadBills(dir).problems, ["bill2.pdf: no answer file (bill2.json)"]);
-    // Free-tier keys, as in development: real bills must never reach them.
-    const env = { ...process.env, EXTRACTOR: "", GEMINI_API_KEY: "test-free", GEMINI_PAID_TIER: "", OPENROUTER_API_KEY: "test-free", OPENROUTER_MODEL: "x:free" };
+    const env = { ...process.env, EXTRACTOR: "", OPENAI_API_KEY: "" };
     const cmd = (...args: string[]) => spawnSync(process.execPath, ["scripts/accuracy.mjs", `--dir=${dir}`, ...args], { env, encoding: "utf8" });
     const estimate = cmd();
     assert.match(estimate.stdout, /Bills: 1, pages: 1\. Estimated AI cost: about \$0\.0\d\d/);
     assert.match(estimate.stdout, /Nothing was sent to AI/);
     const ai = cmd("--ai");
     assert.equal(ai.status, 1);
-    assert.match(ai.stderr, /No paid, private AI provider/);
+    assert.match(ai.stderr, /No AI key/);
     assert.match(cmd("--free").stdout, /ALL BILLS/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

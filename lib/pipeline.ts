@@ -158,7 +158,7 @@ export function friendly(e: Error) {
   // File-system errors carry server paths: never show them to users.
   if ((e as NodeJS.ErrnoException).code || /[A-Za-z]:\\|\/(?:home|tmp|var|Users)\//.test(e.message)) return "The stored PDF couldn't be read. Delete this document and upload the file again.";
   // Provider names and env vars stay in the server log above, never in customer-facing text.
-  if (/gemini|openrouter|anthropic|claude|_API_KEY/i.test(e.message)) return /scanned/i.test(e.message) ? "This PDF has no text layer (it looks scanned), and scanned invoices can't be read yet. Upload a digital PDF instead." : "Extraction failed. Reprocess to try again.";
+  if (/gemini|openrouter|openai|anthropic|claude|_API_KEY/i.test(e.message)) return /scanned/i.test(e.message) ? "This PDF has no text layer (it looks scanned), and scanned invoices can't be read yet. Upload a digital PDF instead." : "Extraction failed. Reprocess to try again.";
   // Only our own plain Errors (fixed texts written for users) and RepoErrors are shown; a TypeError, a PDF parser error
   // or any library error may describe internals.
   if (Object.getPrototypeOf(e) !== Error.prototype && !(e instanceof RepoError)) return "Extraction failed. Reprocess to try again.";

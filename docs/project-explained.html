@@ -110,11 +110,11 @@ details .scroll{margin-top:8px}
 <h2>4. How the robot reads</h2>
 <p class="say">It has a first choice, a backup, and a simple last resort.</p>
 <div class="flow">
- <div class="box blue"><span class="ic">🥇</span><b>Gemini (Google AI)</b>Reads typed and scanned bills.</div><div class="to"></div>
- <div class="box"><span class="ic">🥈</span><b>OpenRouter AI</b>Used when Gemini is busy or down. Reads only PDFs with real text.</div>
+ <div class="box blue"><span class="ic">🥇</span><b>GPT-6 Luna (OpenAI)</b>Reads typed and scanned bills.</div><div class="to"></div>
+ <div class="box"><span class="ic">🥈</span><b>Simple rules</b>Used when there is no AI key. Reads only PDFs with real text.</div>
  <div class="box"><span class="ic">📏</span><b>No AI set up?</b>Simple text-matching rules. Typed PDFs only.</div>
 </div>
-<div class="box red"><b>Privacy rule on the live site</b>Free AI may learn from what you send it, so the live site refuses to use it. Gemini turns on only after you pay Google and set <code>GEMINI_PAID_TIER=true</code>. Until then the live site runs on the simple rules.</div>
+<div class="box red"><b>Privacy</b>OpenAI does not train on what is sent through its API unless you opt in. Leave data sharing off.</div>
 <p class="say">The AI must answer in a fixed form (supplier, number, date, currency, totals, every line item). A blank stays blank. It is never turned into 0. Words printed inside a bill are treated as text, not as orders to the robot.</p>
 </section>
 
@@ -217,7 +217,7 @@ details .scroll{margin-top:8px}
 <tr><td>▲ Vercel</td><td>Runs the staff admin site</td></tr>
 <tr><td>🗄️ Supabase</td><td>Sign-in, database, private file storage</td></tr>
 <tr><td>💳 Razorpay</td><td>Takes payments</td></tr>
-<tr><td>🤖 Gemini / OpenRouter</td><td>AI reading</td></tr>
+<tr><td>🤖 OpenAI</td><td>AI reading</td></tr>
 <tr><td>📧 Postmark</td><td>Receives emailed bills</td></tr>
 <tr><td>📚 Xero / QuickBooks</td><td>Receive bills you send</td></tr>
 <tr><td>🚨 Discord / Slack</td><td>Error alarms</td></tr>
@@ -276,7 +276,7 @@ details .scroll{margin-top:8px}
 <div class="grid">
  <div class="box red"><b>Fill in the blanks</b>Company name, address, grievance officer and support email are still placeholders in <code>lib/brand.ts</code>.</div>
  <div class="box amber"><b>Live Razorpay</b>Create live plans and turn on webhook events (including <code>order.paid</code>).</div>
- <div class="box amber"><b>Paid AI</b>Enable Google billing, then set <code>GEMINI_PAID_TIER=true</code>.</div>
+ <div class="box amber"><b>Paid AI</b>Add credit to OpenAI and set <code>OPENAI_API_KEY</code>.</div>
  <div class="box amber"><b>Database and keys</b>Apply any missing migrations; add the keys for email, Xero and QuickBooks.</div>
  <div class="box amber"><b>Save your work</b>The latest safety changes are not committed yet on branch <code>launch-fixes</code>.</div>
  <div class="box"><b>Old notes</b><code>README.md</code> and parts of <code>docs/architecture.md</code> describe an earlier version (for example "no login").</div>

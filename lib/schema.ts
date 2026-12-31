@@ -81,7 +81,7 @@ export type Doc = {
   size: number;
   pages: number;
   status: DocStatus;
-  extractor: "claude" | "gemini" | "openrouter" | "heuristic" | null;
+  extractor: "claude" | "openai" | "gemini" | "openrouter" | "heuristic" | null;
   error: string | null;
   invoice: Invoice | null;
   issues: Issue[];

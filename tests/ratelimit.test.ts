@@ -11,7 +11,7 @@ import { createJobQueue, jobs, startExtraction } from "../lib/jobs.ts";
 import { repo } from "../lib/repo/index.ts";
 import { RepoError } from "../lib/repo/errors.ts";
 import { createSupabaseRepo } from "../lib/repo/supabase.ts";
-import { emptyInvoice, type Doc } from "../lib/schema.ts";
+import type { Doc } from "../lib/schema.ts";
 import { quotaLimits } from "../lib/usage.ts";
 import { DEFAULT_COOLDOWN_SECONDS, runWorker } from "../lib/worker.ts";
 import { givePlan, migrate } from "./pglite.ts";
@@ -207,68 +207,33 @@ test("with no limits configured nothing is refused, however many documents are q
 
 const realFetch = globalThis.fetch;
 const saved = { ...process.env };
-/** Production-style config read from process.env; `fallback` turns the (off by default) OpenRouter fallback on. */
-function providers(fallback: boolean, gemini: () => Response, openrouter: () => Response = () => Response.json({}, { status: 500 })) {
-  Object.assign(process.env, { NODE_ENV: "production", GEMINI_API_KEY: "g-key", GEMINI_PAID_TIER: "true" });
+/** Production-style config read from process.env. */
+function provider(reply: () => Response) {
+  Object.assign(process.env, { NODE_ENV: "production", OPENAI_API_KEY: "test-key" });
   delete process.env.EXTRACTOR; // tests/setup.mjs forces the heuristic extractor
-  if (fallback) Object.assign(process.env, { OPENROUTER_MODEL: "vendor/paid-model", OPENROUTER_API_KEY: "or-key" });
   const calls: string[] = [];
   globalThis.fetch = (async (url: string) => {
-    const host = new URL(url).host;
-    calls.push(host);
-    return host.startsWith("generativelanguage") ? gemini() : openrouter();
+    calls.push(new URL(url).host);
+    return reply();
   }) as typeof fetch;
   return calls;
 }
-const invoiceReply = () => Response.json({ choices: [{ message: { content: JSON.stringify({ ...emptyInvoice(), supplierName: "Northwind", invoiceNumber: "INV-1", total: 1 }) }, finish_reason: "stop" }] });
 const cooldownLeft = async () => Number((await db.query<{ s: number }>("select extract(epoch from until - now())::float as s from public.provider_cooldowns where provider = 'extraction'")).rows[0]?.s);
 afterEach(() => {
   globalThis.fetch = realFetch;
   process.env = { ...saved };
 });
 
-test("a Gemini 429 that mentions the API key reaches the worker as a rate limit: cooldown recorded, attempt given back, no failure shown", async () => {
+test("a 429 that mentions the API key reaches the worker as a rate limit: cooldown recorded, attempt given back, no failure shown", async () => {
   const d = await queued();
-  const calls = providers(false, () => Response.json({ error: { message: "Quota exceeded for this API key" } }, { status: 429, headers: { "retry-after": "90" } }));
+  const calls = provider(() => Response.json({ error: { message: "Quota exceeded for this API key" } }, { status: 429, headers: { "retry-after": "90" } }));
   assert.deepEqual((await runWorker(queue)).outcomes, ["rate_limited"]);
-  assert.deepEqual(calls, ["generativelanguage.googleapis.com"]);
+  assert.deepEqual(calls, ["api.openai.com"]);
   const job = await jobOf(d.id);
   assert.deepEqual([job.status, job.attempts, job.rate_limit_hits], ["queued", 0, 1]);
   const left = await cooldownLeft();
   assert.ok(left > 80 && left <= 90, `cooldown follows the provider's Retry-After (${left})`);
   assert.deepEqual([(await docOf(d.id)).status, (await docOf(d.id)).error], ["queued", null], "not shown as an invalid key");
-});
-
-test("fallback enabled: Gemini 429 then a failing OpenRouter still records Gemini's cooldown", async () => {
-  const d = await queued();
-  providers(true, () => Response.json({ error: { message: "API key quota" } }, { status: 429, headers: { "retry-after": "120" } }), () => Response.json({}, { status: 400 }));
-  assert.deepEqual((await runWorker(queue)).outcomes, ["rate_limited"]);
-  assert.ok((await cooldownLeft()) > 110, "Gemini's 429 was not swallowed by the fallback's own failure");
-  assert.deepEqual([(await jobOf(d.id)).status, (await jobOf(d.id)).attempts], ["queued", 0]);
-});
-
-test("fallback enabled: Gemini 429 then a successful OpenRouter completes the job and leaves an existing cooldown untouched", async () => {
-  const d = await queued();
-  providers(true, () => Response.json({ error: { message: "API key quota" } }, { status: 429 }), invoiceReply);
-  // Another worker's rate limit lands while this job is running: claim first, then the cooldown appears, then the job completes.
-  const claimed = await queue.claim("w-held", 150);
-  assert.equal(claimed?.documentId, d.id);
-  await db.exec("insert into public.provider_cooldowns (provider, until) values ('extraction', now() + interval '600 seconds')");
-  const before = await db.query<{ until: string }>("select until::text from public.provider_cooldowns");
-  const { extractAndSave } = await import("../lib/pipeline.ts");
-  await extractAndSave(USER_A, d.id, { jobId: claimed!.id, worker: "w-held", attempt: claimed!.attempts, documentId: d.id });
-  assert.equal((await jobOf(d.id)).status, "succeeded");
-  assert.notEqual((await docOf(d.id)).status, "failed");
-  assert.deepEqual((await db.query<{ until: string }>("select until::text from public.provider_cooldowns")).rows, before.rows, "a successful fallback neither clears nor shortens the cooldown");
-});
-
-test("an OpenRouter 429 (after a Gemini outage) records a cooldown from its own Retry-After", { timeout: 20_000 }, async () => {
-  const d = await queued();
-  providers(true, () => Response.json({}, { status: 503 }), () => Response.json({}, { status: 429, headers: { "retry-after": "75" } }));
-  assert.deepEqual((await runWorker(queue)).outcomes, ["rate_limited"]);
-  const left = await cooldownLeft();
-  assert.ok(left > 65 && left <= 75, `${left}`);
-  assert.equal((await jobOf(d.id)).attempts, 0);
 });
 
 mock.method(console, "info", () => {}); // keep the report readable

@@ -10,8 +10,7 @@ const SUBPROCESSORS = [
   ["Supabase", "Database, sign-in and encrypted file storage"],
   ["Google", "Sign-in with your Google account"],
   ["Netlify", "Website and app hosting, background processing"],
-  ["Google (Gemini API, paid tier)", "AI extraction of invoice data. Paid-tier content is not used to train models"],
-  ["OpenRouter, routed only to providers that do not store or train on requests", "Backup AI extraction, used only when enabled"],
+  ["OpenAI (API)", "AI extraction of invoice data. API content is not used to train models"],
   ["Razorpay", "Payments and subscriptions for paid plans"],
   ["Postmark", "Receives the invoices you email in, only if you use an email address from us"],
 ] as const;

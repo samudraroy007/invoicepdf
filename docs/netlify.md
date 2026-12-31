@@ -25,7 +25,7 @@ The fix is local to `lib/worker.ts`, with no migration and the lease length unch
 What remains:
 - An aborted request may still be processed, and billed, on the provider's side. The cap of ten leases limits concurrent requests **in flight from our workers**, not provider-side work. For up to one provider timeout after an abort, the provider can still be working on a request we have abandoned.
 - The deadline assumes the worker's clock and the database's clock run at the same rate over two minutes, and that the event loop is not blocked for the 30 s safety margin.
-- Tested on PGlite with a stubbed Gemini fetch (`tests/worker.test.ts`, "lease loss during an in-flight provider call"). Real Postgres and a real provider were not used.
+- Tested on PGlite with a stubbed AI fetch (`tests/worker.test.ts`, "lease loss during an in-flight provider call"). Real Postgres and a real provider were not used.
 
 ## Auth and self-chaining
 
@@ -87,8 +87,7 @@ A local `netlify build` from this working directory once packaged `data/db.json`
 | `SUPABASE_SERVICE_ROLE_KEY` | | ✓ | ✓ | ✓ |
 | `EXTRACTION_WORKER_SECRET` | | ✓ | ✓ | ✓ |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | | ✓ | | ✓ (missed-payment re-check; skipped when unset) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | | | ✓ | |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | | | ✓ (production refuses `:free` models) | |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | | | ✓ | |
 | `EXTRACTOR`, `MAX_PAGES`, `MAX_UPLOAD_MB`, `MAX_FILES_PER_UPLOAD` | | ✓ | ✓ | |
 | `AWS_LAMBDA_JS_RUNTIME` (= `nodejs24.x`) | | | Netlify setting | Netlify setting |
 
