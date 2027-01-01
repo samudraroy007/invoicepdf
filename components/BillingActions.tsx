@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BRAND } from "@/lib/brand";
 import { PLANS, TOPUP_PAGES, type PlanId } from "@/lib/pricing";
 
@@ -34,6 +34,8 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
   const router = useRouter();
   const [state, setState] = useState<"idle" | "busy" | "activating" | "done">("idle");
   const [msg, setMsg] = useState<string | null>(null);
+  // Loaded before the click, so the payment window opens sooner. A failure is retried, and shown, on click.
+  useEffect(() => { if (!change) loadCheckout().catch(() => {}); }, [change]);
 
   async function click() {
     setMsg(null);

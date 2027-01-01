@@ -36,21 +36,26 @@ export async function POST(req: Request) {
 
   try {
     // A plan given by an admin has no Razorpay subscription to change, so it is replaced by buying one; the webhook ends it.
-    const live = await findSubscription(billingDb.client, user.id, LIVE_STATUSES);
+    const [live, earlier] = await Promise.all([
+      findSubscription(billingDb.client, user.id, LIVE_STATUSES),
+      // An earlier checkout may be paid with its webhook still on the way, or still open in another tab.
+      findSubscription(billingDb.client, user.id, ["created"]),
+    ]);
     if (live && live.provider_plan_id !== MANUAL_PLAN_ID) return bad("You already have a plan. Change or cancel it on this page.", 409);
-    // An earlier checkout may be paid with its webhook still on the way, or still open in another tab.
-    const earlier = await findSubscription(billingDb.client, user.id, ["created"]);
+    let closing: Promise<unknown> | undefined;
     if (earlier) {
       const path = `/subscriptions/${encodeURIComponent(earlier.provider_subscription_id)}`;
       const { status } = await razorpay<{ status: string }>("GET", path);
       if ((LIVE_STATUSES as readonly string[]).includes(status)) return bad("You've already paid. Your plan is being activated: refresh in a minute.", 409);
+      // The same plan again (the window was closed without paying): open that checkout again.
+      if (status === "created" && earlier.provider_plan_id === planId) return NextResponse.json({ subscriptionId: earlier.provider_subscription_id, keyId });
       // Close it, so it can't be paid as well. If this fails, the webhook still cancels and refunds a second payment.
-      if (status === "created") await razorpay("POST", `${path}/cancel`, { cancel_at_cycle_end: false }).catch((e) => console.error(`[billing] old checkout not closed: ${(e as Error).message}`));
+      if (status === "created") closing = razorpay("POST", `${path}/cancel`, { cancel_at_cycle_end: false }).catch((e) => console.error(`[billing] old checkout not closed: ${(e as Error).message}`));
     }
-    const sub = await razorpay<{ id: string }>("POST", "/subscriptions", {
+    const [sub] = await Promise.all([razorpay<{ id: string }>("POST", "/subscriptions", {
       plan_id: planId, total_count: TOTAL_COUNT[interval], customer_notify: true,
       notes: { app: APP_TAG, user_id: user.id, plan, price_key: priceKey },
-    });
+    }), closing]);
     const ins = await billingDb.client().from("subscriptions").insert({
       user_id: user.id, plan, status: "created", provider_subscription_id: sub.id, provider_plan_id: planId, monthly_page_limit: PLANS[plan].monthlyPages,
     });

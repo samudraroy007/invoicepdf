@@ -7,7 +7,7 @@ import { Search } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { TeamInvite } from "@/components/WorkspaceSettings";
-import { billed } from "@/lib/owner";
+import { billed, workspace } from "@/lib/owner";
 import { authConfigured } from "@/lib/supabase/config";
 import { currentUser } from "@/lib/supabase/server";
 import { pendingInvite } from "@/lib/team";
@@ -28,8 +28,12 @@ async function verifiedUser() {
 /** Renders the page only after the session is verified: nothing of the page is rendered or streamed before that. */
 async function Verified({ children }: { children: ReactNode }) {
   const user = await verifiedUser();
-  if (user && !(await hasAcceptedTerms(user.id))) redirect("/accept-terms");
-  const invite = billed() && user?.email && user.email_confirmed_at ? await pendingInvite(user.email).catch(() => null) : null;
+  const [accepted, invite] = await Promise.all([
+    user ? hasAcceptedTerms(user.id) : true,
+    billed() && user?.email && user.email_confirmed_at ? pendingInvite(user.email).catch(() => null) : null,
+    workspace(), // cached for this render: the page asks for it next
+  ]);
+  if (!accepted) redirect("/accept-terms");
   return <>{invite && <div className="mb-6"><TeamInvite invite={invite} /></div>}{children}</>;
 }
 

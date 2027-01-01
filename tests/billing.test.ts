@@ -412,7 +412,7 @@ test("paid twice: the second subscription is cancelled and its charge refunded, 
   assert.equal((await row("sub_A")).status, "active", "the first plan is untouched");
 });
 
-test("subscribe: a paid earlier checkout refuses a second one; an unpaid one is closed first", async () => {
+test("subscribe: a paid earlier checkout refuses a second one; an unpaid one is reused for the same plan, else closed", async () => {
   await created();
   const sent: string[] = [];
   let status = "authenticated";
@@ -425,5 +425,8 @@ test("subscribe: a paid earlier checkout refuses a second one; an unpaid one is 
   status = "created";
   sent.length = 0;
   assert.equal((await sub({ plan: "pro", interval: "month" })).status, 200);
+  assert.deepEqual(sent, ["GET /subscriptions/sub_A"], "same plan: the unpaid checkout is opened again");
+  sent.length = 0;
+  assert.equal((await sub({ plan: "starter", interval: "month" })).status, 200);
   assert.deepEqual(sent, ["GET /subscriptions/sub_A", "POST /subscriptions/sub_A/cancel", "POST /subscriptions"]);
 });

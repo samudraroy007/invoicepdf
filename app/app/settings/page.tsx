@@ -22,7 +22,7 @@ import { PLANS } from "@/lib/pricing";
 import { MANUAL_PLAN_ID } from "@/lib/billing";
 import { billingDate, shownSubscription } from "@/lib/razorpay";
 import { authConfigured } from "@/lib/supabase/config";
-import { supabaseServer } from "@/lib/supabase/server";
+import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { cookies, headers } from "next/headers";
 import { RETENTION_DAYS } from "@/lib/retention";
 
@@ -52,11 +52,11 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
 /** The signed-in user's profile row. RLS returns only their own row; the filter just makes the intent explicit. */
 async function account() {
   if (!authConfigured()) return null;
+  const user = await currentUser();
+  if (!user) return null;
   const sb = await supabaseServer();
-  const { data } = await sb.auth.getUser();
-  if (!data.user) return null;
-  const { data: profile, error } = await sb.from("profiles").select("full_name, email, created_at").eq("user_id", data.user.id).maybeSingle();
-  return { id: data.user.id, email: data.user.email ?? "", profile, error: Boolean(error) };
+  const { data: profile, error } = await sb.from("profiles").select("full_name, email, created_at").eq("user_id", user.id).maybeSingle();
+  return { id: user.id, email: user.email ?? "", profile, error: Boolean(error) };
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
