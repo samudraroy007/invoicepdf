@@ -28,7 +28,7 @@ export function RegionNote({ label }: { label: string }) {
 // CSS-only toggle (radio + :has) so PlanCards stays a server component and `action` can stay a render prop.
 const showYearly = "hidden group-has-[[value=yearly]:checked]:inline";
 const showMonthly = "group-has-[[value=yearly]:checked]:hidden";
-const toggleOption = "cursor-pointer rounded-full px-4 py-1.5 text-sm font-medium text-muted transition has-[:checked]:bg-violet has-[:checked]:text-white has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-violet has-[:focus-visible]:ring-offset-2";
+const toggleOption = "cursor-pointer rounded-full px-4 py-1.5 text-sm font-medium text-muted transition has-[:checked]:bg-ink has-[:checked]:text-panel has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-2";
 
 /** The three plan cards with a Monthly | Yearly toggle that only changes the prices. `action` renders each card's button; marketing pages default to sign-up. */
 export function PlanCards({ pricing, action }: { pricing: RegionalPricing; action?: (plan: PlanId) => ReactNode }) {
@@ -45,27 +45,27 @@ export function PlanCards({ pricing, action }: { pricing: RegionalPricing; actio
         const featured = id === RECOMMENDED_PLAN;
         const price = pricing.prices[id];
         return (
-          <div key={id} className={`card relative flex flex-col p-6 ${featured ? "border-violet ring-1 ring-violet" : ""}`}>
-            {featured && <span className="absolute -top-3 left-6 rounded-full bg-violet px-2.5 py-0.5 text-xs font-medium text-white">Recommended</span>}
+          <div key={id} className={`card relative flex flex-col p-6 ${featured ? "border-accent ring-1 ring-accent" : ""}`}>
+            {featured && <span className="absolute -top-3 left-6 rounded-full bg-accent px-2.5 py-0.5 text-xs font-medium text-panel">Recommended</span>}
             <h3 className="font-semibold">{plan.name}</h3>
             <p className="mt-1 text-sm text-muted">{plan.blurb}</p>
-            <p className="mt-5">
-              <s className={`${showYearly} mr-2 text-xl font-medium text-muted tabular-nums`}><span className="sr-only">Was </span>{price.label}</s>
+            <p className="mt-5 flex flex-wrap items-baseline">
+              <s className={`${showYearly} basis-full text-xl font-medium text-muted tabular-nums`}><span className="sr-only">Was </span>{price.label}</s>
               <span className="text-4xl font-semibold tracking-tight tabular-nums">
                 <span className={showMonthly}>{price.label}</span><span className={showYearly}>{price.yearly.perMonthLabel}</span>
               </span>
               <span className="text-sm text-muted">/{BILLING_INTERVAL}</span>
-              <span className="hidden text-xs text-muted group-has-[[value=yearly]:checked]:block">Billed annually ({price.yearly.label}/year)</span>
+              <span className="hidden basis-full text-xs text-muted group-has-[[value=yearly]:checked]:block">Billed annually ({price.yearly.label}/year)</span>
             </p>
             <p className="mt-3 rounded-lg bg-side px-3 py-2 text-sm">
               <span className="font-medium">{pages(plan.monthlyPages)}</span> per month
               <span className="block text-xs text-muted">That&apos;s <span className={showMonthly}>{price.perPage}</span><span className={showYearly}>{price.yearly.perPage}</span> per page</span>
             </p>
             <ul className="mt-5 flex-1 space-y-2.5 text-sm">
-              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />{users(PERKS[id].users)}</li>
-              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />Documents kept {kept(PERKS[id].retentionDays)}</li>
+              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />{users(PERKS[id].users)}</li>
+              <li className="flex gap-2.5 font-medium"><Check className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />Documents kept {kept(PERKS[id].retentionDays)}</li>
               {FEATURES.filter((f) => f.plans.includes(id)).map((f) => (
-                <li key={f.label} className="flex gap-2.5"><Check className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />{f.label}</li>
+                <li key={f.label} className="flex gap-2.5"><Check className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />{f.label}</li>
               ))}
             </ul>
             <div className="mt-8">
@@ -92,7 +92,7 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
           <tr className="border-b border-line text-left">
             <th scope="col" className="px-4 py-3 font-medium text-muted">Compare plans</th>
             {PLAN_IDS.map((id) => (
-              <th key={id} scope="col" className={`px-4 py-3 text-center font-semibold ${id === RECOMMENDED_PLAN ? "text-violet" : ""}`}>{PLANS[id].name}</th>
+              <th key={id} scope="col" className={`px-4 py-3 text-center font-semibold ${id === RECOMMENDED_PLAN ? "text-accent" : ""}`}>{PLANS[id].name}</th>
             ))}
           </tr>
         </thead>
@@ -122,7 +122,7 @@ export function ComparisonTable({ pricing }: { pricing: RegionalPricing }) {
               <th scope="row" className="px-4 py-3 text-left font-normal">{f.label}</th>
               {PLAN_IDS.map((id) => (
                 <td key={id} className="px-4 py-3 text-center">
-                  {f.plans.includes(id) ? <Check className="mx-auto size-4 text-violet" aria-label="Included" /> : <span className="text-muted" aria-label="Not included">—</span>}
+                  {f.plans.includes(id) ? <Check className="mx-auto size-4 text-accent" aria-label="Included" /> : <span className="text-muted" aria-label="Not included">—</span>}
                 </td>
               ))}
             </tr>

@@ -13,7 +13,7 @@ export default async function ResetPasswordPage() {
   const user = authConfigured() ? await currentUser() : null;
   if (!user)
     return (
-      <AuthCard title="Reset link expired" description="This password reset link has expired or was already used." footer={<Link href="/login" className="font-medium text-violet hover:underline">Back to log in</Link>}>
+      <AuthCard title="Reset link expired" description="This password reset link has expired or was already used." footer={<Link href="/login" className="font-medium text-accent hover:underline">Back to log in</Link>}>
         <Link href="/forgot-password" className="btn-primary w-full justify-center py-2">Request a new link</Link>
       </AuthCard>
     );

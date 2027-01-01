@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const supabase = await sessionClient();
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
-    options: { redirectTo: `${origin}/api/admin/auth/callback` },
+    options: { redirectTo: `${origin}/api/admin/auth/callback`, queryParams: { prompt: "select_account" } }, // always ask which Google account
   });
   if (error || !data.url) {
     return NextResponse.redirect(`${origin}/admin/login?error=${encodeURIComponent(error?.message ?? "Google sign-in failed")}`);

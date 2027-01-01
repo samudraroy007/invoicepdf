@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { audit, requireAdmin } from "@/lib/auth";
 import { MANUAL_PLAN_ID, PLAN_PAGES } from "@/lib/plans";
 import { razorpay } from "@/lib/razorpay";
+import { pagesReset, RESET_ID, thisMonth } from "@/lib/resets";
 import { db, must } from "@/lib/supabase";
 
 const LIVE_STATUSES = ["authenticated", "active", "pending"]; // as in the main app's lib/billing.ts
@@ -95,6 +96,33 @@ export async function endPlanNow(formData: FormData) {
   }
   revalidatePath("/admin", "layout");
   back(formData, "ok", "Ended. They're on the free allowance now (a Razorpay plan shows as cancelled once Razorpay confirms).");
+}
+
+/**
+ * Gives a customer their full page limit again this month. Usage records stay (they're the history the reports use);
+ * the pages used so far are given back as a free top-up, which the main app adds to this month's limit.
+ */
+export async function resetPageLimit(formData: FormData) {
+  const admin = await requireAdmin();
+  const userId = String(formData.get("user_id") ?? "");
+  let pages = 0;
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(userId)) throw new Error("Unknown customer.");
+    const [customer] = must(await db().rpc("admin_list_customers", { p_user: userId, p_limit: 1 })) as { pages_this_month: number }[];
+    if (!customer) throw new Error("Customer not found.");
+    const used = Number(customer.pages_this_month);
+    pages = used - (await pagesReset(userId));
+    if (pages <= 0) throw new Error("Nothing to reset: no pages used since the start of the month or the last reset.");
+    // The id is the same for the same usage, so a double click gives the pages back once.
+    must(await db().from("page_topups").upsert(
+      { user_id: userId, provider_order_id: `${RESET_ID}${userId}_${thisMonth()}_${used}`, pages, amount: 0, currency: "USD", period_start: thisMonth() },
+      { onConflict: "provider_order_id", ignoreDuplicates: true }));
+    await audit(admin, "usage.reset", userId, { pages });
+  } catch (e) {
+    back(formData, "error", (e as Error).message);
+  }
+  revalidatePath("/admin", "layout");
+  back(formData, "ok", `Page limit reset: ${pages} used page${pages === 1 ? "" : "s"} given back for this month.`);
 }
 
 const BUCKET = "documents"; // the main app's UPLOAD_BUCKET; every object of a user is under `<user_id>/`

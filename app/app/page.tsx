@@ -3,7 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, FileSpreadsheet, FileText, SearchCheck, Sheet, XCircle } from "lucide-react";
 import { countsKey } from "@/lib/autorefresh";
-import { AutoRefresh, StatusBadge } from "@/components/bits";
+import { AutoRefresh, HoverLink, StatusBadge } from "@/components/bits";
 import { ExportButton } from "@/components/ExportButton";
 import { MonthlyChart } from "@/components/MonthlyChart";
 import { PageHeader, StatCard } from "@/components/ui";
@@ -34,7 +34,7 @@ export default async function Dashboard() {
       if (d.status === "failed") return { at: d.updatedAt, icon: XCircle, tone: "text-red", text: `Extraction failed: ${d.fileName}`, href: `/app/documents/${d.id}` };
       if (d.status === "needs_review") return { at: d.updatedAt, icon: AlertTriangle, tone: "text-orange", text: `${name} needs review`, href: `/app/documents/${d.id}` };
       if (d.status === "ready") return { at: d.updatedAt, icon: CheckCircle2, tone: "text-green", text: `${name} is ready to export`, href: `/app/documents/${d.id}` };
-      return { at: d.createdAt, icon: FileText, tone: "text-violet", text: `Uploaded ${d.fileName}`, href: `/app/documents/${d.id}` };
+      return { at: d.createdAt, icon: FileText, tone: "text-blue", text: `Uploaded ${d.fileName}`, href: `/app/documents/${d.id}` };
     }),
     ...exports.map((e) => ({ at: e.at, icon: FileSpreadsheet, tone: "text-muted", text: `Exported ${e.docIds.length} invoice${e.docIds.length === 1 ? "" : "s"} to ${e.format.toUpperCase()}`, href: "/app/exports" })),
   ]
@@ -63,7 +63,7 @@ export default async function Dashboard() {
       </div>
       <p className="-mt-3 text-xs text-muted">
         {stats.pages.toLocaleString("en-US")} pages uploaded this month ·{" "}
-        <Link href="/app/billing" className="text-violet underline">Plan and usage</Link>
+        <Link href="/app/billing" className="text-accent underline">Plan and usage</Link>
       </p>
 
       <>
@@ -74,13 +74,13 @@ export default async function Dashboard() {
               <ul className="divide-y divide-line">
                 {activity.map((a, k) => (
                   <li key={k}>
-                    <Link href={a.href} className="flex items-start gap-3 px-4 py-3 text-sm hover:bg-side">
+                    <HoverLink href={a.href} className="flex items-start gap-3 px-4 py-3 text-sm hover:bg-side">
                       <a.icon className={`mt-0.5 size-4 shrink-0 ${a.tone}`} aria-hidden />
                       <span className="min-w-0">
                         <span className="block truncate">{a.text}</span>
                         <span className="text-xs text-muted">{when(a.at)}</span>
                       </span>
-                    </Link>
+                    </HoverLink>
                   </li>
                 ))}
               </ul>
@@ -113,7 +113,7 @@ export default async function Dashboard() {
                   {recent.docs.map((d) => (
                     <tr key={d.id} className="border-b border-line last:border-0 hover:bg-side">
                       <td className="px-4 py-3 font-medium">
-                        <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? "—"}</Link>
+                        <HoverLink href={`/app/documents/${d.id}`} className="hover:text-accent">{d.invoice?.supplierName ?? "—"}</HoverLink>
                       </td>
                       <td className="px-4 py-3">{d.invoice?.invoiceNumber ?? "—"}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{shortDate(d.invoice?.invoiceDate)}</td>
@@ -151,14 +151,14 @@ function Welcome() {
         </Link>
         <p className="mt-3 text-sm text-muted">
           Have a CSV or Excel file to tidy instead?{" "}
-          <Link href="/app/cleaner" className="text-violet hover:underline">Open the Spreadsheet Cleaner</Link>
+          <Link href="/app/cleaner" className="text-accent hover:underline">Open the Spreadsheet Cleaner</Link>
         </p>
       </div>
       <ol className="grid gap-3 sm:grid-cols-3">
         {STEPS.map((s, i) => (
           <li key={s.title} className="card p-4">
             <div className="flex items-center gap-2 text-sm font-medium">
-              <span className="grid size-6 place-items-center rounded-full bg-violet-soft text-xs font-semibold text-violet">{i + 1}</span>
+              <span className="grid size-6 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent">{i + 1}</span>
               {s.title}
             </div>
             <p className="mt-2 text-sm leading-relaxed text-muted">{s.text}</p>

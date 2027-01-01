@@ -29,7 +29,7 @@ export default async function PricingPage() {
     <div className="mx-auto max-w-6xl space-y-16 px-4 py-16 sm:px-6 lg:py-20">
       <section className="space-y-8">
         <div className="mx-auto max-w-2xl text-center">
-          <p className="text-sm font-medium text-violet">Pricing</p>
+          <p className="text-sm font-medium text-accent">Pricing</p>
           <h1 className="mt-2 text-4xl font-semibold tracking-tight text-balance sm:text-5xl">Simple plans, priced for your region</h1>
           <p className="mt-4 text-base leading-relaxed text-muted text-pretty">Every plan reads, checks and exports your invoices, with unlimited team members. Bigger plans add client folders, saved templates, accounting-software exports, longer storage and the API.</p>
         </div>

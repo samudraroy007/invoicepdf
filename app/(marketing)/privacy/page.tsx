@@ -59,7 +59,7 @@ export default function PrivacyPage() {
       </section>
 
       <section><h2>6. Cookies</h2>
-        <p>We use only strictly necessary cookies, to keep you signed in and secure. We use no advertising or analytics cookies and no third-party trackers, so we do not ask for cookie consent. If that ever changes, we will ask first.</p>
+        <p>We use only strictly necessary cookies, to keep you signed in and secure, and one that remembers light or dark mode if you switch it. We use no advertising or analytics cookies and no third-party trackers, so we do not ask for cookie consent. If that ever changes, we will ask first.</p>
       </section>
 
       <section><h2>7. How long we keep data</h2>

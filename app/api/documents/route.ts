@@ -16,7 +16,7 @@ export async function GET() {
 
 /**
  * Multipart upload: field "files" (PDF, JPG or PNG). Each file is validated and quality-screened independently.
- * Files with quality warnings are stored "on_hold" and extracted only after the user continues.
+ * Quality warnings (poor scan, handwriting) don't stop extraction; they become review items.
  */
 export async function POST(req: Request) {
   const ws = await workspace();

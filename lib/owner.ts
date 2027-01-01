@@ -63,13 +63,12 @@ export const workspace = cache(async (): Promise<Workspace | null> => {
   if (!user) return null;
   if (!billed()) return { ownerId: user.id, userId: user.id, member: false, plan: null, perks: perksOf(null), bank: false };
   // Only a confirmed email can claim an invitation: an unverified sign-up with someone else's address gets nothing.
-  const team = user.email && user.email_confirmed_at ? await teamOwnerOf(user.email) : null;
+  const [team, own] = await Promise.all([user.email && user.email_confirmed_at ? teamOwnerOf(user.email) : null, planOf(user.id)]);
   if (team && team !== user.id) {
     const { plan, bank } = await planOf(team);
     if (perksOf(plan).users > 1) return { ownerId: team, userId: user.id, member: true, plan, perks: perksOf(plan), bank };
   }
-  const { plan, bank } = await planOf(user.id);
-  return { ownerId: user.id, userId: user.id, member: false, plan, perks: perksOf(plan), bank };
+  return { ownerId: user.id, userId: user.id, member: false, plan: own.plan, perks: perksOf(own.plan), bank: own.bank };
 });
 
 /** The workspace owner's id for this request, or null. Without Supabase settings: LOCAL_OWNER in development, null in production. */

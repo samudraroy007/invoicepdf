@@ -21,7 +21,7 @@ export default async function StatementsPage() {
       <PageHeader title="Bank statements" description="Turn bank statement PDFs into Excel, with every running balance checked." />
       {ws.bank ? <StatementUpload directKey={direct.client && SUPABASE_KEY ? SUPABASE_KEY : undefined} /> : (
         <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
-          <Landmark className="size-5 text-violet" aria-hidden />
+          <Landmark className="size-5 text-accent" aria-hidden />
           <p className="min-w-0 flex-1 text-muted">Bank statements are an add-on to any paid plan.{ws.member ? " Ask your team owner to add it." : ""}</p>
           {!ws.member && <Link href="/app/billing" className="btn-primary">Add bank statements</Link>}
         </div>

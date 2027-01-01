@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { cancelPlan, deleteCustomer, endPlanNow, grantPlan } from "@/app/admin/actions";
+import { cancelPlan, deleteCustomer, endPlanNow, grantPlan, resetPageLimit } from "@/app/admin/actions";
 import type { Customer } from "@/app/admin/customers/page";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Back, Badge, Notice, PageTitle } from "@/components/ui";
@@ -7,6 +7,7 @@ import { requireAdmin } from "@/lib/auth";
 import { day, when } from "@/lib/format";
 import { MANUAL_PLAN_ID, PLAN_PAGES } from "@/lib/plans";
 import { razorpay } from "@/lib/razorpay";
+import { pagesReset } from "@/lib/resets";
 import { db, must } from "@/lib/supabase";
 
 const LIVE = ["authenticated", "active", "pending"];
@@ -33,11 +34,12 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
   const { id } = await props.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const sp = await props.searchParams;
-  const [list, auth, subsRes, docsRes] = await Promise.all([
+  const [list, auth, subsRes, docsRes, givenBack] = await Promise.all([
     db().rpc("admin_list_customers", { p_user: id, p_limit: 1 }),
     db().auth.admin.getUserById(id),
     db().from("subscriptions").select("*").eq("user_id", id).order("created_at", { ascending: false }),
     db().from("documents").select("id, file_name, kind, pages, status, error, created_at").eq("user_id", id).order("created_at", { ascending: false }).limit(50),
+    pagesReset(id),
   ]);
   const c = (must(list) as Customer[])[0];
   if (!c) notFound();
@@ -67,6 +69,19 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
           <strong>{c.documents}</strong>
         </p>
       </div>
+
+      <section>
+        <h2 className="font-semibold mb-2">Page limit</h2>
+        <form action={resetPageLimit} className="card flex flex-wrap items-center gap-3 p-4">
+          <input type="hidden" name="user_id" value={id} />
+          <Back to={here} />
+          <p className="flex-1 text-sm">
+            <strong>{Math.max(0, c.pages_this_month - givenBack)}</strong> pages used {givenBack > 0 ? "since the last reset" : "this month"}.
+            <span className="block text-xs text-muted">A reset gives them their full limit again for this month (UTC). Their plan and price don&apos;t change.</span>
+          </p>
+          <ConfirmButton className="btn-primary" message={`Reset ${c.email}'s page limit for this month?`}>Reset page limit</ConfirmButton>
+        </form>
+      </section>
 
       <section>
         <h2 className="font-semibold mb-2">{given ? "Change given plan" : "Give a plan"}</h2>

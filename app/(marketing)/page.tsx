@@ -13,7 +13,7 @@ import { getDisplayPricing } from "@/lib/display-pricing";
 function SectionHeading({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
   return (
     <div className="mx-auto max-w-2xl text-center">
-      <p className="text-sm font-medium text-violet">{eyebrow}</p>
+      <p className="text-sm font-medium text-accent">{eyebrow}</p>
       <h2 className="mt-2 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{title}</h2>
       {text && <p className="mt-4 text-base leading-relaxed text-muted text-pretty">{text}</p>}
     </div>
@@ -47,7 +47,7 @@ const FAQ = [
   { q: "Can I upload multiple invoices?", a: "Yes. Select or drag in many PDFs at once. Each file is validated and processed independently, so one bad file doesn't block the rest." },
   { q: "What information is extracted?", a: "Supplier and customer names, addresses and tax IDs, invoice number, invoice and due dates, PO number, payment terms, currency, subtotal, discount, tax, total, amount paid, amount due, and each line item with quantity, unit price, tax and line total." },
   { q: "Can I export to Excel?", a: "Yes. The Excel workbook has three sheets: Invoice Summary, Line Items and Extraction Issues. You can also export a flat CSV with one row per line item for accounting imports." },
-  { q: "Are scanned PDFs supported?", a: "Yes, with AI extraction, which reads both digital and scanned PDFs. Scan quality affects results: each file is checked first, poor scans and handwriting are flagged before extraction, and fields the extractor marks as uncertain are highlighted for you to check." },
+  { q: "Are scanned PDFs supported?", a: "Yes, with AI extraction, which reads both digital and scanned PDFs. Scan quality affects results: each file is checked first, poor scans and handwriting are flagged for review, and fields the extractor marks as uncertain are highlighted for you to check." },
   { q: "How are uploaded documents handled?", a: "Uploaded PDFs are stored privately and used only to extract your invoice data. With AI extraction enabled, the PDF is sent to our AI provider for processing. You can delete a document and its PDF at any time." },
 ];
 
@@ -62,11 +62,11 @@ export default async function LandingPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       {/* Hero */}
       <section className="relative overflow-hidden border-b border-line">
-        <div className="absolute inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_at_top,var(--color-violet-soft),transparent_65%)]" aria-hidden />
+        <div className="absolute inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_at_top,var(--color-accent-soft),transparent_65%)]" aria-hidden />
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pt-16 pb-20 sm:px-6 lg:grid-cols-[1fr_1.05fr] lg:pt-24 lg:pb-28">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 text-xs font-medium text-muted">
-              <FileSpreadsheet className="size-3.5 text-violet" aria-hidden /> Invoice PDF to Excel and CSV
+              <FileSpreadsheet className="size-3.5 text-accent" aria-hidden /> Invoice PDF to Excel and CSV
             </p>
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-[3.4rem] lg:leading-[1.08]">
               Turn invoices into accounting-ready data.
@@ -96,7 +96,7 @@ export default async function LandingPage() {
               ))}
             </ul>
           </div>
-          <div className="card border-violet/30 p-6 ring-1 ring-violet/10">
+          <div className="card border-accent/30 p-6 ring-1 ring-accent/10">
             <h3 className="font-semibold">With {BRAND.name}</h3>
             <ul className="mt-4 space-y-3 text-sm">
               {["Upload a batch of PDFs in one go", "Header fields and line items are extracted for you", "Arithmetic and missing fields are checked automatically", "Export typed Excel cells or an import-ready CSV"].map((t) => (
@@ -108,14 +108,14 @@ export default async function LandingPage() {
       </section>
 
       {/* How it works */}
-      <section id="how-it-works" className="scroll-mt-20 border-y border-line bg-side">
+      <section id="how-it-works" className="scroll-mt-20 border-y border-line">
         <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:py-24">
           <SectionHeading eyebrow="How it works" title="From PDF to spreadsheet in four steps" />
           <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map((s, k) => (
               <li key={s.title} className="card p-5">
                 <div className="flex items-center gap-3">
-                  <span className="grid size-9 place-items-center rounded-lg bg-violet-soft text-violet"><s.icon className="size-4.5" aria-hidden /></span>
+                  <span className="grid size-9 place-items-center rounded-lg bg-accent-soft text-accent"><s.icon className="size-4.5" aria-hidden /></span>
                   <span className="text-xs font-medium text-muted">Step {k + 1}</span>
                 </div>
                 <h3 className="mt-4 font-semibold">{s.title}</h3>
@@ -138,7 +138,7 @@ export default async function LandingPage() {
         <div className="mt-12 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map((f) => (
             <div key={f.title}>
-              <f.icon className="size-5 text-violet" aria-hidden />
+              <f.icon className="size-5 text-accent" aria-hidden />
               <h3 className="mt-3 font-semibold">{f.title}</h3>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">{f.text}</p>
             </div>
@@ -147,13 +147,13 @@ export default async function LandingPage() {
       </section>
 
       {/* Who it's for */}
-      <section className="border-y border-line bg-side">
+      <section className="border-y border-line">
         <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 lg:py-24">
           <SectionHeading eyebrow="Who it's for" title="For teams processing 50 to 500 invoices a month" />
           <div className="mt-12 grid gap-4 md:grid-cols-3">
             {AUDIENCES.map((a) => (
               <div key={a.title} className="card p-6">
-                <a.icon className="size-5 text-violet" aria-hidden />
+                <a.icon className="size-5 text-accent" aria-hidden />
                 <h3 className="mt-4 font-semibold">{a.title}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-muted">{a.text}</p>
               </div>
@@ -174,10 +174,10 @@ export default async function LandingPage() {
       </section>
 
       {/* FAQ */}
-      <section id="faq" className="scroll-mt-20 border-t border-line bg-side">
+      <section id="faq" className="scroll-mt-20 border-t border-line">
         <div className="mx-auto max-w-3xl px-4 py-20 sm:px-6 lg:py-24">
           <SectionHeading eyebrow="FAQ" title="Frequently asked questions" />
-          <div className="mt-10 divide-y divide-line rounded-xl border border-line bg-panel">
+          <div className="mt-10 divide-y divide-line rounded-2xl bg-panel">
             {FAQ.map((f) => (
               <details key={f.q} className="group px-5">
                 <summary className="flex cursor-pointer list-none items-center gap-4 py-4 font-medium [&::-webkit-details-marker]:hidden">
@@ -193,10 +193,10 @@ export default async function LandingPage() {
 
       {/* Closing CTA */}
       <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-        <div className="rounded-2xl bg-ink px-6 py-12 text-center text-white sm:px-12">
+        <div className="theme-dark rounded-2xl bg-panel px-6 py-12 text-center text-ink sm:px-12">
           <h2 className="text-3xl font-semibold tracking-tight text-balance">Stop retyping invoices.</h2>
-          <p className="mx-auto mt-3 max-w-xl text-white/70">Upload a few supplier invoices and see the extracted data for yourself.</p>
-          <Link href="/app/upload" className="mt-8 inline-flex items-center gap-1.5 rounded-lg bg-panel px-4 py-2.5 font-medium text-ink hover:bg-side">Convert invoices <ArrowRight className="size-4" aria-hidden /></Link>
+          <p className="mx-auto mt-3 max-w-xl text-muted">Upload a few supplier invoices and see the extracted data for yourself.</p>
+          <Link href="/app/upload" className="btn-primary mt-8 px-4 py-2.5 text-base">Convert invoices <ArrowRight className="size-4" aria-hidden /></Link>
         </div>
       </section>
     </>

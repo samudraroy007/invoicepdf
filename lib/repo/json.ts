@@ -10,7 +10,7 @@ import { exportCheck, issueKind } from "../review.ts";
 import { lastMonths, pagesThisMonth } from "../usage.ts";
 import type { Client, Doc, ExportRecord, ExportTemplate } from "../schema.ts";
 import { RepoError } from "./errors.ts";
-import type { Repo } from "./index.ts";
+import type { DocSearch, Repo } from "./index.ts";
 
 const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
@@ -65,6 +65,21 @@ function listDocuments(userId: string): Doc[] {
   return sortDocs(docs.filter((d) => d.userId === userId && !d.kind));
 }
 
+/** What each sort compares; blank = last. Status: what needs the user first. */
+const STATUS_ORDER = ["on_hold", "needs_review", "failed", "queued", "processing", "ready"];
+const SORT_VALUE: Record<NonNullable<DocSearch["sort"]>, (d: Doc) => string | number | null | undefined> = {
+  supplier: (d) => d.invoice?.supplierName?.toLowerCase(),
+  number: (d) => d.invoice?.invoiceNumber?.toLowerCase(),
+  date: (d) => d.invoice?.invoiceDate,
+  uploaded: (d) => d.createdAt,
+  deletes: (d) => d.expiresAt,
+  status: (d) => STATUS_ORDER.indexOf(d.status),
+  issues: (d) => d.invoice && d.issues.length,
+  file: (d) => d.fileName.toLowerCase(),
+  total: (d) => d.invoice?.total,
+  activity: (d) => (["failed", "needs_review", "ready"].includes(d.status) ? d.updatedAt : d.createdAt),
+};
+
 const requireOwner = (userId: string) => {
   if (!userId) throw new Error("owner required");
 };
@@ -73,7 +88,7 @@ export const jsonRepo: Repo = {
   async listDocuments(userId) {
     return listDocuments(userId);
   },
-  // The same rules as search_documents and document_stats (supabase/migrations/20261228000000_document_search.sql).
+  // The same rules as search_documents and document_stats (supabase/migrations/20261228000000_document_search.sql, sorts in 20270101000000_document_sort.sql).
   async searchDocuments(userId, s) {
     const all = listDocuments(userId);
     const statuses: Record<string, number> = {};
@@ -84,10 +99,13 @@ export const jsonRepo: Repo = {
       (!s.client || (d.clientId ?? "none") === s.client) &&
       (!s.duplicates || d.issues.some((i) => issueKind(i) === "duplicate")) &&
       (!q || [d.fileName, d.invoice?.supplierName, d.invoice?.invoiceNumber, d.invoice?.customerName].some((v) => v?.toLowerCase().includes(q))));
-    const at = (d: Doc) => (["failed", "needs_review", "ready"].includes(d.status) ? d.updatedAt : d.createdAt);
-    if (s.sort === "date") hits.sort((a, b) => (b.invoice?.invoiceDate ?? "").localeCompare(a.invoice?.invoiceDate ?? ""));
-    if (s.sort === "total") hits.sort((a, b) => (b.invoice?.total ?? -Infinity) - (a.invoice?.total ?? -Infinity) || 0); // -Infinity twice gives NaN
-    if (s.sort === "activity") hits.sort((a, b) => at(b).localeCompare(at(a)));
+    const value = SORT_VALUE[s.sort ?? "uploaded"];
+    const up = s.dir === "asc" ? 1 : -1;
+    hits.sort((a, b) => {
+      const [x, y] = [value(a) ?? "", value(b) ?? ""];
+      if (x === "" || y === "") return Number(x === "") - Number(y === "");
+      return x < y ? -up : x > y ? up : 0;
+    });
     const page = Math.min(Math.max(1, Math.ceil(hits.length / s.size)), Math.max(1, Math.trunc(s.page ?? 1) || 1));
     return { docs: hits.slice((page - 1) * s.size, page * s.size), total: hits.length, page, statuses };
   },

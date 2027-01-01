@@ -11,7 +11,7 @@ export default function SignupPage() {
     <AuthCard
       title="Create your account"
       description="Start converting supplier invoices to Excel."
-      footer={<>Already have an account? <Link href="/login" className="font-medium text-violet hover:underline">Log in</Link></>}
+      footer={<>Already have an account? <Link href="/login" className="font-medium text-accent hover:underline">Log in</Link></>}
     >
       {authConfigured() ? <GoogleButton next="/app" /> : process.env.NODE_ENV !== "production" && <Link href="/app" className="btn w-full justify-center py-2">Open the local workspace</Link>}
       <p className="mt-4 text-center text-xs text-muted">

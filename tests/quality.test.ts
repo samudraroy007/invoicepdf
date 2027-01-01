@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { getDocumentProxy } from "unpdf";
 import { inspectPdf } from "../lib/extract.ts";
 import { assessQuality, measureScan } from "../lib/quality.ts";
-import { HANDWRITING_MESSAGE, holdSummary, needsConfirmation, POOR_SCAN_MESSAGE, type Quality } from "../lib/quality-messages.ts";
+import { HANDWRITING_MESSAGE, holdSummary, blocking, POOR_SCAN_MESSAGE, type Quality } from "../lib/quality-messages.ts";
 import { emptyInvoice, type Invoice } from "../lib/schema.ts";
 import { validateInvoice } from "../lib/validate.ts";
 import { buildPdf, DIGITAL_INVOICE, type PageSpec } from "./synthetic-pdf.ts";
@@ -24,14 +24,14 @@ test("1. a normal digital PDF passes with no warnings or notes", async () => {
   const q = await quality([DIGITAL_INVOICE]);
   assert.equal(q.kind, "digital");
   assert.deepEqual(q.warnings, []);
-  assert.equal(needsConfirmation(q), false);
+  assert.equal(blocking(q).length > 0, false);
 });
 
 test("2. a clear scan is accepted for processing; it only gets an informational note", async () => {
   const q = await quality([{ scan: { dpi: 200 } }]);
   assert.equal(q.kind, "scanned");
   assert.deepEqual(codes(q), ["scanned"]);
-  assert.equal(needsConfirmation(q), false);
+  assert.equal(blocking(q).length > 0, false);
 });
 
 test("3. a low-resolution scan is held with the low-quality warning", async () => {
@@ -85,7 +85,7 @@ test("7b. without AI extraction a fully scanned PDF is rejected; a partly scanne
   const mixed = await quality([DIGITAL_INVOICE, { scan: { dpi: 200 } }], true);
   assert.equal(mixed.kind, "mixed");
   assert.deepEqual(mixed.warnings.find((w) => w.code === "text_only_mode")?.pages, [2]);
-  assert.equal(needsConfirmation(mixed), true);
+  assert.equal(blocking(mixed).length > 0, true);
 });
 
 // ---------- extracted-value checks ----------

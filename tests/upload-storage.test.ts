@@ -290,14 +290,14 @@ test("Supabase: an ambiguous insert keeps the object; one that committed with a 
   assert.deepEqual(args(s.get), [[USER_A, results[1].id]]);
 });
 
-test("Supabase: a held file is stored but not scheduled for extraction", async (t) => {
+test("Supabase: a poor scan is stored and scheduled for extraction like any other file", async (t) => {
   const s = supabase(t);
   const lowRes = buildPdf([DIGITAL_INVOICE, { scan: { dpi: 90 } }]);
   const { results } = await upload([["low.pdf", lowRes], ["a.pdf", SAMPLE]]);
-  assert.ok(results[0].id && results[0].hold);
+  assert.ok(results[0].id);
   assert.equal(s.m.objects.size, 2);
   await runAfter();
-  assert.deepEqual(args(s.get), [[USER_A, results[1].id]]);
+  assert.deepEqual(args(s.get).toSorted(), results.map((r) => [USER_A, r.id]).toSorted());
 });
 
 test("local backend: a failed write removes only its own partial file", async (t) => {

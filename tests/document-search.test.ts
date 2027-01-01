@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { before, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import * as exportRoute from "../app/api/export/route.ts";
+import { FIRST_DIR, type SortKey } from "../lib/doc-sort.ts";
 import type { DocSearch, Repo } from "../lib/repo/index.ts";
 import { repo as routeRepo } from "../lib/repo/index.ts";
 import { jsonRepo } from "../lib/repo/json.ts";
@@ -44,7 +45,7 @@ function make(i: number, userId: string): Doc {
     issues: [[], [issue({ kind: "duplicate" })], [issue({ message: "Possible duplicate of a.pdf", severity: "error" })], [issue({ message: "Duplicate number not found" })], [issue({ kind: "mismatch", severity: "error", message: "duplicate" })]][i % 5],
     quality: null, clientId: null, review: invoice ? { reviewedAt: i % 4 ? null : createdAt, corrections: [] } : undefined,
     createdAt, updatedAt: live ? new Date(NOW.getTime() - 1000 - i).toISOString() : new Date(NOW.getTime() - ((i * 37) % 61) * 3_600_000).toISOString(),
-    expiresAt: new Date(NOW.getTime() + 86_400_000).toISOString(),
+    expiresAt: new Date(NOW.getTime() + (1 + ((i * 17) % 23)) * 86_400_000).toISOString(),
   };
 }
 
@@ -67,22 +68,27 @@ before(async () => {
 });
 
 /** What the page did before: everything loaded (newest first), then filtered and sorted in JavaScript. */
-function expected({ statuses, duplicates, client: c, q, sort }: Partial<DocSearch>) {
+function expected({ statuses, duplicates, client: c, q, sort, dir }: Partial<DocSearch>) {
   const hits = docs.filter((d) => {
     if (c && (d.clientId ?? "none") !== c) return false;
     if (duplicates && !d.issues.some((i) => issueKind(i) === "duplicate")) return false;
     if (statuses && !statuses.includes(d.status)) return false;
     return !q || [d.fileName, d.invoice?.supplierName, d.invoice?.invoiceNumber, d.invoice?.customerName].some((v) => v?.toLowerCase().includes(q.toLowerCase()));
   });
-  if (sort === "date") return hits.toSorted((a, b) => (b.invoice?.invoiceDate ?? "").localeCompare(a.invoice?.invoiceDate ?? ""));
-  if (sort === "total") return hits.toSorted((a, b) => (b.invoice?.total ?? -1e9) - (a.invoice?.total ?? -1e9));
-  const at = (d: Doc) => (["failed", "needs_review", "ready"].includes(d.status) ? d.updatedAt : d.createdAt);
-  return sort === "activity" ? hits.toSorted((a, b) => at(b).localeCompare(at(a))) : hits;
+  const STATUS = ["on_hold", "needs_review", "failed", "queued", "processing", "ready"];
+  const value = (d: Doc) => ({
+    supplier: d.invoice?.supplierName?.toLowerCase(), number: d.invoice?.invoiceNumber?.toLowerCase(), date: d.invoice?.invoiceDate, uploaded: d.createdAt,
+    deletes: d.expiresAt, status: STATUS.indexOf(d.status), issues: d.invoice ? d.issues.length : null, file: d.fileName.toLowerCase(), total: d.invoice?.total,
+    activity: ["failed", "needs_review", "ready"].includes(d.status) ? d.updatedAt : d.createdAt,
+  })[sort ?? "uploaded"];
+  const blank = (d: Doc) => value(d) == null || value(d) === "";
+  const filled = hits.filter((d) => !blank(d)).toSorted((a, b) => (value(a)! < value(b)! ? -1 : value(a)! > value(b)! ? 1 : 0) * (dir === "asc" ? 1 : -1));
+  return [...filled, ...hits.filter(blank)]; // blanks last either way; ties and blanks stay newest first
 }
 
 test("every filter, search and sort gives the same documents in the same order as before, in both stores", async () => {
   const cases: Partial<DocSearch>[] = [
-    {}, { sort: "date" }, { sort: "total" }, { sort: "activity" }, { statuses: ["needs_review", "on_hold"] }, { statuses: ["nonsense"] }, { duplicates: true },
+    {}, { sort: "activity" }, ...(Object.keys(FIRST_DIR) as SortKey[]).flatMap((sort) => [{ sort }, { sort, dir: "asc" as const }, { sort, dir: "desc" as const }]), { statuses: ["needs_review", "on_hold"] }, { statuses: ["nonsense"] }, { duplicates: true },
     { client: "none" }, { client }, { client, sort: "total", statuses: ["ready"] }, { client: randomUUID() },
     ...["acme", "ACME", "50%", "off_l", "\\", "inv-1", "harbor", "urgent", "'; drop table", "zzz"].map((q) => ({ q })),
   ];

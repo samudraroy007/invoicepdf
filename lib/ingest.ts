@@ -4,7 +4,6 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { inspectPdf } from "./extract.ts";
 import { isPhoto, photoPdfName, photoToPdf } from "./photo.ts";
-import { holdSummary, needsConfirmation } from "./quality-messages.ts";
 import { expiryFrom } from "./retention.ts";
 import type { Doc } from "./schema.ts";
 import { store } from "./store-upload.ts";
@@ -12,7 +11,7 @@ import { sanitizeFileName, type UploadResult } from "./upload.ts";
 
 export type Incoming = { name: string; buf: Buffer; /** A fixed document id, when the sender may repeat a delivery. */ id?: string };
 
-/** Each file is validated and quality-screened independently; files with quality warnings are stored "on_hold". */
+/** Each file is validated and quality-screened independently; quality warnings never stop extraction, they show up as things to review (lib/revalidate.ts). */
 export async function ingest(owner: string, retentionDays: number, files: Incoming[]) {
   const results: (UploadResult & { fileName: string })[] = [];
   const accepted: string[] = [];
@@ -36,17 +35,16 @@ export async function ingest(owner: string, retentionDays: number, files: Incomi
     }
     const id = file.id ?? randomUUID();
     const at = new Date().toISOString();
-    const held = needsConfirmation(check.quality);
-    const doc: Doc = { id, userId: owner, fileName, size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", extractor: null, error: null, invoice: null, issues: [], quality: check.quality, createdAt: at, updatedAt: at, expiresAt: expiryFrom(Date.parse(at), retentionDays) };
+    const doc: Doc = { id, userId: owner, fileName, size: buf.length, pages: check.pages, status: "queued", extractor: null, error: null, invoice: null, issues: [], quality: check.quality, createdAt: at, updatedAt: at, expiresAt: expiryFrom(Date.parse(at), retentionDays) };
     const failed = await store(doc, buf);
     if (failed) {
       misconfigured ||= failed.config;
       results.push({ fileName, error: failed.error, ...(failed.retry && { retry: true }) });
       continue;
     }
-    if (!held) accepted.push(id);
+    accepted.push(id);
     const notes = check.quality.warnings.filter((w) => w.level === "note").map((w) => w.message);
-    results.push({ fileName, id, ...(held && { hold: holdSummary(check.quality)! }), ...(notes.length && { notes }) });
+    results.push({ fileName, id, ...(notes.length && { notes }) });
   }
   return { results, accepted, misconfigured };
 }

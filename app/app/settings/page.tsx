@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, LogOut, Mail, Send, SlidersHorizontal, UserRound, Users } from "lucide-react";
+import { CheckCircle2, Code2, CreditCard, Database, FileSpreadsheet, FolderOpen, KeyRound, Mail, Send, SlidersHorizontal, UserRound, Users } from "lucide-react";
 import { logOut } from "@/app/(auth)/actions";
+import { SubmitButton } from "@/components/bits";
+import { LeaveForm } from "@/components/leave";
 import { DeleteAccountForm } from "@/components/DeleteAccountForm";
 import { ProfileForm } from "@/components/ProfileForm";
 import { MAX_MB } from "@/lib/extract";
@@ -58,8 +60,7 @@ async function account() {
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/app/settings">) {
-  const me = await account();
-  const ws = await pageWorkspace();
+  const [me, ws] = await Promise.all([account(), pageWorkspace()]);
   const sub = me ? await shownSubscription(me.id) : null;
   const providers = availableProviders();
   const mailDomain = integrations.client ? inboundDomain() : null;
@@ -74,14 +75,14 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   ]);
   const host = (await headers()).get("host");
   const origin = host ? `${host.startsWith("localhost") ? "http" : "https"}://${host}` : "";
-  const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-violet hover:underline">See plans</Link></p>;
+  const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-accent hover:underline">See plans</Link></p>;
   const end = billingDate(sub?.current_period_end ?? null);
   const accountingResult = (await cookies()).get("accounting_result")?.value ?? null;
   const passwordUpdated = (await searchParams).password === "updated";
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Settings" description="Manage your profile, preferences and plan."
-        actions={me && <form action={logOut}><button className="btn"><LogOut className="size-4" aria-hidden /> Log out</button></form>} />
+        actions={me && <LeaveForm action={logOut}><SubmitButton label="Log out" busy="Logging out…" className="btn" /></LeaveForm>} />
       {passwordUpdated && <p role="status" className="flex items-center gap-2 rounded-lg bg-green-soft px-3 py-2 text-sm text-green"><CheckCircle2 className="size-4" aria-hidden /> Your password was changed.</p>}
       <PreviewNote>{me ? "Preferences can't be saved yet; they are shown disabled until that's available." : "Accounts are not connected on this server, so profile, preferences and security settings can't be saved. They are shown disabled."}</PreviewNote>
 
@@ -116,7 +117,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
           </Field>
         </div>
         <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 accent-violet" name="notify" />
+          <input type="checkbox" className="mt-0.5 accent-accent" name="notify" />
           <span><span className="font-medium">Email me when a batch finishes</span><span className="block text-muted">Sent once all documents in an upload are processed.</span></span>
         </label>
         <div className="flex justify-end"><button type="button" className="btn-primary">Save preferences</button></div>
@@ -182,7 +183,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
         <p className="text-sm text-muted">
           For your privacy, each uploaded PDF and its extracted data are permanently deleted {ws.perks.retentionDays} days after upload on your plan.
           {ws.perks.retentionDays > RETENTION_DAYS && "You can choose to keep them longer. "}Select documents on the{" "}
-          <Link href="/app/documents" className="text-violet underline">Documents</Link> page to export or permanently delete them.
+          <Link href="/app/documents" className="text-accent underline">Documents</Link> page to export or permanently delete them.
           Exported files you&apos;ve downloaded are not affected.
         </p>
         <div className="flex flex-wrap gap-2">

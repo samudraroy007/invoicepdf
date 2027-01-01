@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { CloudUpload, Download, LoaderCircle, Plus, RotateCw, Trash2, X } from "lucide-react";
@@ -8,7 +7,8 @@ import type { Doc, Issue } from "@/lib/schema";
 import { statementTotals, type Statement, type Transaction } from "@/lib/statement";
 import { SUPABASE_URL } from "@/lib/supabase/config";
 import { sendDirect, xhrTransport } from "@/lib/upload-direct";
-import { StatusBadge } from "./bits";
+import { HoverLink, StatusBadge } from "./bits";
+import { FileJourney } from "./FileJourney";
 
 async function call(url: string, method: string, body?: unknown | FormData): Promise<string | null> {
   try {
@@ -28,18 +28,20 @@ function download(format: "xlsx" | "csv", ids: string[]) {
 export function StatementUpload({ directKey }: { directKey?: string }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState<{ name: string; pct?: number } | null>(null);
+  const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
   async function upload(files: FileList | null) {
     if (!files?.length) return;
-    setBusy(true);
+    const name = files.length === 1 ? files[0].name : `${files.length} files`;
+    setSending({ name });
     setError(null);
     try {
       let results: { fileName?: string; error?: string }[];
       if (directKey) {
         const list = [...files];
         const finish = (intentId: string) => fetch("/api/statements", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ intentId }) });
-        const got = await sendDirect(list, { url: SUPABASE_URL, key: directKey }, () => {}, { current: null }, { current: false }, xhrTransport, finish);
+        const got = await sendDirect(list, { url: SUPABASE_URL, key: directKey }, (pct) => setSending({ name, pct }), { current: null }, { current: false }, xhrTransport, finish);
         results = got.map((r, i) => ({ ...r, fileName: list[i].name }));
       } else {
         const form = new FormData();
@@ -53,18 +55,19 @@ export function StatementUpload({ directKey }: { directKey?: string }) {
     } catch {
       setError("Couldn't reach the server. Check your connection and try again.");
     }
-    setBusy(false);
+    setSending(null);
     if (input.current) input.current.value = "";
     router.refresh();
   }
   return (
     <div className="card flex flex-wrap items-center gap-3 p-4">
-      <CloudUpload className="size-5 text-violet" aria-hidden />
+      <CloudUpload className="size-5 text-accent" aria-hidden />
       <p className="min-w-0 flex-1 text-sm text-muted">Upload bank statement PDFs. Every running balance is checked, so a misread number is flagged, not hidden.</p>
       <input ref={input} type="file" accept="application/pdf" multiple className="sr-only" id="statement-files" onChange={(e) => upload(e.target.files)} />
       <label htmlFor="statement-files" className={`btn-primary cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`}>
         {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />} {busy ? "Uploading…" : "Upload statements"}
       </label>
+      {sending && <div className="w-full border-t border-line pt-4" role="status"><FileJourney name={sending.name} stage={sending.pct === 100 ? "check" : "upload"} pct={sending.pct} /></div>}
       {error && <p role="alert" className="w-full rounded-lg bg-red-soft px-3 py-2 text-sm text-red">{error}</p>}
     </div>
   );
@@ -96,7 +99,7 @@ export function StatementsTable({ docs }: { docs: Doc[] }) {
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted">
             <tr className="border-b border-line">
-              <th className="w-10 px-4 py-2.5"><input type="checkbox" aria-label="Select all" className="accent-violet" checked={docs.length > 0 && sel.length === docs.length} onChange={() => setSel(sel.length === docs.length ? [] : docs.map((d) => d.id))} /></th>
+              <th className="w-10 px-4 py-2.5"><input type="checkbox" aria-label="Select all" className="accent-accent" checked={docs.length > 0 && sel.length === docs.length} onChange={() => setSel(sel.length === docs.length ? [] : docs.map((d) => d.id))} /></th>
               <th className="px-3 py-2.5 font-medium">Bank</th>
               <th className="px-3 py-2.5 font-medium">Period</th>
               <th className="px-3 py-2.5 font-medium">Transactions</th>
@@ -108,9 +111,9 @@ export function StatementsTable({ docs }: { docs: Doc[] }) {
           <tbody>
             {docs.map((d) => (
               <tr key={d.id} className="border-b border-line last:border-0 hover:bg-side">
-                <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${d.fileName}`} className="accent-violet" checked={sel.includes(d.id)} onChange={() => setSel((s) => (s.includes(d.id) ? s.filter((x) => x !== d.id) : [...s, d.id]))} /></td>
+                <td className="px-4 py-3"><input type="checkbox" aria-label={`Select ${d.fileName}`} className="accent-accent" checked={sel.includes(d.id)} onChange={() => setSel((s) => (s.includes(d.id) ? s.filter((x) => x !== d.id) : [...s, d.id]))} /></td>
                 <td className="min-w-40 px-3 py-3 font-medium">
-                  <Link href={`/app/statements/${d.id}`} className="hover:text-violet">{d.statement?.bankName ?? (d.status === "failed" ? "Reading failed" : d.statement ? "Bank statement" : "Reading…")}</Link>
+                  <HoverLink href={`/app/statements/${d.id}`} className="hover:text-accent">{d.statement?.bankName ?? (d.status === "failed" ? "Reading failed" : d.statement ? "Bank statement" : "Reading…")}</HoverLink>
                   <div className="max-w-56 truncate text-xs font-normal text-muted">{d.fileName}</div>
                   {d.error && <div className="max-w-xs truncate text-xs font-normal text-red" title={d.error}>{d.error}</div>}
                 </td>

@@ -123,7 +123,12 @@ export async function confirmLink(sb: Auth, params: URLSearchParams): Promise<bo
 export async function oauthCallback(sb: Auth, params: URLSearchParams): Promise<string> {
   const next = safeNext(params.get("next"));
   const code = params.get("code");
-  if (code && !(await sb.auth.exchangeCodeForSession(code)).error) return next;
+  const failed = code ? (await sb.auth.exchangeCodeForSession(code)).error : null;
+  if (code && !failed) return next;
+  // The page shows one generic notice, so the server log is the only place the reason survives. Never log the code itself.
+  console.error("Google sign-in failed", JSON.stringify(failed
+    ? { step: "exchange", code: failed.code, message: failed.message }
+    : { step: "provider", code: params.get("error_code") ?? params.get("error"), message: params.get("error_description")?.slice(0, 200) }));
   return `/login?error=oauth${next === "/app" ? "" : `&next=${encodeURIComponent(next)}`}`;
 }
 

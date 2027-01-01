@@ -6,14 +6,15 @@ import type { Client, Doc, ExportRecord, ExportTemplate, TemplateColumn } from "
 import { checkAdminConfig, supabaseAdmin } from "../supabase/admin.ts";
 import { SUPABASE_URL } from "../supabase/config.ts";
 import { RepoError } from "./errors.ts";
+import type { SortDir, SortKey } from "../doc-sort.ts";
 import { jsonRepo } from "./json.ts";
 import { createSupabaseRepo } from "./supabase.ts";
 
 /** What the upload page needs for its duplicate check; set once at upload and never changed. */
 export type DocMeta = Pick<Doc, "fileName" | "size" | "createdAt">;
 
-/** What the document list asks for. No field = no filter. client: "none" = not filed. activity: last change first, or upload while in progress. */
-export type DocSearch = { statuses?: string[]; duplicates?: boolean; client?: string; q?: string; sort?: "uploaded" | "date" | "total" | "activity"; page?: number; size: number };
+/** What the document list asks for. No field = no filter. client: "none" = not filed. sort: newest upload first unless given; blanks come last either way. activity: last change, or upload while in progress. */
+export type DocSearch = { statuses?: string[]; duplicates?: boolean; client?: string; q?: string; sort?: SortKey | "activity"; dir?: SortDir; page?: number; size: number };
 /** total: how many matched. page: the one returned (the last, when asked for one past the end). statuses: counts over all the owner's documents. */
 export type DocPage = { docs: Doc[]; total: number; page: number; statuses: Record<string, number> };
 /** The dashboard's totals over all the owner's documents. months: only those with invoices, in the most common currency. */

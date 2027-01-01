@@ -626,3 +626,13 @@ test("listInvoiceSuppliers and listFlagging: owner-scoped, invoices table and an
   assert.deepEqual(await repo.listFlagging(B, a1.id), [b1.id]);
   assert.deepEqual(await repo.listFlagging(A, "not-a-uuid"), []);
 });
+
+test("reading documents asks for each table once, and still pages when the server caps responses", async () => {
+  for (let i = 0; i < 3; i++) await repo.insertDocument(doc({ fileName: `page-${i}.pdf` }));
+  const seen: string[] = [];
+  selectHook = (t) => void seen.push(t);
+  const whole = await repo.listDocuments(A);
+  assert.deepEqual(seen.sort(), ["documents", "documents", "documents", "invoice_line_items", "invoices"]); // stale check, rows, versions
+  maxRows = 1;
+  assert.deepEqual(await repo.listDocuments(A), whole);
+});

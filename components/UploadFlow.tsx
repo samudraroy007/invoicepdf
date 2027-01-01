@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
 import { money, shortDate } from "@/lib/format";
 import type { Client, Doc } from "@/lib/schema";
 import { Dropzone } from "./Dropzone";
-import type { Uploaded } from "@/lib/upload";
+import { FileJourney, intoView, ReadingScene, stageOf } from "./FileJourney";
+import { isFinal, mergeDocs, pollDelay, type Uploaded } from "@/lib/upload";
 import { exportCheck } from "@/lib/review";
 import { ExportButton, ExportReminder } from "./ExportButton";
 
@@ -25,12 +26,6 @@ const SAMPLE: Row[] = [
   ["Summit Coffee Roasters", "SCR-4471", "2026-10-30", "Espresso beans 5 lb", 6, 64.5, 387],
 ].map(([supplier, number, date, description, qty, price, total]) => ({ supplier, number, date, description, qty, price, total, currency: "USD" }) as Row);
 
-const WORDS = [
-  "Herding decimals", "Interrogating the PDF", "Bribing the tax column", "Untangling line items",
-  "Convincing totals to add up", "Asking the invoice nicely", "Ironing out the cells", "Counting beans",
-  "Teaching PDFs some manners", "Sharpening spreadsheets", "Negotiating with rounding errors", "Alphabetizing the chaos",
-];
-
 const toRows = (docs: Doc[]): Row[] =>
   docs.flatMap(({ invoice: i }) => {
     if (!i) return [];
@@ -49,24 +44,34 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { 
     .catch(() => setFileError("Uploaded, but couldn't file them under the client. Move them from the Documents page."));
   const [ids, setIds] = useState<string[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
-  const [polled, setPolled] = useState(false);
-  const [word, setWord] = useState(0);
-  const working = ids.length > 0 && (!polled || docs.some((d) => d.status === "queued" || d.status === "processing"));
+  const [queued, setQueued] = useState(false);
+  const finished = docs.filter(isFinal).length;
+  const working = finished < ids.length;
 
   useEffect(() => {
     if (!working) return;
+    let left = ids;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
     const poll = async () => {
-      const got = await Promise.all(ids.map((id) => fetch(`/api/documents/${id}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-      setDocs(got.filter(Boolean));
-      setPolled(true);
+      const gone: string[] = []; // deleted meanwhile
+      // A failed check (offline, 429) says nothing about the file, so it stays in `left` and is asked about again.
+      const got: (Doc | null)[] = await Promise.all(left.map((id) => fetch(`/api/documents/${id}`).then((r) => (r.status === 404 && gone.push(id), r.ok ? r.json() : null)).catch(() => null)));
+      if (stopped) return;
+      const fresh = got.filter((d) => d !== null);
+      setDocs((prev) => mergeDocs(ids, prev, fresh));
+      if (gone.length) setIds((prev) => prev.filter((id) => !gone.includes(id)));
+      left = left.filter((id) => !gone.includes(id) && !fresh.some((d) => d.id === id && isFinal(d)));
+      if (left.length) timer = setTimeout(poll, pollDelay(left.length));
     };
     poll();
-    const p = setInterval(poll, 1500);
-    const w = setInterval(() => setWord((n) => (n + 1 + Math.floor(Math.random() * (WORDS.length - 1))) % WORDS.length), 1400);
-    return () => (clearInterval(p), clearInterval(w));
+    return () => { stopped = true; clearTimeout(timer); };
   }, [working, ids]);
 
   const done = ids.length > 0 && !working;
+  const router = useRouter();
+  useEffect(() => { if (done) router.refresh(); }, [done, router]); // the menu's pages were loaded while these files were still being read
+  const example = !queued && ids.length === 0; // only until the user picks files
   const failed = docs.filter((d) => d.status === "failed");
   const rows = done ? toRows(docs) : SAMPLE;
   const extracted = docs.filter((d) => d.invoice).map((d) => d.id);
@@ -83,28 +88,33 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { 
         </label>
       )}
       {fileError && <p role="alert" className="mb-3 rounded-lg bg-orange-soft px-3 py-2 text-sm text-orange">{fileError}</p>}
-      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} directKey={directKey} onUploaded={(next) => (file(next), setPolled(false), setIds((prev) => [...prev, ...next]))} />
+      <Dropzone maxMb={maxMb} maxFiles={maxFiles} uploaded={uploaded} directKey={directKey} onQueue={setQueued} onUploaded={(next) => (file(next), setIds((prev) => [...prev, ...next]))} />
 
       {/* connector between the two boxes */}
       <div className="flex flex-col items-center py-4" aria-live="polite">
-        <div className={`h-6 w-px ${working ? "flow-line" : "bg-line"}`} />
+        {(example || ids.length > 0) && <div className={`h-6 w-px ${working ? "flow-line" : "bg-line"}`} />}
         {working ? (
-          <div className="my-2 flex items-center gap-2 rounded-full bg-violet-soft px-4 py-2 text-sm font-medium text-violet shadow-sm">
-            <Sparkles className="size-4 animate-spin [animation-duration:3s]" />
-            <span key={word} className="animate-[fade_0.4s_ease-out]">{WORDS[word]}…</span>
-            {polled && <span className="text-xs font-normal tabular-nums">{ids.length - docs.filter((d) => d.status === "queued" || d.status === "processing").length} of {ids.length} done</span>}
+          <div ref={intoView} className="card my-2 w-full max-w-2xl space-y-5 p-5 shadow-sm">
+            <ReadingScene />
+            <p className="text-center text-sm font-medium">Turning your files into rows<span className="font-normal text-muted tabular-nums"> · {finished} of {ids.length} done</span></p>
+            <ul className="max-h-96 space-y-5 overflow-y-auto">
+              {ids.map((id, i) => {
+                const d = docs.find((x) => x.id === id);
+                return <li key={id}><FileJourney name={d?.fileName ?? `File ${i + 1}`} stage={stageOf(d?.status)} /></li>;
+              })}
+            </ul>
           </div>
         ) : done ? (
           <div className="my-2 rounded-full bg-green-soft px-4 py-2 text-sm font-medium text-green">
             Done: {extracted.length} of {ids.length} extracted
           </div>
-        ) : (
+        ) : example && (
           <div className="my-2 text-xs text-muted">↓ your PDFs come out like this</div>
         )}
-        <div className={`h-6 w-px ${working ? "flow-line" : "bg-line"}`} />
+        {(example || done) && <div className="h-6 w-px bg-line" />}
       </div>
 
-      <section className={`card transition ${working ? "opacity-50" : ""}`}>
+      {(example || done) && <section className="card">
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
           <h2 className="font-semibold">{done ? "Your extracted data" : "Example output"}</h2>
           {!done && <span className="rounded-full bg-side px-2 py-0.5 text-xs text-muted">sample, 10 rows</span>}
@@ -144,7 +154,7 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { 
               </thead>
               <tbody>
                 {rows.map((r, k) => (
-                  <tr key={k} className="border-b border-line last:border-0 hover:bg-side">
+                  <tr key={`${done}-${k}`} className={`border-b border-line last:border-0 hover:bg-side ${done ? "fx-row" : ""}`} style={done ? { animationDelay: `${Math.min(k, 20) * 60}ms` } : undefined}>
                     <td className="px-4 py-2.5 font-medium whitespace-nowrap">{r.supplier ?? "—"}</td>
                     <td className="px-4 py-2.5 whitespace-nowrap">{r.number ?? "—"}</td>
                     <td className="px-4 py-2.5 whitespace-nowrap">{shortDate(r.date)}</td>
@@ -158,7 +168,7 @@ export function UploadFlow({ maxMb, maxFiles, uploaded, directKey, clients }: { 
             </table>
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

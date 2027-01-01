@@ -8,7 +8,7 @@ export type QualityCode =
 
 export type QualityWarning = {
   code: QualityCode;
-  /** "warning" holds the file until the user continues; "note" is informational. */
+  /** "warning" becomes a review item once the file is read; "note" is informational. */
   level: "warning" | "note";
   message: string;
   pages: number[];
@@ -32,7 +32,6 @@ export const VERIFY_REMINDER =
   "Please verify extracted values against the original invoice before using them for accounting, tax or financial reporting.";
 
 export const blocking = (q: Quality | null | undefined) => (q?.warnings ?? []).filter((w) => w.level === "warning");
-export const needsConfirmation = (q: Quality | null | undefined) => blocking(q).length > 0;
 
 export const pageList = (pages: number[]) =>
   pages.length === 0 ? "" : `${pages.length === 1 ? "page" : "pages"} ${pages.length > 6 ? `${pages.slice(0, 6).join(", ")}…` : pages.join(", ")}`;

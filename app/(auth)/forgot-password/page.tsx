@@ -11,7 +11,7 @@ export default function ForgotPasswordPage() {
     <AuthCard
       title="Reset your password"
       description="Enter your account email and we'll send you a link to choose a new password."
-      footer={<Link href="/login" className="font-medium text-violet hover:underline">Back to log in</Link>}
+      footer={<Link href="/login" className="font-medium text-accent hover:underline">Back to log in</Link>}
     >
       <AuthForm
         submitLabel="Send reset link"

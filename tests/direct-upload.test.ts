@@ -325,17 +325,17 @@ test("finalize: a failed document is recovered by Reprocess with exactly one job
   assert.equal(await count("public.extraction_jobs"), 1);
 });
 
-test("finalize: a file with quality warnings is held and no job is created", async () => {
+test("finalize: a file with quality warnings is queued like any other and keeps them", async () => {
   const low = buildPdf([DIGITAL_INVOICE, { scan: { dpi: 90 } }]);
   const i = await intent(ok("low.pdf", low.length, sha(low)));
   await put(i.intentId, low);
   const res = await fin(i.intentId);
   const body = await res.json();
   assert.equal(res.status, 201);
-  assert.ok(body.hold?.title && body.hold.reasons.length);
-  assert.equal((await repo.getDocument(USER_A, body.id))!.status, "on_hold");
-  assert.equal(await count("public.extraction_jobs"), 0);
-  assert.deepEqual((await (await fin(i.intentId)).json()).hold, body.hold, "a repeat gives the same answer");
+  const d = (await repo.getDocument(USER_A, body.id))!;
+  assert.equal(d.status, "queued");
+  assert.ok(d.quality!.warnings.some((w) => w.level === "warning"));
+  assert.equal(await count("public.extraction_jobs"), 1);
 });
 
 test("finalize: a missing object is a retryable 409 and the intent stays usable", async () => {

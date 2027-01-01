@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LoaderCircle, Send } from "lucide-react";
+import { Send } from "lucide-react";
 import type { Doc } from "@/lib/schema";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -67,13 +67,13 @@ export function SendToBooks({ books, docs }: { books: Books[]; docs: Doc[] }) {
         </select>
       )}
       <button type="button" className="btn" disabled={!ready.length || busy} aria-busy={busy} onClick={() => setAsking(true)} title={ready.length ? undefined : "Select invoices you have marked reviewed"}>
-        {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />} {books.length > 1 ? "Send" : `Send to ${target.label}`}
+        <Send className={`size-4 ${busy ? "fx-send" : ""}`} aria-hidden /> {books.length > 1 ? "Send" : `Send to ${target.label}`}
       </button>
       {report && (
         <span role="status" className="absolute top-full right-0 z-10 mt-1 max-h-64 w-80 max-w-[calc(100vw-2rem)] space-y-1 overflow-y-auto rounded-lg border border-line bg-panel px-3 py-2 text-xs shadow-sm">
           {report.done && <span className="block">{report.done}</span>}
           {report.problems.map((p) => <span key={p} className="block text-red">{p}</span>)}
-          <button type="button" className="text-violet hover:underline" onClick={() => setReport(null)}>Close</button>
+          <button type="button" className="text-accent hover:underline" onClick={() => setReport(null)}>Close</button>
         </span>
       )}
       <ConfirmDialog open={asking} title={`Send ${n} to ${target.label}?`} confirmLabel="Send" onConfirm={run} onCancel={() => setAsking(false)}>

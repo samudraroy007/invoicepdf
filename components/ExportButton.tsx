@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { Download, Info, LoaderCircle } from "lucide-react";
+import { Download, Info } from "lucide-react";
 import { VERIFY_REMINDER } from "@/lib/quality-messages";
 import type { ExportCheck } from "@/lib/review";
 import type { ExportFormat } from "@/lib/schema";
@@ -53,7 +53,7 @@ export function ExportButton({ format, ids, template, file, primary = false, dis
   return (
     <span className="relative inline-flex">
       <button type="button" className={primary ? "btn-primary" : "btn"} disabled={disabled || busy} aria-busy={busy} onClick={() => (check?.critical ? setAsking(true) : run())} title={title}>
-        {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} {busy ? `Preparing ${name}...` : label ?? name}
+        <Download className={`size-4 ${busy ? "fx-drop" : ""}`} aria-hidden /> {busy ? `Preparing ${name}...` : label ?? name}
       </button>
       {error && <span role="alert" className="absolute top-full right-0 z-10 mt-1 w-64 rounded-lg bg-red-soft px-3 py-2 text-xs text-red shadow-sm">{error}</span>}
       {check && (

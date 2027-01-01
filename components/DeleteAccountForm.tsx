@@ -2,10 +2,11 @@
 import { useActionState } from "react";
 import { AlertCircle, LoaderCircle } from "lucide-react";
 import { deleteAccount } from "@/app/(auth)/actions";
+import { following } from "@/components/leave";
 
 /** Typing the account email is the confirmation; the server checks it against the session user again. */
 export function DeleteAccountForm({ email }: { email: string }) {
-  const [state, submit, pending] = useActionState(deleteAccount, null);
+  const [state, submit, pending] = useActionState(following(deleteAccount), null);
   const err = state?.fields?.confirm;
   return (
     <form action={submit} className="rounded-xl border border-red/40 p-4">

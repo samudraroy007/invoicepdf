@@ -22,7 +22,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
     <AuthCard
       title="Log in"
       description={`Welcome back to ${BRAND.name}.`}
-      footer={<>New here? <Link href="/signup" className="font-medium text-violet hover:underline">Create an account</Link></>}
+      footer={<>New here? <Link href="/signup" className="font-medium text-accent hover:underline">Create an account</Link></>}
     >
       {notice && <p role="status" className={`mb-4 rounded-lg px-3 py-2 text-sm ${q.error ? "bg-red-soft text-red" : "bg-side text-muted"}`}>{notice}</p>}
       {authConfigured() && <GoogleButton next={safeNext(q.next)} />}

@@ -1,6 +1,7 @@
 // Test-only stand-in for the supabase-js query builder (the subset lib/repo/supabase.ts uses), executing real SQL on
 // PGlite as service_role, so the migrations' grants, constraints, triggers and save_document_state are exercised.
-// Like PostgREST it returns { data, error }, gives JSON-shaped rows (to_jsonb) and caps every response at maxRows.
+// Like PostgREST it returns { data, error }, with the uncapped row count when select() asks for it,
+// gives JSON-shaped rows (to_jsonb) and caps every response at maxRows.
 // No network: it never touches fetch or a real Supabase project.
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -24,6 +25,7 @@ class Query {
   private filters: Filter[] = [];
   private orders: string[] = [];
   private lim?: number;
+  private counted = false;
   private db: PGlite;
   private table: string;
   private opts: Opts;
@@ -31,7 +33,8 @@ class Query {
     [this.db, this.table, this.opts] = [db, table, opts];
   }
 
-  select(cols = "*") {
+  select(cols = "*", o: { count?: "exact" } = {}) {
+    this.counted = o.count === "exact";
     if (this.kind) this.returning = cols;
     else [this.kind, this.cols] = ["select", cols];
     return this;
@@ -49,7 +52,7 @@ class Query {
   order(col: string, o: { ascending?: boolean } = {}) { this.orders.push(`t.${ident(col)} ${o.ascending === false ? "desc" : "asc"}`); return this; }
   limit(n: number) { this.lim = n; return this; }
 
-  then<A, B>(ok: (r: { data: unknown; error: unknown }) => A, fail?: (e: unknown) => B) {
+  then<A, B>(ok: (r: { data: unknown; error: unknown; count?: number | null }) => A, fail?: (e: unknown) => B) {
     return this.exec().then(ok, fail);
   }
 
@@ -65,7 +68,7 @@ class Query {
       if (this.kind === "select") {
         await this.opts.beforeSelect?.(this.table, this.filters.map((f) => `${f.col} ${f.op}`));
         const limit = Math.min(this.lim ?? Infinity, this.opts.maxRows ?? 1000);
-        sql = `select to_jsonb(t) as r from ${table} t${where}${this.orders.length ? " order by " + this.orders.join(", ") : ""} limit ${limit}`;
+        sql = `select to_jsonb(t) as r${this.counted ? ", (count(*) over ())::int as n" : ""} from ${table} t${where}${this.orders.length ? " order by " + this.orders.join(", ") : ""} limit ${limit}`;
       } else {
         await this.opts.beforeWrite?.(`${this.kind} ${this.table}`);
         if (this.kind === "insert") {
@@ -79,9 +82,9 @@ class Query {
       }
       // Like PostgREST's return=minimal: a write without .select() has no RETURNING, so it needs no SELECT grant.
       if (this.kind !== "select" && !this.returning) sql = sql.replace(/ returning to_jsonb\(t\) as r$/, "");
-      const { rows } = await asService<{ r: Record<string, unknown> }>(this.db, sql, params);
+      const { rows } = await asService<{ r: Record<string, unknown>; n?: number }>(this.db, sql, params);
       const data = rows.map((x) => pick(x.r, this.kind === "select" ? this.cols : (this.returning ?? "*")));
-      return { data: this.kind === "select" || this.returning ? data : null, error: null };
+      return { data: this.kind === "select" || this.returning ? data : null, error: null, count: this.counted ? rows[0]?.n ?? 0 : null };
     } catch (e) {
       return { data: null, error: { code: (e as { code?: string }).code, message: (e as Error).message } };
     }

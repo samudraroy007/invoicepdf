@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ExternalLink } from "lucide-react";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
+import { FileJourney, ReadingScene, stageOf } from "@/components/FileJourney";
 import { RetentionNotice } from "@/components/Retention";
 import { StatementEditor } from "@/components/Statements";
 import { fileSize, shortDate } from "@/lib/format";
@@ -26,12 +27,18 @@ export default async function StatementPage({ params }: PageProps<"/app/statemen
         </h1>
         <p className="mt-1 text-sm break-words text-muted">
           {doc.fileName} · {doc.pages} page{doc.pages === 1 ? "" : "s"} · {fileSize(doc.size)} · uploaded {shortDate(doc.createdAt)} ·{" "}
-          <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-violet hover:underline">Open PDF <ExternalLink className="size-3.5" aria-hidden /></a>
+          <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Open PDF <ExternalLink className="size-3.5" aria-hidden /></a>
         </p>
       </div>
       <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} days={ws.perks.retentionDays} />
       {doc.status === "failed" && <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red"><strong>Reading failed.</strong> {doc.error}</div>}
-      {busy && <p className="rounded-xl bg-side p-4 text-sm text-muted">Reading this statement… this page updates by itself.</p>}
+      {busy && (
+        <div className="card space-y-5 p-8" role="status">
+          <ReadingScene />
+          <div className="mx-auto max-w-md"><FileJourney name={doc.fileName} stage={stageOf(doc.status)} /></div>
+          <p className="text-center text-sm text-muted">This page updates by itself.</p>
+        </div>
+      )}
       {doc.statement && !busy && <StatementEditor key={doc.updatedAt} doc={doc} />}
     </div>
   );

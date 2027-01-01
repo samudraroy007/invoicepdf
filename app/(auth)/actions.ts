@@ -1,6 +1,5 @@
 "use server";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { deleteAccount as removeAccount } from "@/lib/account";
 import * as auth from "@/lib/auth";
 import { logRepoError, toRepoError } from "@/lib/repo/errors";
@@ -17,12 +16,12 @@ async function site() {
 
 const NOT_CONFIGURED: auth.AuthState = { error: "Accounts aren't set up on this server yet (Supabase settings are missing). Nothing was sent." };
 
-/** Runs a flow, then follows its redirect. redirect() must be called outside try/catch, so it happens here. */
+// These actions return where to go and the browser opens it (components/leave.tsx). Don't use redirect() here: it makes the
+// server fetch the next page from its own public address before the browser gets anything.
+
 async function run(flow: (sb: Awaited<ReturnType<typeof supabaseServer>>) => Promise<auth.AuthState>): Promise<auth.AuthState> {
   if (!authConfigured()) return NOT_CONFIGURED;
-  const state = await flow(await supabaseServer());
-  if (state?.redirect) redirect(state.redirect);
-  return state;
+  return flow(await supabaseServer());
 }
 
 export async function signUp(_: auth.AuthState, form: FormData) { const s = await site(); return run((sb) => auth.signUp(sb, form, s)); }
@@ -31,19 +30,19 @@ export async function resendVerification(_: auth.AuthState, form: FormData) { co
 export async function requestPasswordReset(_: auth.AuthState, form: FormData) { const s = await site(); return run((sb) => auth.requestPasswordReset(sb, form, s)); }
 export async function setNewPassword(_: auth.AuthState, form: FormData) { return run((sb) => auth.setNewPassword(sb, form)); }
 
-export async function logOut() {
+export async function logOut(): Promise<string> {
   if (authConfigured()) await (await supabaseServer()).auth.signOut();
-  redirect("/login?signed_out=1");
+  return "/login?signed_out=1";
 }
 
 /** Records that the signed-in person ticked the box: which version of the Terms, and when. */
-export async function acceptTerms(form: FormData) {
-  if (!authConfigured()) redirect("/app");
-  if (form.get("agree") !== "on") redirect("/accept-terms?error=tick");
+export async function acceptTerms(form: FormData): Promise<string> {
+  if (!authConfigured()) return "/app";
+  if (form.get("agree") !== "on") return "/accept-terms?error=tick";
   const { data } = await (await supabaseServer()).auth.getUser();
-  if (!data.user) redirect("/login");
+  if (!data.user) return "/login";
   const saved = await recordTermsAccepted(data.user.id).then(() => true, (e) => (logRepoError(toRepoError("accept_terms", e)), false));
-  redirect(saved ? "/app" : "/accept-terms?error=save");
+  return saved ? "/app" : "/accept-terms?error=save";
 }
 
 /** Saves the display name. The row is chosen by the verified session user, never by anything the browser sends; RLS enforces it again. */
@@ -78,5 +77,5 @@ export async function deleteAccount(_: auth.AuthState, form: FormData): Promise<
     return { error: "Your account couldn't be fully deleted. Try again shortly, or contact support if this keeps happening." };
   }
   await sb.auth.signOut().catch(() => {}); // the user is gone; only the session cookie is left to clear
-  redirect("/login?account_deleted=1");
+  return { redirect: "/login?account_deleted=1" };
 }

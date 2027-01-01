@@ -22,12 +22,12 @@ export default async function UploadPage() {
     { icon: ScanLine, title: "Digital or scanned", text: "Scans are checked for blank pages, low resolution, faint or blurred text and tilt before extraction. Handwriting isn't reliably supported." },
   ];
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Upload invoices" description={`Drop supplier invoice PDFs or photos of bills. Get clean rows back, ready for your books. For your privacy, each document is deleted ${ws.perks.retentionDays} days after upload${ws.perks.retentionDays > RETENTION_DAYS ? " unless you keep it longer" : ""}.`} />
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
-          <div key={t.title} className="flex gap-3 rounded-xl border border-line p-3">
-            <t.icon className="mt-0.5 size-4 shrink-0 text-violet" aria-hidden />
+          <div key={t.title} className="card flex gap-3 p-3">
+            <t.icon className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
             <div>
               <div className="text-sm font-medium">{t.title}</div>
               <p className="text-xs leading-relaxed text-muted">{t.text}</p>

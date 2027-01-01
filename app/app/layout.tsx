@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import Form from "next/form";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { BRAND } from "@/lib/brand";
 import { Search } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { TeamInvite } from "@/components/WorkspaceSettings";
 import { billed } from "@/lib/owner";
 import { authConfigured } from "@/lib/supabase/config";
@@ -40,18 +42,19 @@ async function AccountSidebar() {
 // the Auth server answers. A failed check inside the stream becomes a client-side redirect to /login.
 export default function AppLayout({ children }: LayoutProps<"/app">) {
   return (
-    <div className="min-h-screen bg-canvas md:p-4">
+    <div className="min-h-screen bg-canvas md:p-2">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-30 focus:rounded-lg focus:bg-panel focus:px-3 focus:py-2">Skip to content</a>
-      <div className="mx-auto flex min-h-screen max-w-[1440px] overflow-clip bg-panel md:min-h-[calc(100vh-32px)] md:rounded-2xl md:border md:border-line md:shadow-sm">
+      <div className="flex min-h-screen md:min-h-[calc(100vh-16px)]">
         <Suspense fallback={<Sidebar account={null} />}><AccountSidebar /></Suspense>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center gap-3 border-b border-line px-4 py-3 md:px-6">
-            <form action="/app/documents" className="relative w-full max-w-sm" role="search">
+          <header className="flex items-center gap-3 px-4 pt-3 md:px-6">
+            <Form action="/app/documents" className="relative w-full max-w-sm" role="search">
               <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-              <input name="q" placeholder="Search supplier, invoice #, file…" aria-label="Search documents" className="input rounded-xl bg-side pl-9" />
-            </form>
+              <input name="q" placeholder="Search supplier, invoice #, file…" aria-label="Search documents" className="input rounded-full border-transparent pl-9" />
+            </Form>
+            <ThemeToggle className="ml-auto" />
           </header>
-          <main id="main" className="flex-1 px-4 pt-6 pb-24 md:px-8 md:pb-8"><Suspense fallback={<Loading />}><Verified>{children}</Verified></Suspense></main>
+          <main id="main" className="flex-1 px-4 pt-6 pb-24 md:px-6 md:pb-6"><Suspense fallback={<Loading />}><Verified>{children}</Verified></Suspense></main>
         </div>
       </div>
     </div>

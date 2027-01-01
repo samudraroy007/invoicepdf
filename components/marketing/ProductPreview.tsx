@@ -28,7 +28,7 @@ export function ProductPreview() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Northwind Office Supply LLC</span>
           <StatusBadge status="needs_review" />
-          <span className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-violet px-2.5 py-1 text-xs font-medium text-white"><Download className="size-3.5" aria-hidden /> Excel</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-ink px-2.5 py-1 text-xs font-medium text-panel"><Download className="size-3.5" aria-hidden /> Excel</span>
         </div>
         <div className="flex items-start gap-2 rounded-lg bg-orange-soft px-3 py-2 text-xs text-orange">
           <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden /> Customer name: marked as uncertain, check it against the PDF

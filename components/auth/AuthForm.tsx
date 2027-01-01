@@ -1,6 +1,7 @@
 "use client";
 import { useActionState, useState, useTransition, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { following } from "@/components/leave";
 import type { AuthState } from "@/lib/auth";
 
 export type AuthField = { name: string; label: string; type: "text" | "email" | "password"; autoComplete: string; minLength?: number; hint?: string; aside?: ReactNode };
@@ -21,7 +22,7 @@ function check(f: AuthField, v: string): string | null {
 export function AuthForm({ fields, submitLabel, action, hidden }: {
   fields: AuthField[]; submitLabel: string; action: (s: AuthState, f: FormData) => Promise<AuthState>; hidden?: Record<string, string>;
 }) {
-  const [state, run, running] = useActionState(action, null);
+  const [state, run, running] = useActionState(following(action), null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [reveal, setReveal] = useState(false);
   const [starting, start] = useTransition();
@@ -64,7 +65,7 @@ export function AuthForm({ fields, submitLabel, action, hidden }: {
               />
               {f.type === "password" && (
                 <button type="button" onClick={() => setReveal((r) => !r)} aria-label={reveal ? "Hide password" : "Show password"} aria-pressed={reveal}
-                  className="absolute top-1/2 right-1 grid size-8 -translate-y-1/2 place-items-center rounded-md text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-violet">
+                  className="absolute top-1/2 right-1 grid size-8 -translate-y-1/2 place-items-center rounded-md text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent">
                   {reveal ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
                 </button>
               )}

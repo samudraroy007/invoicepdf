@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Menu } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { BrandMark, Logo } from "../ui";
+import { ThemeToggle } from "../ThemeToggle";
 import { MobileMenu } from "./MobileMenu";
 
 const LINKS = [
@@ -13,14 +14,15 @@ const LINKS = [
 
 export function SiteNav() {
   return (
-    <header className="sticky top-0 z-20 border-b border-line bg-panel/90 backdrop-blur">
+    <header className="sticky top-0 z-20 border-b border-line bg-canvas/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-4 sm:px-6">
         <Logo />
         <nav className="hidden items-center gap-6 text-sm text-muted md:flex" aria-label="Primary">
           {LINKS.map((l) => <Link key={l.href} href={l.href} className="hover:text-ink">{l.label}</Link>)}
         </nav>
-        <div className="ml-auto hidden items-center gap-2 md:flex">
-          <Link href="/login" className="rounded-lg px-3 py-1.5 text-sm font-medium text-ink hover:bg-side">Log in</Link>
+        <ThemeToggle className="ml-auto" />
+        <div className="-ml-6 hidden items-center gap-2 md:flex">
+          <Link href="/login" className="rounded-full px-3 py-1.5 text-sm font-medium text-ink hover:bg-panel">Log in</Link>
           <Link href="/signup" className="btn-primary">Get started</Link>
         </div>
         {/* details/summary: works without JavaScript */}
@@ -49,7 +51,7 @@ export function SiteFooter() {
     { title: "Company", links: [["Contact", "/contact"], ["Privacy policy", "/privacy"], ["Terms of service", "/terms"], ["Refund and cancellation", "/refund"], ["Data processing addendum", "/dpa"], ["Accessibility", "/accessibility"]] },
   ];
   return (
-    <footer className="border-t border-line bg-side">
+    <footer className="border-t border-line">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-[1.5fr_repeat(3,1fr)]">
         <div className="space-y-3">
           <div className="flex items-center gap-2.5 font-semibold"><BrandMark /> {BRAND.name}</div>

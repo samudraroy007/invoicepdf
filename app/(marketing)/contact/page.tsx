@@ -11,7 +11,7 @@ export default function ContactPage() {
       <p className="mt-4 text-muted">Questions about {name}, your plan, a payment or a refund? Email us.</p>
       <dl className="card mt-8 grid gap-4 p-6 text-sm sm:grid-cols-[160px_1fr]">
         <dt className="font-medium">Email</dt>
-        <dd><a href={`mailto:${email}`} className="text-violet underline">{email}</a></dd>
+        <dd><a href={`mailto:${email}`} className="text-accent underline">{email}</a></dd>
         <dt className="font-medium">Business name</dt>
         <dd className="text-muted">{legal.entity}</dd>
         <dt className="font-medium">Address</dt>

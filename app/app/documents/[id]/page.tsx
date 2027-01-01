@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft, ExternalLink, Info, LoaderCircle } from "lucide-react";
+import { ChevronLeft, ExternalLink, Info } from "lucide-react";
 import { AutoRefresh, StatusBadge } from "@/components/bits";
+import { FileJourney, ReadingScene, stageOf } from "@/components/FileJourney";
 import { InvoiceEditor } from "@/components/InvoiceEditor";
 import { DocumentActions } from "@/components/DocumentActions";
 import { SupplierAccount } from "@/components/SupplierAccount";
@@ -52,7 +53,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
 
       {hold && <QualityHold id={doc.id} fileName={doc.fileName} title={hold.title} reasons={hold.reasons} />}
       {(accepted || notes.length > 0) && !hold && (
-        <div className="flex gap-2 rounded-xl bg-side p-3 text-sm text-muted">
+        <div className="flex gap-2 rounded-xl bg-panel p-3 text-sm text-muted">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <div>
             {accepted && <p className="text-orange">You continued despite quality warnings on this file. Check every value against the original PDF.</p>}
@@ -66,7 +67,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
         <div className="card order-last overflow-hidden xl:sticky xl:top-5 xl:order-none xl:self-start">
           <div className="flex items-center border-b border-line px-3 py-2 text-sm">
             <span className="font-medium">Original PDF</span>
-            <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noopener" className="ml-auto inline-flex items-center gap-1 text-violet hover:underline">Open in new tab <ExternalLink className="size-3.5" aria-hidden /></a>
+            <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noopener" className="ml-auto inline-flex items-center gap-1 text-accent hover:underline">Open in new tab <ExternalLink className="size-3.5" aria-hidden /></a>
           </div>
           <iframe id="pdf-preview" src={`/api/documents/${doc.id}/file`} title={`PDF preview of ${doc.fileName}`} className="h-[60vh] w-full bg-side xl:h-[75vh]" />
         </div>
@@ -80,8 +81,8 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
             <div className="card flex flex-col items-center justify-center gap-2 p-10 text-center text-sm text-muted" role="status">
               {busy ? (
                 <>
-                  <LoaderCircle className="size-6 animate-spin text-violet" aria-hidden />
-                  <span className="font-medium text-ink">Extracting data…</span>
+                  <ReadingScene />
+                  <div className="my-4 w-full max-w-md"><FileJourney name={doc.fileName} stage={stageOf(doc.status)} /></div>
                   <span>This page updates automatically. Editing is available once extraction finishes.</span>
                 </>
               ) : (

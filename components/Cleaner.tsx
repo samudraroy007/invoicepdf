@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, CloudUpload, Download, FileSpreadsheet, Info, LoaderCircle, RotateCcw, Sheet as SheetIcon, Undo2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, CloudUpload, Download, FileSpreadsheet, Info, RotateCcw, Sheet as SheetIcon, Undo2 } from "lucide-react";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState, PageHeader, StatCard } from "./ui";
+import { ReadingScene } from "./FileJourney";
 import type { Category, Finding, Severity } from "@/lib/cleaner/analyze";
 import { applyActions, freezeOriginal, sheetTable, type Action, type Row, type Workbook } from "@/lib/cleaner/model";
 import { categoryLabel, resolution, severityLabel, type Resolution } from "@/lib/cleaner/report";
@@ -18,7 +19,7 @@ type Target = { sheet: string; row?: number; col?: number };
 const PAGE = 50;
 const CATEGORIES: Category[] = ["duplicates", "missing", "format", "invalid", "structure"];
 const SEVERITIES: Severity[] = ["error", "warning", "info"];
-const SEV_STYLE: Record<Severity, string> = { error: "bg-red-soft text-red", warning: "bg-orange-soft text-orange", info: "bg-violet-soft text-violet" };
+const SEV_STYLE: Record<Severity, string> = { error: "bg-red-soft text-red", warning: "bg-orange-soft text-orange", info: "bg-blue-soft text-blue" };
 const RES_STYLE: Record<Resolution, string> = { Open: "bg-side text-muted ring-1 ring-line", Fixed: "bg-green-soft text-green", Dismissed: "bg-side text-muted line-through" };
 const letter = (i: number): string => (i >= 26 ? letter(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 const n = (x: number) => x.toLocaleString("en-US");
@@ -48,7 +49,7 @@ export function Cleaner({ limits }: { limits: Limits }) {
   const reset = () => { setData(null); setActions([]); setDismissed(new Set()); setConfirmReset(false); };
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-6">
+    <div className="space-y-6">
       <PageHeader
         title="Spreadsheet Cleaner"
         description="Upload a CSV or Excel file, review the data-quality issues found, apply the fixes you choose and download a cleaned copy. Separate from invoice processing; your original file is never changed."
@@ -106,12 +107,10 @@ function Upload({ limits, onLoaded }: { limits: Limits; onLoaded: (d: Loaded) =>
         onDragOver={(e) => (e.preventDefault(), setOver(true))}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => (e.preventDefault(), setOver(false), pick(e.dataTransfer.files))}
-        className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-12 text-center transition focus-within:ring-2 focus-within:ring-violet/30 ${busy ? "cursor-wait" : "cursor-pointer"} ${over ? "border-violet bg-violet-soft" : "border-line bg-side hover:border-violet/50"}`}
+        className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-12 text-center transition focus-within:ring-2 focus-within:ring-accent/30 ${busy ? "cursor-wait" : "cursor-pointer"} ${over ? "border-accent bg-accent-soft" : "border-line bg-panel hover:border-accent/50"}`}
       >
         <input ref={input} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" disabled={!!busy} onChange={(e) => pick(e.target.files)} />
-        <span className="grid size-12 place-items-center rounded-full bg-panel text-violet shadow-sm">
-          {busy ? <LoaderCircle className="size-5 animate-spin" aria-hidden /> : <FileSpreadsheet className="size-5" aria-hidden />}
-        </span>
+        {busy ? <ReadingScene /> : <span className="grid size-12 place-items-center rounded-full bg-accent-soft text-accent"><FileSpreadsheet className="size-5" aria-hidden /></span>}
         {busy ? (
           <span role="status">
             <span className="block text-sm font-medium">Reading and checking {busy.name}…</span>
@@ -127,7 +126,7 @@ function Upload({ limits, onLoaded }: { limits: Limits; onLoaded: (d: Loaded) =>
       {error && <p role="alert" className="flex items-start gap-2 rounded-lg bg-red-soft px-3 py-2 text-sm text-red"><AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />{error}</p>}
       <div className="grid gap-3 sm:grid-cols-3">
         {tips.map((t) => (
-          <div key={t.title} className="rounded-xl border border-line p-3">
+          <div key={t.title} className="card p-3">
             <div className="text-sm font-medium">{t.title}</div>
             <p className="text-xs leading-relaxed text-muted">{t.text}</p>
           </div>
@@ -168,7 +167,7 @@ function Workspace({ data, actions, setActions, dismissed, setDismissed }: {
     <>
       <section className="card p-4" aria-label="File">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <FileSpreadsheet className="size-5 shrink-0 text-violet" aria-hidden />
+          <FileSpreadsheet className="size-5 shrink-0 text-accent" aria-hidden />
           <h2 className="min-w-0 truncate font-semibold">{original.fileName}</h2>
           <span className="text-sm text-muted">{original.format.toUpperCase()} · {fileSize(original.size)} · {original.sheets.length} sheet{original.sheets.length === 1 ? "" : "s"}</span>
           <span className="text-sm sm:ml-auto">
@@ -203,7 +202,7 @@ function Workspace({ data, actions, setActions, dismissed, setDismissed }: {
             const open = findings.filter((f) => f.sheet === s.name && status(f) === "Open").length;
             return (
               <button key={s.name} type="button" aria-current={s.name === sheet ? "true" : undefined} onClick={() => (setSheet(s.name), setTarget(null))}
-                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm ${s.name === sheet ? "bg-violet-soft font-medium text-violet ring-1 ring-violet/30" : "text-muted ring-1 ring-line hover:bg-side hover:text-ink"}`}>
+                className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm ${s.name === sheet ? "bg-accent-soft font-medium text-accent ring-1 ring-accent/30" : "text-muted ring-1 ring-line hover:bg-side hover:text-ink"}`}>
                 <SheetIcon className="size-4" aria-hidden /> {s.name}
                 <span className="text-xs tabular-nums opacity-80">{n(s.rows.length)} row{s.rows.length === 1 ? "" : "s"}{open ? ` · ${open} open` : ""}</span>
               </button>
@@ -314,7 +313,7 @@ function FindingCard({ f, status, action, colName, onApply, onUndo, onDismiss, o
         <p className="mt-0.5 text-xs text-muted">{n(f.cells.length)} {unit}{f.cells.length === 1 ? "" : "s"} affected</p>
         <p className="mt-1.5 text-sm leading-relaxed text-pretty">{f.explanation}</p>
       </div>
-      {open && <p className="flex items-start gap-1.5 rounded-lg bg-side px-2.5 py-2 text-xs leading-relaxed text-muted"><Info className="mt-0.5 size-3.5 shrink-0 text-violet" aria-hidden />{hint}</p>}
+      {open && <p className="flex items-start gap-1.5 rounded-lg bg-side px-2.5 py-2 text-xs leading-relaxed text-muted"><Info className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden />{hint}</p>}
       {status === "Fixed" && action && <p className="flex items-start gap-1.5 rounded-lg bg-green-soft px-2.5 py-2 text-xs text-green"><CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />Applied: {action.label}</p>}
 
       <ul className="divide-y divide-line rounded-lg border border-line text-sm">
@@ -324,10 +323,10 @@ function FindingCard({ f, status, action, colName, onApply, onUndo, onDismiss, o
           return (
             <li key={`${k}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-2">
               {f.choose === "rows" && c.row !== undefined && (
-                <input type="checkbox" className="size-4 accent-violet" disabled={!open} checked={rowsPicked.has(c.row)} onChange={() => togglesRow(c.row!)} aria-label={`Remove row ${c.row}`} />
+                <input type="checkbox" className="size-4 accent-accent" disabled={!open} checked={rowsPicked.has(c.row)} onChange={() => togglesRow(c.row!)} aria-label={`Remove row ${c.row}`} />
               )}
               {c.row !== undefined || c.col !== undefined ? (
-                <button type="button" className="shrink-0 text-xs font-medium text-violet hover:underline" onClick={() => onGoTo({ sheet: f.sheet, row: c.row, col: c.col })}>{where}</button>
+                <button type="button" className="shrink-0 text-xs font-medium text-accent hover:underline" onClick={() => onGoTo({ sheet: f.sheet, row: c.row, col: c.col })}>{where}</button>
               ) : <span className="shrink-0 text-xs text-muted">{where}</span>}
               {c.group !== undefined && <span className="text-xs text-muted">Group {c.group}</span>}
               <span className="min-w-0 flex-1 basis-40">
@@ -344,7 +343,7 @@ function FindingCard({ f, status, action, colName, onApply, onUndo, onDismiss, o
         })}
       </ul>
       {f.cells.length > limit && (
-        <button type="button" className="text-xs font-medium text-violet hover:underline" onClick={() => setLimit((l) => l + MORE)}>
+        <button type="button" className="text-xs font-medium text-accent hover:underline" onClick={() => setLimit((l) => l + MORE)}>
           Show {n(Math.min(MORE, f.cells.length - limit))} more of {n(f.cells.length - limit)} remaining
         </button>
       )}
@@ -399,7 +398,7 @@ function Preview({ original, cleaned, sheet, target }: { original: Workbook; cle
         <div className="ml-auto flex rounded-lg p-0.5 ring-1 ring-line" role="group" aria-label="Which data to show">
           {(["cleaned", "original"] as const).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => (setView(v), setStart(0))}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium ${view === v ? "bg-violet-soft text-violet" : "text-muted hover:text-ink"}`}>
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${view === v ? "bg-accent-soft text-accent" : "text-muted hover:text-ink"}`}>
               {v === "cleaned" ? "Cleaned" : "Original"}
             </button>
           ))}
@@ -415,7 +414,7 @@ function Preview({ original, cleaned, sheet, target }: { original: Workbook; cle
               <tr>
                 <th className="sticky left-0 bg-side px-2 py-2 text-right font-medium text-muted" scope="col">Row</th>
                 {s.columns.map((c) => (
-                  <th key={c.idx} scope="col" className={`max-w-56 truncate px-3 py-2 font-medium whitespace-nowrap ${renamed(c.idx, c.name) ? "text-green" : ""} ${target?.col === c.idx ? "bg-violet-soft" : ""}`} title={c.name}>
+                  <th key={c.idx} scope="col" className={`max-w-56 truncate px-3 py-2 font-medium whitespace-nowrap ${renamed(c.idx, c.name) ? "text-green" : ""} ${target?.col === c.idx ? "bg-blue-soft" : ""}`} title={c.name}>
                     <span className="mr-1 text-muted">{letter(c.idx)}</span>{c.name.trim() || <span className="text-muted italic">(no name)</span>}
                   </th>
                 ))}
@@ -423,13 +422,13 @@ function Preview({ original, cleaned, sheet, target }: { original: Workbook; cle
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.n} className={`border-t border-line ${target?.row === r.n ? "bg-violet-soft/60" : ""}`}>
+                <tr key={r.n} className={`border-t border-line ${target?.row === r.n ? "bg-blue-soft/60" : ""}`}>
                   <th scope="row" className="sticky left-0 bg-panel px-2 py-1.5 text-right font-normal text-muted tabular-nums">{r.n}</th>
                   {s.columns.map((c) => {
                     const hit = target?.row === r.n && target.col === c.idx;
                     return (
                       <td key={c.idx} title={r.cells[c.idx]}
-                        className={`max-w-56 truncate px-3 py-1.5 whitespace-nowrap ${changed(r, c.idx) ? "bg-green-soft text-green" : ""} ${hit ? "outline-2 -outline-offset-2 outline-violet" : ""}`}>
+                        className={`max-w-56 truncate px-3 py-1.5 whitespace-nowrap ${changed(r, c.idx) ? "bg-green-soft text-green" : ""} ${hit ? "outline-2 -outline-offset-2 outline-blue" : ""}`}>
                         {r.cells[c.idx]}
                       </td>
                     );
@@ -493,7 +492,7 @@ function Downloads({ original, cleaned, sheet, findings, actions, dismissed }: {
       </div>
       <div className="space-y-2 p-4">
         <button type="button" className="btn-primary w-full justify-center" disabled={busy} onClick={xlsx}>
-          {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} Cleaned Excel (.xlsx){multi ? `, all ${original.sheets.length} sheets` : ""}
+          <Download className={`size-4 ${busy ? "fx-drop" : ""}`} aria-hidden /> Cleaned Excel (.xlsx){multi ? `, all ${original.sheets.length} sheets` : ""}
         </button>
         <button type="button" className="btn w-full justify-center" onClick={csv}><Download className="size-4" aria-hidden /> Cleaned CSV{multi ? ` (sheet “${sheet}”)` : ""}</button>
         <button type="button" className="btn w-full justify-center" onClick={report}><Download className="size-4" aria-hidden /> Issue report (.csv)</button>

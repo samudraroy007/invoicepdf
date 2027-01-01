@@ -1,4 +1,4 @@
-// Upload → hold/continue → correct → review → export, through the real route handlers (synthetic files only).
+// Upload → correct → review → export, through the real route handlers (synthetic files only).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { beforeEach, test } from "node:test";
@@ -25,7 +25,7 @@ async function upload(...files: [string, Buffer][]) {
   const fd = new FormData();
   for (const [name, buf] of files) fd.append("files", new File([new Uint8Array(buf)], name, { type: "application/pdf" }));
   const res = await docs.POST(new Request(`${URL_}/api/documents`, { method: "POST", body: fd }));
-  return (await res.json()).results as { fileName: string; id?: string; error?: string; hold?: { title: string; reasons: string[] }; notes?: string[] }[];
+  return (await res.json()).results as { fileName: string; id?: string; error?: string; notes?: string[] }[];
 }
 
 beforeEach(() => {
@@ -33,35 +33,35 @@ beforeEach(() => {
   mutateStore((db) => Object.assign(db, { documents: [], exports: [] }));
 });
 
-test("13. a mixed batch: each file is judged on its own and a held file doesn't hold up the others", async () => {
+test("13. a mixed batch: each file is judged on its own, and a poor scan is read at once and flagged", async () => {
   const lowRes = buildPdf([DIGITAL_INVOICE, { scan: { dpi: 90 } }]); // partly scanned at low resolution
   const blank = buildPdf([{ scan: { dpi: 150, blank: true } }]);
   const results = await upload(["good.pdf", SAMPLE], ["low-res.pdf", lowRes], ["blank.pdf", blank], ["broken.pdf", Buffer.from("%PDF-1.4 junk")]);
 
-  assert.ok(results[0].id && !results[0].hold);
-  assert.ok(results[1].id && results[1].hold, "low-res file is stored but held");
-  assert.ok(results[1].hold!.reasons.some((r) => /about 90 DPI/.test(r)));
+  assert.ok(results[0].id);
+  assert.ok(results[1].id);
   assert.equal(results[2].error, "PDF pages are blank or have no readable content");
   assert.equal(results[3].error, "PDF is corrupt or unreadable");
 
   await runAfter();
   assert.equal(get(results[0].id!).status, "needs_review");
-  const held = get(results[1].id!);
-  assert.equal(held.status, "on_hold");
-  assert.equal(held.invoice, null, "held files are not extracted");
+  const poor = get(results[1].id!);
+  assert.equal(poor.status, "needs_review");
+  assert.ok(poor.invoice);
+  assert.ok(poor.issues.some((i) => i.kind === "quality" && /about 90 DPI/.test(i.message)));
+});
 
-  // Even a direct pipeline call leaves a held file alone; bulk reprocess can't skip the decision either.
-  await processDocument(held.userId, held.id);
-  assert.equal(get(held.id).status, "on_hold");
-  assert.equal((await patch(held.id, { action: "reprocess" })).status, 409);
-
-  // "Continue anyway" records the decision, extracts, and keeps the warning visible for review.
-  assert.equal((await patch(held.id, { action: "continue" })).status, 200);
-  await runAfter();
-  const done = get(held.id);
-  assert.ok(done.quality?.acknowledgedAt);
-  assert.equal(done.status, "needs_review");
-  assert.ok(done.issues.some((i) => i.kind === "quality" && /Low resolution/.test(i.message)));
+test("13b. a file still on hold from before is read by Reprocess and by Continue", async () => {
+  for (const action of ["reprocess", "continue"]) {
+    const d = await extracted();
+    mutateStore((db) => Object.assign(db.documents.find((x) => x.id === d.id)!, { status: "on_hold", invoice: null, issues: [], review: undefined }));
+    await processDocument(d.userId, d.id);
+    assert.equal(get(d.id).status, "on_hold", "only the user starts it");
+    assert.equal((await patch(d.id, { action })).status, 200);
+    await runAfter();
+    assert.equal(get(d.id).status, "needs_review");
+    assert.ok(get(d.id).quality?.acknowledgedAt);
+  }
 });
 
 async function extracted(): Promise<Doc> {

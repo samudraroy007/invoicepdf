@@ -64,15 +64,19 @@ function rows(op: string, doc: Doc): DocRows {
   }
 }
 
-/** All rows of a query, by keyset on id (stable while rows are inserted or deleted, unlike offsets). */
+/** For select(): each page then says how many rows are left, so all() needs no extra request to find the end. */
+const COUNT = { count: "exact" } as const;
+
+/** All rows of a query, by keyset on id (stable while rows are inserted or deleted, unlike offsets). Select with COUNT. */
 async function all<T extends Row>(op: string, query: () => Q): Promise<T[]> {
   const out: T[] = [];
   for (let after: string | null = null; ; ) {
     let q = query();
     if (after) q = q.gt("id", after);
-    const page: T[] = (await run<T[]>(op, q.order("id").limit(PAGE))) ?? [];
-    if (!page.length) return out;
+    let left = Infinity; // rows from `after` on, this page included
+    const page: T[] = (await run<T[]>(op, q.order("id").limit(PAGE).then((r: Res<T[]> & { count?: number | null }) => { left = r.count ?? Infinity; return r; }))) ?? [];
     out.push(...page);
+    if (!page.length || page.length >= left) return out;
     after = page[page.length - 1].id;
   }
 }
@@ -110,7 +114,7 @@ function assemble(op: string, docs: DocumentRow[], invoices: InvoiceRow[], items
 
 export function createSupabaseRepo(client: () => SupabaseClient): Repo {
   const db = () => client();
-  const documents = (u: string) => db().from("documents").select("*").eq("user_id", u).eq("kind", "invoice");
+  const documents = (u: string) => db().from("documents").select("*", COUNT).eq("user_id", u).eq("kind", "invoice");
 
   /** The documents', invoices' and line items' queries (and their pages) are separate statements. Every save bumps the
    * document's version in the same transaction, so unchanged versions afterwards mean no save landed in between;
@@ -126,9 +130,11 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const docs = await allIn<DocumentRow>(op, () => documents(u), "id", ids);
       if (!docs.length) return [];
       const found = ids && docs.map((d) => d.id);
-      const invoices = await allIn<InvoiceRow & Row>(op, () => db().from("invoices").select("*").eq("user_id", u), "document_id", found);
-      const items = await allIn<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*").eq("user_id", u), "invoice_id", ids && invoices.map((i) => i.id!));
-      const now = await allIn<Row & { version: number }>(op, () => db().from("documents").select("id,version").eq("user_id", u).eq("kind", "invoice"), "id", found);
+      const invoicesRead = allIn<InvoiceRow & Row>(op, () => db().from("invoices").select("*", COUNT).eq("user_id", u), "document_id", found);
+      const itemsOf = (list?: string[]) => allIn<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*", COUNT).eq("user_id", u), "invoice_id", list);
+      // Both between the two version reads; only the restricted read has to wait for the invoices' ids.
+      const [invoices, items] = await Promise.all([invoicesRead, ids ? invoicesRead.then((list) => itemsOf(list.map((i) => i.id!))) : itemsOf()]);
+      const now = await allIn<Row & { version: number }>(op, () => db().from("documents").select("id,version", COUNT).eq("user_id", u).eq("kind", "invoice"), "id", found);
       if (unchanged(docs, now)) return assemble(op, docs, invoices, items);
       if (attempt >= READ_ATTEMPTS) throw new RepoError("conflict", op); // never a torn snapshot, even to avoid this
       await pause(READ_PAUSE_MS * attempt);
@@ -140,13 +146,13 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
    * enqueue never happened, or work from before the queue) become retryable failures. A document with a queued or
    * running job is the queue's to finish or fail, however old (the trigger sets updated_at and bumps version).
    */
-  async function recoverStale(op: string, u: string) {
+  async function recoverStale(op: string, u: string): Promise<boolean> {
     // shortcut: cutoff uses this server's clock, not the database's; fine while clocks agree to well under 15 minutes.
     const cutoff = new Date(Date.now() - STALE_MS).toISOString();
-    const stale = await all<Row>(op, () => db().from("documents").select("id")
+    const stale = await all<Row>(op, () => db().from("documents").select("id", COUNT)
       .eq("user_id", u).eq("kind", "invoice").in("status", ["processing", "queued"]).lt("updated_at", cutoff));
-    if (!stale.length) return;
-    const live = new Set((await all<Row & { document_id: string }>(op, () => db().from("extraction_jobs").select("id,document_id")
+    if (!stale.length) return false;
+    const live = new Set((await all<Row & { document_id: string }>(op, () => db().from("extraction_jobs").select("id,document_id", COUNT)
       .eq("user_id", u).in("status", ["queued", "running"]))).map((j) => j.document_id));
     // A job can't appear for these meanwhile: reprocess refuses queued/processing documents, and the conditions below
     // skip any document a claim or retry touched since (both bump updated_at).
@@ -155,6 +161,13 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       await run(op, db().from("documents").update({ status: "failed", error: STALE_ERROR })
         .eq("user_id", u).eq("kind", "invoice").in("id", orphans.slice(i, i + DELETE_CHUNK))
         .in("status", ["processing", "queued"]).lt("updated_at", cutoff));
+    return orphans.length > 0;
+  }
+
+  /** `read` with orphans recovered. Both start together to save a round trip; orphans are rare, and then it reads again. */
+  async function readRecovered<T>(op: string, u: string, read: () => Promise<T>): Promise<T> {
+    const [changed, result] = await Promise.all([recoverStale(op, u), read()]);
+    return changed ? read() : result;
   }
 
   /**
@@ -218,7 +231,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
   }
 
   async function listExportRows(op: string, u: string) {
-    const list = await all<ExportRow>(op, () => db().from("exports").select("*").eq("user_id", u));
+    const list = await all<ExportRow>(op, () => db().from("exports").select("*", COUNT).eq("user_id", u));
     const t = (r: ExportRow) => new Date(r.created_at).getTime();
     return list.sort((a, b) => t(b) - t(a) || b.id.localeCompare(a.id)); // newest first; ties by id, deterministic
   }
@@ -227,19 +240,17 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
     async listDocuments(userId) {
       const op = "list_documents";
       const u = uuid(op, userId);
-      await recoverStale(op, u);
-      return (await loadAll(op, u)).map((l) => l.doc);
+      return (await readRecovered(op, u, () => loadAll(op, u))).map((l) => l.doc);
     },
 
     async searchDocuments(userId, s) {
       const op = "search_documents";
       const u = uuid(op, userId);
-      await recoverStale(op, u);
-      const r = await run<{ total: number; page: number; ids: string[]; statuses: Record<string, number> }>(op, db().rpc("search_documents", {
+      const r = await readRecovered(op, u, () => run<{ total: number; page: number; ids: string[]; statuses: Record<string, number> }>(op, db().rpc("search_documents", {
         p_user_id: u, p_statuses: s.statuses ?? null, p_duplicates: s.duplicates ?? false, p_client: s.client || null,
-        p_q: (s.q && stripNul(wellFormed(s.q)).toLowerCase()) || null, p_sort: s.sort ?? "uploaded",
+        p_q: (s.q && stripNul(wellFormed(s.q)).toLowerCase()) || null, p_sort: (s.sort ?? "uploaded") + (s.dir === "asc" ? "_asc" : ""),
         p_page: Math.min(1_000_000, Math.max(1, Math.trunc(s.page ?? 1) || 1)), p_size: s.size,
-      }));
+      })));
       const loaded = r.ids.length ? await loadAll(op, u, r.ids) : [];
       const byId = new Map(loaded.map((l) => [l.doc.id, l.doc]));
       return { docs: r.ids.flatMap((id) => byId.get(id) ?? []), total: r.total, page: r.page, statuses: r.statuses }; // one deleted in between is left out
@@ -266,17 +277,16 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       } catch {
         return undefined; // as the JSON store: an unknown id is simply not found
       }
-      await recoverStale(op, u);
-      for (let attempt = 1; ; attempt++) {
+      return readRecovered(op, u, async () => { for (let attempt = 1; ; attempt++) {
         const [d] = (await run<DocumentRow[]>(op, documents(u).eq("id", docId).limit(1))) ?? [];
         if (!d) return undefined;
         const [inv] = (await run<(InvoiceRow & Row)[]>(op, db().from("invoices").select("*").eq("user_id", u).eq("document_id", docId).limit(1))) ?? [];
-        const items = inv ? await all<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*").eq("user_id", u).eq("invoice_id", inv.id)) : [];
+        const items = inv ? await all<LineItemRow & Row>(op, () => db().from("invoice_line_items").select("*", COUNT).eq("user_id", u).eq("invoice_id", inv.id)) : [];
         const now = (await run<(Row & { version: number })[]>(op, documents(u).eq("id", docId).limit(1))) ?? [];
         if (unchanged([d], now)) return assemble(op, [d], inv ? [inv] : [], items)[0].doc;
         if (attempt >= READ_ATTEMPTS) throw new RepoError("conflict", op);
         await pause(READ_PAUSE_MS * attempt);
-      }
+      } });
     },
 
     async listDocumentMeta(userId) {
@@ -284,7 +294,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const u = uuid(op, userId);
       // One table, owner filter explicit (service_role bypasses RLS). Fields are fixed at upload, so no version check.
       const list = await all<Row & { file_name: string; size_bytes: number | string; created_at: string }>(op, () =>
-        db().from("documents").select("id,file_name,size_bytes,created_at").eq("user_id", u).eq("kind", "invoice"));
+        db().from("documents").select("id,file_name,size_bytes,created_at", COUNT).eq("user_id", u).eq("kind", "invoice"));
       try {
         return list
           .map((r) => ({ id: r.id, fileName: r.file_name, size: Number(r.size_bytes), createdAt: new Date(r.created_at).toISOString() }))
@@ -336,7 +346,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const op = "list_invoice_suppliers";
       const u = uuid(op, userId);
       const list = await all<Row & { document_id: string; supplier_name: string | null }>(op, () =>
-        db().from("invoices").select("id,document_id,supplier_name").eq("user_id", u));
+        db().from("invoices").select("id,document_id,supplier_name", COUNT).eq("user_id", u));
       return list.map((r) => ({ id: r.document_id, supplierName: r.supplier_name }));
     },
 
@@ -344,7 +354,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
       const op = "list_flagging";
       const u = uuid(op, userId);
       if (!validIds([id]).length) return [];
-      return (await all<Row>(op, () => db().from("documents").select("id").eq("user_id", u).eq("kind", "invoice")
+      return (await all<Row>(op, () => db().from("documents").select("id", COUNT).eq("user_id", u).eq("kind", "invoice")
         .contains("issues", JSON.stringify([{ relatedId: id }])))).map((r) => r.id);
     },
 
@@ -424,7 +434,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
 
     async listClients(userId) {
       const op = "list_clients";
-      const list = await all<Client>(op, () => db().from("clients").select("id,name").eq("user_id", uuid(op, userId)));
+      const list = await all<Client>(op, () => db().from("clients").select("id,name", COUNT).eq("user_id", uuid(op, userId)));
       return list.sort((a, b) => a.name.localeCompare(b.name));
     },
 
@@ -442,7 +452,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
 
     async listTemplates(userId) {
       const op = "list_templates";
-      const list = await all<ExportTemplate>(op, () => db().from("export_templates").select("id,name,columns").eq("user_id", uuid(op, userId)));
+      const list = await all<ExportTemplate>(op, () => db().from("export_templates").select("id,name,columns", COUNT).eq("user_id", uuid(op, userId)));
       return list.sort((a, b) => a.name.localeCompare(b.name));
     },
 
@@ -483,7 +493,7 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
     async listStatements(userId) {
       const op = "list_statements";
       const u = uuid(op, userId);
-      const list = await all<DocumentRow>(op, () => db().from("documents").select("*").eq("user_id", u).eq("kind", "bank_statement"));
+      const list = await all<DocumentRow>(op, () => db().from("documents").select("*", COUNT).eq("user_id", u).eq("kind", "bank_statement"));
       return list.map((d) => rowsToDoc(d, null)).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     },
 

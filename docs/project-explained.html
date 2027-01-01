@@ -91,7 +91,7 @@ details .scroll{margin-top:8px}
 <div class="down">
  <div class="box"><b>① You drop a file</b>Limits: 20 MB, 50 pages, 50 files at once. A photo (JPG/PNG) is turned into a PDF first.</div><div class="to"></div>
  <div class="box"><b>② The file flies straight to storage</b>Your browser gets a one-time "upload ticket" and sends the file directly into the private cupboard (Supabase Storage). The website itself never carries the heavy box.</div><div class="to"></div>
- <div class="box amber"><b>③ The doorman looks at it</b>Is it really a PDF? Locked with a password? Blurry, faint, sideways, handwritten? A bad one waits <span class="tag amber">On hold</span> until you press "Continue anyway".</div><div class="to"></div>
+ <div class="box amber"><b>③ The doorman looks at it</b>Is it really a PDF? Locked with a password? Blurry, faint, sideways, handwritten? A bad one is still read, and its problems are listed under <span class="tag amber">Needs review</span>.</div><div class="to"></div>
  <div class="box blue"><b>④ It joins the waiting line</b><span class="tag blue">Queued</span> A note is written in the database: "read this one". The note can't get lost if a computer crashes.</div><div class="to"></div>
  <div class="box blue"><b>⑤ A worker picks it up</b><span class="tag blue">Processing</span> Only 2 bills are read at a time, shared fairly between customers. A clock checks every 5 minutes for forgotten ones.</div><div class="to"></div>
  <div class="box amber"><b>⑥ You check it</b><span class="tag amber">Needs review</span> Fix anything wrong. Your changes are remembered.</div><div class="to"></div>

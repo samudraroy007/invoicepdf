@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 export function MobileMenu({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   return (
     <details
-      className="group relative ml-auto md:hidden"
+      className="group relative -ml-6 md:hidden"
       onClick={(e) => { if ((e.target as HTMLElement).closest("a")) e.currentTarget.open = false; }}
       onKeyDown={(e) => { if (e.key === "Escape") e.currentTarget.open = false; }}
     >

@@ -1,11 +1,11 @@
 "use client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { Clock, FolderInput, RotateCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Clock, FolderInput, RotateCw, Trash2 } from "lucide-react";
 import { fileSize, money, shortDate } from "@/lib/format";
 import type { Client, Doc, ExportFormat, ExportTemplate } from "@/lib/schema";
-import { StatusBadge } from "./bits";
+import type { SortDir, SortKey } from "@/lib/doc-sort";
+import { HoverLink, LinkBusy, StatusBadge } from "./bits";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { RETENTION_DAYS } from "@/lib/retention";
 import { DeletesIn, extendDocuments } from "./Retention";
@@ -47,8 +47,13 @@ function MoreExports({ ids, check, templates, integrations }: { ids: string[]; c
   );
 }
 
-export function DocumentsTable({ docs, empty, days, clients = null, templates = [], integrations = false, books = [] }: {
-  docs: Doc[]; empty?: ReactNode; days: number; clients?: Client[] | null; templates?: ExportTemplate[]; integrations?: boolean; books?: Books[];
+const COLUMNS: [SortKey, string][] = [
+  ["supplier", "Supplier"], ["number", "Invoice #"], ["date", "Invoice date"], ["uploaded", "Uploaded"], ["deletes", "Deletes in"],
+  ["status", "Status"], ["issues", "Issues"], ["file", "File"], ["total", "Total"],
+];
+
+export function DocumentsTable({ docs, sort, dir, sortHrefs, empty, days, clients = null, templates = [], integrations = false, books = [] }: {
+  docs: Doc[]; sort: SortKey; dir: SortDir; sortHrefs: Record<SortKey, string>; empty?: ReactNode; days: number; clients?: Client[] | null; templates?: ExportTemplate[]; integrations?: boolean; books?: Books[];
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
@@ -90,7 +95,7 @@ export function DocumentsTable({ docs, empty, days, clients = null, templates = 
     run(async () => {
       const res = await Promise.all(sel.map((id) => fetch(`/api/documents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reprocess", discardCorrections: true }) }))); // the dialog warned about them
       const skipped = res.filter((r) => !r.ok).length;
-      return skipped ? `${skipped} document${skipped === 1 ? " was" : "s were"} skipped: already processing, waiting for a decision on quality warnings, or no longer there.` : null;
+      return skipped ? `${skipped} document${skipped === 1 ? " was" : "s were"} skipped: already processing or no longer there.` : null;
     });
 
   return (
@@ -135,27 +140,27 @@ export function DocumentsTable({ docs, empty, days, clients = null, templates = 
             <thead className="text-left text-xs text-muted">
               <tr className="border-b border-line">
                 <th className="w-10 px-4 py-2.5">
-                  <input type="checkbox" aria-label="Select all" checked={allOn} onChange={() => setSelected(allOn ? [] : docs.map((d) => d.id))} className="accent-violet" />
+                  <input type="checkbox" aria-label="Select all" checked={allOn} onChange={() => setSelected(allOn ? [] : docs.map((d) => d.id))} className="accent-accent" />
                 </th>
-                <th className="px-3 py-2.5 font-medium">Supplier</th>
-                <th className="px-3 py-2.5 font-medium">Invoice #</th>
-                <th className="px-3 py-2.5 font-medium">Invoice date</th>
-                <th className="px-3 py-2.5 font-medium">Uploaded</th>
-                <th className="px-3 py-2.5 font-medium">Deletes in</th>
-                <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium">Issues</th>
-                <th className="px-3 py-2.5 font-medium">File</th>
-                <th className="px-4 py-2.5 text-right font-medium">Total</th>
+                {COLUMNS.map(([key, label]) => (
+                  <th key={key} className={`py-2.5 font-medium whitespace-nowrap ${key === "total" ? "px-4 text-right" : "px-3"}`} aria-sort={key !== sort ? undefined : dir === "asc" ? "ascending" : "descending"}>
+                    <HoverLink href={sortHrefs[key]} scroll={false} className={`group inline-flex items-center gap-1 hover:text-ink ${key === sort ? "text-ink" : ""}`}>
+                      {label}
+                      {key !== sort ? <ChevronsUpDown className="size-3.5 opacity-50 group-hover:opacity-100" aria-hidden /> : dir === "asc" ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden />}
+                      <LinkBusy />
+                    </HoverLink>
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {docs.map((d) => (
-                <tr key={d.id} className={`border-b border-line last:border-0 hover:bg-side ${sel.includes(d.id) ? "bg-violet-soft/60" : ""}`}>
+                <tr key={d.id} className={`border-b border-line last:border-0 hover:bg-side ${sel.includes(d.id) ? "bg-accent-soft/60" : ""}`}>
                   <td className="px-4 py-3">
-                    <input type="checkbox" aria-label={`Select ${d.fileName}`} checked={sel.includes(d.id)} onChange={() => toggle(d.id)} className="accent-violet" />
+                    <input type="checkbox" aria-label={`Select ${d.fileName}`} checked={sel.includes(d.id)} onChange={() => toggle(d.id)} className="accent-accent" />
                   </td>
                   <td className="min-w-40 px-3 py-3 font-medium">
-                    <Link href={`/app/documents/${d.id}`} className="hover:text-violet">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : "Extracting…")}</Link>
+                    <HoverLink href={`/app/documents/${d.id}`} className="hover:text-accent">{d.invoice?.supplierName ?? (d.status === "failed" ? "Extraction failed" : d.status === "on_hold" ? "Not read yet" : "Extracting…")}</HoverLink>
                     {d.clientId && clientName.has(d.clientId) && <span className="ml-1.5 rounded bg-side px-1.5 py-0.5 text-[11px] font-normal text-muted">{clientName.get(d.clientId)}</span>}
                     {d.error && <div className="max-w-xs truncate text-xs font-normal text-red" title={d.error}>{d.error}</div>}
                     {/* Below xl only this column is visible without scrolling, so status and duplicate flags repeat here. */}

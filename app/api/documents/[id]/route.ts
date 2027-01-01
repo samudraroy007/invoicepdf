@@ -21,7 +21,7 @@ export async function GET(_: Request, { params }: Ctx) {
 /**
  * { invoice }           save corrections (re-runs checks, records what changed)
  * { action: "review" }  accept as reviewed
- * { action: "continue" } extract a file held for quality warnings
+ * { action: "continue" } extract a file still on hold from before uploads stopped holding files (reprocess does too)
  * { action: "reprocess", discardCorrections? } refused while saved corrections exist unless discardCorrections is true
  */
 export async function PATCH(req: Request, { params }: Ctx) {
@@ -37,7 +37,6 @@ export async function PATCH(req: Request, { params }: Ctx) {
       const d = docs.find((x) => x.id === id);
       if (!d || d.status === "processing" || d.status === "queued") return "busy";
       if (body.action === "continue" && d.status !== "on_hold") return "busy";
-      if (body.action === "reprocess" && d.status === "on_hold") return "held"; // only an explicit "continue" accepts the warnings
       if (d.review?.corrections.length && body.discardCorrections !== true) return "corrections";
       if (d.status === "on_hold" && d.quality) d.quality.acknowledgedAt = at; // the user saw the warnings and chose to go on
       Object.assign(d, { status: "queued", error: null, updatedAt: at });
@@ -45,7 +44,6 @@ export async function PATCH(req: Request, { params }: Ctx) {
     });
     if (result === "corrections")
       return NextResponse.json({ error: "This invoice has saved corrections that reprocessing would replace. Confirm to continue.", code: "has_corrections" }, { status: 409 });
-    if (result === "held") return NextResponse.json({ error: "This file is waiting for a decision on its quality warnings. Open it to continue or replace it.", code: "on_hold" }, { status: 409 });
     if (result !== "ok") return NextResponse.json({ error: "Not found or already processing" }, { status: 409 });
     if ((await startExtraction(owner, [id])).length) return NextResponse.json({ error: "Processing couldn't start. Try again shortly." }, { status: 503 });
     return NextResponse.json({ ok: true });

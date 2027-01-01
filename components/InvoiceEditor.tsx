@@ -175,7 +175,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
                   {label}
                   {first && reviewedAt && first.severity !== "error" ? <Chip className="bg-green-soft text-green" title="Flag accepted when the invoice was reviewed">Reviewed</Chip>
                     : first ? <Chip className={tone(first)}>{first.severity === "error" ? "Error" : issueKind(first) === "missing" ? "Missing" : "Needs attention"}</Chip>
-                    : fixed ? <Chip className="bg-violet-soft text-violet" title={`Extracted as: ${fixed.from ?? "not found"}`}>Corrected</Chip>
+                    : fixed ? <Chip className="bg-blue-soft text-blue" title={`Extracted as: ${fixed.from ?? "not found"}`}>Corrected</Chip>
                     : reviewedAt ? <Chip className="bg-green-soft text-green">Verified</Chip> : null}
                 </dt>
                 <dd className={`truncate text-sm ${v === null ? "text-muted italic" : "font-medium"} ${kind ? "tabular-nums" : ""}`} title={v === null ? undefined : String(v)}>
@@ -226,7 +226,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
           <h2 className="flex items-center gap-2 text-sm font-semibold"><Pencil className="size-4 text-muted" aria-hidden /> Edit extracted data</h2>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted" aria-label="Legend">
             <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-orange bg-orange-soft" /> Flagged: check against the PDF</span>
-            <span className="flex items-center gap-1.5"><Chip className="bg-violet-soft text-violet">Corrected</Chip> changed by you</span>
+            <span className="flex items-center gap-1.5"><Chip className="bg-blue-soft text-blue">Corrected</Chip> changed by you</span>
             <span>Empty = not on the document (not the same as 0)</span>
           </div>
         </div>
@@ -238,7 +238,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
                 <label key={field} htmlFor={`f-${field}`} className={`text-xs text-muted ${kind === "area" ? "sm:col-span-2" : ""}`}>
                   <span className="mb-1 flex items-center gap-1">
                     {text}{flagged(field) && <AlertTriangle className="size-3 text-orange" aria-label="flagged" />}
-                    {correction(field) && <Chip className="bg-violet-soft text-violet" title={`Extracted as: ${correction(field)!.from ?? "not found"}`}>Corrected</Chip>}
+                    {correction(field) && <Chip className="bg-blue-soft text-blue" title={`Extracted as: ${correction(field)!.from ?? "not found"}`}>Corrected</Chip>}
                   </span>
                   {kind === "area" ? (
                     <textarea id={`f-${field}`} rows={2} className={fieldClass(field)} placeholder="Not found" value={show(inv[field])} onChange={(e) => set(field, parse(e.target.value, "text"))} />
@@ -266,7 +266,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
             <li key={i} className={`p-4 ${lineFlagged(i) ? "bg-orange-soft/60" : ""}`}>
               <div className="mb-2 flex items-center">
                 <span className="text-xs font-semibold text-muted">Line {i + 1}</span>
-                {l.sourcePage && <button type="button" className="ml-2 text-xs text-violet hover:underline" onClick={() => showPage(doc.id, l.sourcePage!)}>p. {l.sourcePage}</button>}
+                {l.sourcePage && <button type="button" className="ml-2 text-xs text-accent hover:underline" onClick={() => showPage(doc.id, l.sourcePage!)}>p. {l.sourcePage}</button>}
                 <button type="button" className="ml-auto flex min-h-10 items-center gap-1 rounded-lg px-3 text-xs text-muted hover:bg-red-soft hover:text-red" aria-label={`Remove line ${i + 1}`} onClick={() => removeLine(i)}><X className="size-4" aria-hidden /> Remove</button>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -297,7 +297,7 @@ export function InvoiceEditor({ doc }: { doc: Doc }) {
                   <tr key={i} className={`border-b border-line last:border-0 ${lineFlagged(i) ? "bg-orange-soft/60" : ""}`}>
                     <td className="px-3 text-xs text-muted tabular-nums">
                       {i + 1}
-                      {l.sourcePage && <button type="button" className="block text-violet hover:underline" title="Show this page of the original PDF" onClick={() => showPage(doc.id, l.sourcePage!)}>p.{l.sourcePage}</button>}
+                      {l.sourcePage && <button type="button" className="block text-accent hover:underline" title="Show this page of the original PDF" onClick={() => showPage(doc.id, l.sourcePage!)}>p.{l.sourcePage}</button>}
                     </td>
                     {LINE_COLS.map(([field, text, kind]) => (
                       <td key={field} className="p-1">

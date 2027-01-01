@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { BRAND } from "@/lib/brand";
 import "./globals.css";
@@ -18,9 +19,10 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   await connection(); // rendered per request: a prerendered page can't carry the CSP nonce (proxy.ts), so its scripts would be blocked
+  const theme = (await cookies()).get("theme")?.value; // unset: follow the system
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
-      <body className="min-h-screen bg-panel font-sans text-ink">{children}</body>
+    <html lang="en" data-theme={theme === "dark" || theme === "light" ? theme : undefined} className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+      <body className="min-h-screen bg-canvas font-sans text-ink">{children}</body>
     </html>
   );
 }

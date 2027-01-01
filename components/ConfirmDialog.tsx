@@ -20,7 +20,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, danger = fa
       ref={ref}
       aria-labelledby="confirm-title"
       onCancel={(e) => { e.preventDefault(); if (!busy) onCancel(); }}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-ink/40"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-black/50"
     >
       <div className="p-5">
         <h2 id="confirm-title" className="text-base font-semibold">{title}</h2>
@@ -28,7 +28,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, danger = fa
       </div>
       <div className="flex flex-col-reverse gap-2 border-t border-line p-4 sm:flex-row sm:justify-end">
         <button type="button" className="btn justify-center" onClick={onCancel} disabled={busy} autoFocus>Cancel</button>
-        <button type="button" className={`justify-center ${danger ? "btn border-red bg-red text-white hover:bg-red/90" : "btn-primary"}`} onClick={onConfirm} disabled={busy}>
+        <button type="button" className={`justify-center ${danger ? "btn border-red bg-red text-panel hover:bg-red/90" : "btn-primary"}`} onClick={onConfirm} disabled={busy}>
           {busy ? "Working…" : confirmLabel}
         </button>
       </div>

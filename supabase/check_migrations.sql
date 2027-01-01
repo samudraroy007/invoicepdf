@@ -23,6 +23,7 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261227000000_ten_workers',                      pg_get_functiondef(to_regprocedure('public.claim_extraction_job(text, text, int)')) like '%>= 10 then%'),
   ('20261228000000_document_search',                   to_regprocedure('public.document_stats(uuid, timestamptz, text, text)') is not null),
   ('20261229000000_admin_weekly',                      to_regprocedure('public.admin_weekly(int)') is not null),
-  ('20261231000000_allow_openai_extractor',         exists (select 1 from pg_constraint where conname = 'documents_extractor_check' and pg_get_constraintdef(oid) like '%openai%'))
+  ('20261231000000_allow_openai_extractor',         exists (select 1 from pg_constraint where conname = 'documents_extractor_check' and pg_get_constraintdef(oid) like '%openai%')),
+  ('20270101000000_document_sort',                     pg_get_functiondef(to_regprocedure('public.search_documents(uuid, jsonb, boolean, text, text, text, int, int)')) like '%''deletes''%')
 ) as m(migration, applied)
 order by migration;

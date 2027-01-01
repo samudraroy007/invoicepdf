@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyResults, precheck, queueFiles, sanitizeFileName } from "../lib/upload.ts";
+import { isFinal, mergeDocs, pollDelay, applyResults, precheck, queueFiles, sanitizeFileName } from "../lib/upload.ts";
+import type { DocStatus } from "../lib/schema.ts";
 
 const pdf = (name: string, size = 1000) => ({ name, size, type: "application/pdf" });
 
@@ -44,16 +45,15 @@ test("a server storage failure is retryable, not a rejection", () => {
   assert.equal(out.get("k2")!.status, "uploaded");
 });
 
-test("a file held for quality warnings keeps its reasons; other files in the batch are unaffected", () => {
-  const out = applyResults(["a", "b"], [
-    { id: "id-a", hold: { title: "low quality", reasons: ["Low resolution: about 90 DPI (page 1)"] }, notes: ["Scanned pages"] },
-    { id: "id-b" },
-  ]);
-  assert.deepEqual(out.get("a"), { status: "held", id: "id-a", message: "low quality", reasons: ["Low resolution: about 90 DPI (page 1)"], notes: ["Scanned pages"] });
-  assert.deepEqual(out.get("b"), { status: "uploaded", id: "id-b", message: undefined });
-});
-
 test("stored names match the upload API's cleanup", () => {
   assert.equal(sanitizeFileName("../../evil<script>.pdf"), ".._.._evil_script_.pdf");
   assert.equal(sanitizeFileName(""), "document.pdf");
+});
+
+test("progress checks: a failed check keeps the file waiting, and checks stay under the API limit", () => {
+  const known: { id: string; status: DocStatus }[] = [{ id: "a", status: "ready" }, { id: "b", status: "queued" }];
+  assert.deepEqual(mergeDocs(["a", "b", "c"], known, []), known); // every check failed: nothing is lost or finished
+  assert.equal(mergeDocs(["a", "b", "c"], known, []).filter(isFinal).length, 1);
+  assert.deepEqual(mergeDocs(["a", "b"], known, [{ id: "b", status: "failed" }]).map((d) => d.status), ["ready", "failed"]);
+  for (const files of [1, 10, 50]) assert.ok((files * 60_000) / pollDelay(files) <= 150, `${files} files`);
 });

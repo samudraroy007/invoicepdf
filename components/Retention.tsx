@@ -41,7 +41,7 @@ export function RetentionNotice({ id, expiresAt, days }: { id: string; expiresAt
     router.refresh();
   }
   return (
-    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl p-3 text-sm ${soon ? "bg-orange-soft text-orange" : "bg-side text-muted"}`}>
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl p-3 text-sm ${soon ? "bg-orange-soft text-orange" : "bg-panel text-muted"}`}>
       <Clock className="size-4 shrink-0" aria-hidden />
       <p className="min-w-0 flex-1">
         For your privacy, this document and its PDF are <strong>permanently deleted in <DeletesIn expiresAt={expiresAt} /></strong>{" "}

@@ -1,12 +1,15 @@
+import Form from "next/form";
 import Link from "next/link";
 import { CloudUpload, FileText, SearchX, Search } from "lucide-react";
 import { countsKey } from "@/lib/autorefresh";
-import { AutoRefresh } from "@/components/bits";
+import { AutoRefresh, HoverLink, LinkBusy, SubmitButton } from "@/components/bits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
+import { SearchInput } from "@/components/SearchInput";
 import { DocumentsTable } from "@/components/DocumentsTable";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { Books } from "@/components/SendToBooks";
 import { availableProviders, listConnections, PROVIDER_NAME } from "@/lib/accounting";
+import { FIRST_DIR, type SortDir, type SortKey } from "@/lib/doc-sort";
 import { repo } from "@/lib/repo";
 import { pageWorkspace } from "@/lib/owner";
 
@@ -28,7 +31,8 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim().toLowerCase() : "";
   const status = typeof sp.status === "string" ? sp.status : "";
-  const sort = sp.sort === "date" || sp.sort === "total" ? sp.sort : "uploaded";
+  const sort: SortKey = typeof sp.sort === "string" && Object.hasOwn(FIRST_DIR, sp.sort) ? (sp.sort as SortKey) : "uploaded";
+  const dir: SortDir = sp.dir === "asc" || sp.dir === "desc" ? sp.dir : FIRST_DIR[sort];
 
   const ws = await pageWorkspace();
   const providers = ws.perks.integrations ? availableProviders() : [];
@@ -45,18 +49,22 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
   const client = typeof sp.client === "string" && (sp.client === "none" || clients.some((c) => c.id === sp.client)) ? sp.client : "";
   const duplicates = status === "duplicates";
   const { docs, total, page, statuses } = await repo.searchDocuments(ws.ownerId, {
-    q, client, sort, duplicates, page: Number(sp.page) || 1, size: PAGE_SIZE,
+    q, client, sort, dir, duplicates, page: Number(sp.page) || 1, size: PAGE_SIZE,
     ...(status && !duplicates && { statuses: Object.hasOwn(GROUPS, status) ? GROUPS[status] : [status] }),
   });
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const uploaded = Object.values(statuses).reduce((a, b) => a + b, 0);
 
-  // Changing tab or search resets to page 1 (page is only kept when explicitly passed).
+  const sorted = sort !== "uploaded" || dir !== "desc"; // not the default order
+  // Changing tab, search or sort resets to page 1 (page is only kept when explicitly passed).
   const href = (p: Record<string, string>) => {
-    const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(client && { client }), ...(sort !== "uploaded" && { sort }), ...p });
+    const s = new URLSearchParams({ ...(q && { q }), ...(status && { status }), ...(client && { client }), ...(sorted && { sort, dir }), ...p });
     [...s].forEach(([k, v]) => !v && s.delete(k));
     return `/app/documents${s.size ? `?${s}` : ""}`;
   };
+  // A column's first click sorts it its usual way; clicking the sorted column again reverses it.
+  const sortHrefs = Object.fromEntries(Object.entries(FIRST_DIR).map(([key, first]) =>
+    [key, href({ sort: key, dir: key !== sort ? first : dir === "asc" ? "desc" : "asc" })])) as Record<SortKey, string>;
 
   return (
     <div className="space-y-5">
@@ -82,19 +90,21 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
 
       <nav className="flex flex-wrap gap-x-1 border-b border-line" aria-label="Filter by status">
         {TABS.map((t) => (
-          <Link
+          <HoverLink
             key={t.key}
             href={href({ status: t.key })}
             aria-current={status === t.key ? "page" : undefined}
             className={`border-b-2 px-3 py-2 text-sm whitespace-nowrap ${status === t.key ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink"}`}
           >
-            {t.label}
-          </Link>
+            {t.label}<LinkBusy />
+          </HoverLink>
         ))}
       </nav>
 
-      <form className="flex flex-wrap gap-2">
+      {/* key: the folder shows the URL's value again after "Clear" changes it; the search box does that itself, to keep the cursor */}
+      <Form key={client} action="/app/documents" replace scroll={false} className="flex flex-wrap gap-2">
         {status && <input type="hidden" name="status" value={status} />}
+        {sorted && <><input type="hidden" name="sort" value={sort} /><input type="hidden" name="dir" value={dir} /></>}
         {clients.length > 0 && (
           <AutoSubmitSelect name="client" defaultValue={client} aria-label="Client folder" className="input w-auto">
             <option value="">All clients</option>
@@ -104,18 +114,16 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
         )}
         <div className="relative w-full sm:w-72">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
-          <input name="q" defaultValue={q} placeholder="Search supplier, invoice #, file" aria-label="Search" className="input pl-9" />
+          <SearchInput name="q" value={q} placeholder="Search supplier, invoice #, file" aria-label="Search" className="input pl-9" />
         </div>
-        <AutoSubmitSelect name="sort" defaultValue={sort} aria-label="Sort by" className="input w-auto">
-          <option value="uploaded">Newest upload</option>
-          <option value="date">Invoice date</option>
-          <option value="total">Total (high to low)</option>
-        </AutoSubmitSelect>
-        <button className="btn">Search</button>
-      </form>
+        <SubmitButton label="Search" busy="Searching…" className="btn" />
+      </Form>
 
       <DocumentsTable
         docs={docs}
+        sort={sort}
+        dir={dir}
+        sortHrefs={sortHrefs}
         days={ws.perks.retentionDays}
         clients={ws.perks.clientFolders ? clients : null}
         templates={templates}
@@ -132,8 +140,8 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/app/do
         <nav className="flex items-center justify-between gap-3 text-sm" aria-label="Pagination">
           <span className="text-muted">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}</span>
           <span className="flex gap-2">
-            {page > 1 ? <Link href={href({ page: String(page - 1) })} className="btn" rel="prev">Previous</Link> : <span className="btn opacity-50" aria-disabled="true">Previous</span>}
-            {page < pages ? <Link href={href({ page: String(page + 1) })} className="btn" rel="next">Next</Link> : <span className="btn opacity-50" aria-disabled="true">Next</span>}
+            {page > 1 ? <HoverLink href={href({ page: String(page - 1) })} className="btn" rel="prev">Previous<LinkBusy /></HoverLink> : <span className="btn opacity-50" aria-disabled="true">Previous</span>}
+            {page < pages ? <HoverLink href={href({ page: String(page + 1) })} className="btn" rel="next">Next<LinkBusy /></HoverLink> : <span className="btn opacity-50" aria-disabled="true">Next</span>}
           </span>
         </nav>
       )}

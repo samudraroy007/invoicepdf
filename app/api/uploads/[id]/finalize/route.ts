@@ -7,7 +7,7 @@ import { files } from "@/lib/files";
 import { startExtraction } from "@/lib/jobs";
 import { unauthorized, workspace } from "@/lib/owner";
 import { expiryFrom, RETENTION_DAYS } from "@/lib/retention";
-import { holdSummary, needsConfirmation, type Quality } from "@/lib/quality-messages";
+import type { Quality } from "@/lib/quality-messages";
 import { repo } from "@/lib/repo";
 import { logRepoError, RepoError, toRepoError } from "@/lib/repo/errors";
 import { claimFinalize, finalizeIntent, getIntent, rejectIntent, releaseFinalize, UPLOAD_BUCKET } from "@/lib/uploads";
@@ -72,8 +72,7 @@ export async function POST(_: Request, { params }: Ctx) {
     const check = same ? await inspectPdf(buf) : { error: "The uploaded file didn't match what was announced." };
     if ("error" in check) return reject(owner, intent, check.error);
 
-    const held = needsConfirmation(check.quality);
-    const r = await finalizeIntent(sb, owner, intent.id, { size: buf.length, pages: check.pages, status: held ? "on_hold" : "queued", quality: check.quality });
+    const r = await finalizeIntent(sb, owner, intent.id, { size: buf.length, pages: check.pages, status: "queued", quality: check.quality });
     // The database gives every upload the free RETENTION_DAYS; a paid plan keeps it longer. Best effort: on failure the
     // document simply keeps the shorter period, which the user can extend.
     if (r.outcome === "created" && ws.perks.retentionDays !== RETENTION_DAYS)
@@ -101,7 +100,6 @@ async function respond(owner: string, documentId: string, fileName: string, stat
   const doc = await repo.getDocument(owner, documentId);
   if (!doc) return fail("This document was deleted.", 410);
   if (doc.status === "queued") await startExtraction(owner, [doc.id]); // marks it failed (Reprocess) if the job can't be created
-  const hold = doc.status === "on_hold" ? holdSummary(doc.quality) : null;
   const n = notes(doc.quality);
-  return NextResponse.json({ fileName, id: doc.id, ...(hold && { hold }), ...(n.length && { notes: n }) }, { status });
+  return NextResponse.json({ fileName, id: doc.id, ...(n.length && { notes: n }) }, { status });
 }

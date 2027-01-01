@@ -65,7 +65,7 @@ export type IssueKind = "missing" | "uncertain" | "mismatch" | "invalid" | "ambi
 /** relatedId: the other document a duplicate flag matches. */
 export type Issue = { field: string; message: string; severity: "error" | "warning"; page?: number | null; kind?: IssueKind; relatedId?: string };
 
-/** on_hold: stored but not extracted, waiting for the user to accept quality warnings. */
+/** on_hold: stored but not extracted, waiting for the user to accept quality warnings. New uploads never get it; older files may still have it. */
 export type DocStatus = "on_hold" | "queued" | "processing" | "needs_review" | "ready" | "failed";
 
 export type Correction = { field: string; from: unknown; to: unknown; at: string };

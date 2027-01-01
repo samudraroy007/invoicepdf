@@ -29,12 +29,12 @@ export function MonthlyChart({ stats: { currency, months: found } }: { stats: Do
           ))}
           {months.map((m) => (
             <div key={m.key} className="group relative flex flex-1 items-end justify-center gap-1">
-              <div className="w-1/4 max-w-5 rounded-t-md bg-violet transition group-hover:opacity-80" style={{ height: `${(m.total / top) * 100}%` }} />
-              <div className="w-1/4 max-w-5 rounded-t-md bg-cyan transition group-hover:opacity-80" style={{ height: `${(m.tax / top) * 100}%` }} />
+              <div className="w-1/4 max-w-5 rounded-t-md bg-chart transition group-hover:opacity-80" style={{ height: `${(m.total / top) * 100}%` }} />
+              <div className="w-1/4 max-w-5 rounded-t-md bg-chart-2 transition group-hover:opacity-80" style={{ height: `${(m.tax / top) * 100}%` }} />
               {m.count > 0 && (
                 <div className="pointer-events-none absolute bottom-full z-10 mb-2 hidden w-44 rounded-lg border border-line bg-panel p-2.5 text-xs shadow-lg group-hover:block">
-                  <Row color="bg-violet" label="Total" value={money(m.total)} />
-                  <Row color="bg-cyan" label="Tax" value={money(m.tax)} />
+                  <Row color="bg-chart" label="Total" value={money(m.total)} />
+                  <Row color="bg-chart-2" label="Tax" value={money(m.tax)} />
                   <Row color="bg-orange" label="Invoices" value={String(m.count)} />
                 </div>
               )}
@@ -48,14 +48,14 @@ export function MonthlyChart({ stats: { currency, months: found } }: { stats: Do
         </div>
       </div>
       <div className="flex flex-col gap-3">
-        <div className="card p-4">
+        <div className="rounded-xl bg-side p-4">
           <div className="text-sm text-muted">Total invoiced</div>
-          <div className="mt-1 text-2xl font-semibold tracking-tight">{money(grand)}</div>
+          <div className="mt-1 font-mono text-2xl tracking-tight">{money(grand)}</div>
           <div className="mt-2 text-xs text-muted">{months[0].label} – {months[5].label}{currency ? ` · ${currency} only` : ""}</div>
         </div>
-        <div className="card space-y-2 p-4 text-xs">
-          <Legend color="bg-violet" label="Invoice total" />
-          <Legend color="bg-cyan" label="Tax" />
+        <div className="space-y-2 rounded-xl bg-side p-4 text-xs">
+          <Legend color="bg-chart" label="Invoice total" />
+          <Legend color="bg-chart-2" label="Tax" />
           <Legend color="bg-orange" label="Invoice count (hover)" />
         </div>
       </div>

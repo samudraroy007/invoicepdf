@@ -40,6 +40,8 @@ const nextConfig: NextConfig = {
       { source: "/api/:path*", headers: noStore },
     ]);
   },
+  // Going back to a page seen in the last 30 seconds is instant. Every change in the app calls router.refresh(), which clears this.
+  experimental: { staleTimes: { dynamic: 30 } },
   // Every page reads per-request local data, so Cache Components (default on) stays off.
   turbopack: {
     // unzipper (inside exceljs) can read from Amazon S3 if this optional package exists. We never do.

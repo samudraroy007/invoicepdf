@@ -37,7 +37,7 @@ export default async function BillingPage() {
   const { pricing, label } = await getDisplayPricing();
   const ws = await pageWorkspace();
   if (ws.member) return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Plan and billing" description="Your team's plan." />
       <Card icon={CreditCard} title="Team plan">
         <p className="text-sm text-muted">You&apos;re a member of a {ws.plan ? PLANS[ws.plan].name : ""} team. Your team owner manages the plan and billing, and your uploads use the team&apos;s monthly pages.</p>
@@ -45,23 +45,22 @@ export default async function BillingPage() {
     </div>
   );
   const owner = ws.ownerId;
-  const sub = await shownSubscription(owner);
+  const [sub, allowance, recorded] = await Promise.all([shownSubscription(owner), pageLimit(owner), recordedPagesThisMonth(owner)]);
   const current: PlanId | null = sub?.plan ?? null;
   const priced = sub ? priceKeyOf(sub.provider_plan_id) : null;
   const interval = sub ? priced?.interval ?? "month" : null;
   const bank = !!priced?.bank;
-  const allowance = await pageLimit(owner);
   const limit = allowance.total;
   const canSubscribe = !sub || sub.status === "halted" || sub.status === "paused";
   const canChange = sub && (sub.status === "active" || sub.status === "authenticated") && !sub.cancel_at_period_end;
   const manual = sub?.provider_plan_id === MANUAL_PLAN_ID;
   const renews = billingDate(sub?.current_period_end ?? null);
-  const used = (await recordedPagesThisMonth(owner)) ?? pagesThisMonth(await repo.listDocuments(owner));
+  const used = recorded ?? pagesThisMonth(await repo.listDocuments(owner));
   const pct = Math.min(100, Math.round((used / limit) * 100));
   const month = new Date().toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       <PageHeader title="Plan and billing" description="Your plan, monthly usage and billing." />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -84,13 +83,13 @@ export default async function BillingPage() {
         </Card>
 
         <Card icon={Gauge} title="Usage this month" aside={<span className="text-xs text-muted">{month}</span>}>
-          <div className="text-2xl font-semibold tracking-tight tabular-nums">{pages(used)} <span className="text-base font-normal text-muted">of {pages(limit)}</span></div>
+          <div className="font-mono text-2xl tracking-tight">{pages(used)} <span className="font-sans text-base tracking-normal text-muted">of {pages(limit)}</span></div>
           <p className="mt-1 text-sm text-muted">
             Pages processed this month (UTC).{allowance.carry > 0 && ` Includes ${pages(allowance.carry)} carried over from last month.`}
             {allowance.topups > 0 && ` Includes ${pages(allowance.topups)} of top-ups.`} Uploads over the limit are refused until next month, a top-up or an upgrade.
           </p>
           <div className="mt-4 h-2 overflow-hidden rounded-full bg-side" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Monthly page limit used">
-            <div className={`h-full rounded-full ${pct >= 100 ? "bg-red" : pct >= 80 ? "bg-orange" : "bg-violet"}`} style={{ width: `${pct}%` }} />
+            <div className={`h-full rounded-full ${pct >= 100 ? "bg-red" : pct >= 80 ? "bg-orange" : "bg-chart"}`} style={{ width: `${pct}%` }} />
           </div>
           {sub && !canSubscribe && (
             <div className="mt-4 border-t border-line pt-4">
@@ -104,13 +103,13 @@ export default async function BillingPage() {
       <section className="space-y-4" aria-labelledby="change-plan">
         <div className="flex flex-wrap items-end gap-3">
           <h2 id="change-plan" className="text-lg font-semibold">{current ? "Change plan" : "Choose a plan"}</h2>
-          <Link href="/pricing" className="ml-auto text-sm text-violet hover:underline">Compare plans</Link>
+          <Link href="/pricing" className="ml-auto text-sm text-accent hover:underline">Compare plans</Link>
         </div>
         <RegionNote label={label} />
         <CancelAnytime />
         {canSubscribe && (
           <label className="mx-auto flex w-fit items-center gap-2 rounded-xl border border-line bg-panel px-4 py-2 text-sm">
-            <input type="checkbox" name="bank-addon" className="accent-violet" />
+            <input type="checkbox" name="bank-addon" className="accent-accent" />
             <span><span className="font-medium">Add bank statements to Excel</span> <span className="text-muted">+{pricing.bankAddOn.label}/month on any plan</span></span>
           </label>
         )}

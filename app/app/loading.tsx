@@ -1,14 +1,18 @@
 "use client";
-import { LoaderCircle } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 // Also the layout's fallback while the session is checked. Only the overview gets the dashboard-shaped skeleton;
-// other /app pages (which inherit this file) keep the spinner rather than flashing the wrong layout.
+// other /app pages (which inherit this file) get a plain title-and-rows one.
 export default function Loading() {
   if (usePathname() !== "/app")
     return (
-      <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted" role="status">
-        <LoaderCircle className="size-5 animate-spin text-violet" aria-hidden /> Loading…
+      <div className="space-y-5 motion-safe:animate-pulse" role="status">
+        <span className="sr-only">Loading</span>
+        <B className="h-8 w-44" />
+        <B className="h-5 w-72 max-w-full" />
+        <div className="card divide-y divide-line">
+          {Array.from({ length: 7 }, (_, i) => <div key={i} className="flex items-center gap-4 p-4"><B className="h-5 w-1/3" /><B className="h-5 w-1/5" /><B className="ml-auto h-5 w-16" /></div>)}
+        </div>
       </div>
     );
   return <DashboardSkeleton />;
@@ -63,12 +67,12 @@ function DashboardSkeleton() {
               <B className="mt-2 ml-14 h-4" />
             </div>
             <div className="flex flex-col gap-3">
-              <div className="card p-4">
+              <div className="rounded-xl bg-side p-4">
                 <B className="h-5 w-24" />
                 <B className="mt-1 h-8 w-32" />
                 <B className="mt-2 h-4 w-40 max-w-full" />
               </div>
-              <div className="card space-y-2 p-4">
+              <div className="space-y-2 rounded-xl bg-side p-4">
                 {[24, 12, 36].map((w) => <B key={w} className="h-4" style={{ width: `${w * 4}px` }} />)}
               </div>
             </div>

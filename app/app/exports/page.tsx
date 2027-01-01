@@ -12,8 +12,7 @@ export const metadata = { title: "Exports" };
 export default async function ExportsPage() {
   await connection();
   const owner = await pageOwner();
-  const exports = await repo.listExports(owner);
-  const documents = await repo.listDocuments(owner);
+  const [exports, documents] = await Promise.all([repo.listExports(owner), repo.listDocuments(owner)]);
   const ready = documents.filter((d) => d.invoice);
   const unreviewed = ready.filter((d) => d.status === "needs_review").length;
   const check = exportCheck(ready);

@@ -37,6 +37,15 @@ test("admin_list_customers: plan, this month's pages, search and one-customer fi
   assert.deepEqual(one.rows.map((r) => r.email), ["a@example.com"]);
 });
 
+test("page limit reset: the hub's write to page_topups is allowed, and a double click gives the pages back once", async () => {
+  // Same statement as resetPageLimit's upsert in admin-hub/src/app/admin/actions.ts.
+  for (let click = 0; click < 2; click++) {
+    await asService(db, "insert into public.page_topups (user_id, provider_order_id, pages, amount, currency, period_start) values ($1, 'admin_reset_a_7', 7, 0, 'USD', date_trunc('month', now() at time zone 'utc')::date) on conflict (provider_order_id) do nothing", [A]);
+  }
+  const { rows } = await asService<{ n: number }>(db, "select sum(pages)::int n from public.page_topups where user_id = $1 and provider_order_id like 'admin_reset_%'", [A]);
+  assert.equal(rows[0].n, 7);
+});
+
 test("admin_weekly: each customer once per step, in the week of the first time, even after the document is gone", async () => {
   const users = [1, 2, 3].map((n) => `00000000-0000-4000-8000-0000000000c${n}`);
   const [x, y, z] = users;
