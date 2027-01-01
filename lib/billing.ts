@@ -214,7 +214,7 @@ export async function applyEvent(client: () => SupabaseClient, eventId: string, 
   // money back. Before the age check, because the charge to refund can arrive after a newer event.
   const paymentId = event === "subscription.charged" ? body.payload?.payment?.entity?.id : undefined;
   if (!row.current_period_start && !isLive(row.status) && (paymentId || isLive(sub.status))) {
-    const [other] = await rows<SubscriptionRow>("other_live", db.from("subscriptions").select("*").eq("user_id", row.user_id).in("status", [...LIVE_STATUSES]).limit(1));
+    const [other] = await rows<SubscriptionRow>("other_live", db.from("subscriptions").select("*").eq("user_id", row.user_id).neq("provider_plan_id", MANUAL_PLAN_ID).in("status", [...LIVE_STATUSES]).limit(1));
     if (other) {
       // A repeat finds it already cancelled or refunded, which is fine; anything else throws so Razorpay retries.
       const once = (path: string, payload: unknown) => call(path, payload).catch((e) => {
@@ -227,6 +227,17 @@ export async function applyEvent(client: () => SupabaseClient, eventId: string, 
       console.error(`[billing] ${JSON.stringify({ event: "duplicate_subscription", subscription: row.id, refunded: !!paymentId })}`);
       await alert(paymentId ? "billing: paid twice, cancelled and refunded" : "billing: paid twice, cancelled");
       return done("duplicate_subscription", row.user_id, "duplicate_subscription");
+    }
+  }
+
+  // A plan given by an admin makes way for the paid one (only one may be live), but not before the payment went through.
+  if (!isLive(row.status) && isLive(sub.status)) {
+    const [given] = await rows<SubscriptionRow>("given_plan", db.from("subscriptions").select("*").eq("user_id", row.user_id).eq("provider_plan_id", MANUAL_PLAN_ID).in("status", [...LIVE_STATUSES]).limit(1));
+    // Left unprocessed on purpose: the activated or charged event does the switch.
+    if (given && sub.status !== "active" && !paymentId) return { status: 200, result: "waiting" };
+    if (given) {
+      const end = await db.from("subscriptions").update({ status: "cancelled", current_period_end: new Date().toISOString() }).eq("id", given.id);
+      if (end.error) throw toRepoError("end_given_plan", end.error);
     }
   }
 

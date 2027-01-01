@@ -369,6 +369,19 @@ test("a failed plan stops being shown once a newer plan was used and ended", asy
   });
 });
 
+test("a plan given by an admin: checkout opens, it stays until the new plan is paid, and the payment is not refunded", async () => {
+  await db.query("insert into public.subscriptions (user_id, plan, status, provider_subscription_id, provider_plan_id, monthly_page_limit, current_period_end) values ($1, 'starter', 'active', 'admin_1', 'admin', 150, now() + interval '30 days')", [USER_A]);
+  fakeRazorpay();
+  assert.equal((await sub({ plan: "pro", interval: "month" })).status, 200);
+  await created();
+  undone.length = 0;
+  assert.equal((await send(delivery("subscription.authenticated", { status: "authenticated" }))).result, "waiting");
+  assert.equal((await row("admin_1")).status, "active", "not paid yet: the given plan stays");
+  assert.equal((await send(delivery("subscription.activated"))).result, "applied");
+  assert.deepEqual([(await row("admin_1")).status, (await row()).status, (await row()).plan], ["cancelled", "active", "pro"]);
+  assert.deepEqual(undone, [], "nothing cancelled or refunded at Razorpay");
+});
+
 test("change: a new billing period resets the charges left; the same period leaves them alone", async () => {
   await created(USER_A, "sub_A", testPlans["starter-t1-usd-year"]);
   await db.query("update public.subscriptions set status = 'active', plan = 'starter'");

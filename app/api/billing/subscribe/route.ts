@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { alert } from "@/lib/alert";
-import { APP_TAG, findSubscription, LIVE_STATUSES, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
+import { APP_TAG, findSubscription, LIVE_STATUSES, MANUAL_PLAN_ID, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, PLANS, type PlanId } from "@/lib/pricing";
 import { billingDb, razorpay, razorpayKeyId } from "@/lib/razorpay";
@@ -35,7 +35,9 @@ export async function POST(req: Request) {
   }
 
   try {
-    if (await findSubscription(billingDb.client, user.id, LIVE_STATUSES)) return bad("You already have a plan. Change or cancel it on this page.", 409);
+    // A plan given by an admin has no Razorpay subscription to change, so it is replaced by buying one; the webhook ends it.
+    const live = await findSubscription(billingDb.client, user.id, LIVE_STATUSES);
+    if (live && live.provider_plan_id !== MANUAL_PLAN_ID) return bad("You already have a plan. Change or cancel it on this page.", 409);
     // An earlier checkout may be paid with its webhook still on the way, or still open in another tab.
     const earlier = await findSubscription(billingDb.client, user.id, ["created"]);
     if (earlier) {

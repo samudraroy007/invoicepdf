@@ -7,7 +7,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { asService } from "./pglite.ts";
 
-type Filter = { col: string; op: "=" | ">" | "<" | "in" | "cs" | "isnull" | "notnull"; val: unknown };
+type Filter = { col: string; op: "=" | "<>" | ">" | "<" | "in" | "cs" | "isnull" | "notnull"; val: unknown };
 type Opts = { maxRows?: number; beforeWrite?: (what: string) => Promise<void> | void; beforeSelect?: (table: string, filtered: string[]) => Promise<void> | void };
 
 const ident = (s: string) => {
@@ -43,6 +43,7 @@ class Query {
   update(v: unknown) { [this.kind, this.values] = ["update", v]; return this; }
   delete() { this.kind = "delete"; return this; }
   eq(col: string, val: unknown) { this.filters.push({ col, op: "=", val }); return this; }
+  neq(col: string, val: unknown) { this.filters.push({ col, op: "<>", val }); return this; }
   gt(col: string, val: unknown) { this.filters.push({ col, op: ">", val }); return this; }
   lt(col: string, val: unknown) { this.filters.push({ col, op: "<", val }); return this; }
   is(col: string) { this.filters.push({ col, op: "isnull", val: null }); return this; }

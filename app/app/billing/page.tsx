@@ -107,7 +107,8 @@ export default async function BillingPage() {
         </div>
         <RegionNote label={label} />
         <CancelAnytime />
-        {canSubscribe && (
+        {manual && <p className="text-center text-sm text-muted">Your current plan is free. It ends as soon as you pay for a new one.</p>}
+        {(canSubscribe || manual) && (
           <label className="mx-auto flex w-fit items-center gap-2 rounded-xl border border-line bg-panel px-4 py-2 text-sm">
             <input type="checkbox" name="bank-addon" className="accent-accent" />
             <span><span className="font-medium">Add bank statements to Excel</span> <span className="text-muted">+{pricing.bankAddOn.label}/month on any plan</span></span>
@@ -129,9 +130,9 @@ export default async function BillingPage() {
                 </>
               );
             }
-            if (change === "current" || (!canSubscribe && !canChange))
+            if (change === "current" || (!canSubscribe && !canChange && !manual))
               return <button type="button" disabled className="btn w-full justify-center">{change === "current" ? "Current plan" : `${ACTION_LABEL[change]} ${PLANS[id].name}`}</button>;
-            return <PlanButton plan={id} label={`${ACTION_LABEL[change]} ${PLANS[id].name}`} primary={primary} change={!canSubscribe} />;
+            return <PlanButton plan={id} label={`${ACTION_LABEL[change]} ${PLANS[id].name}`} primary={primary} change={!canSubscribe && !manual} />;
           }}
         />
       </section>
