@@ -23,9 +23,9 @@ export default async function Jobs() {
           </thead>
           <tbody>
             {jobs.map((j) => (
-              <tr key={j.id}>
+              <tr key={j.id} className="hover:bg-side">
                 <td className="td whitespace-nowrap">{when(j.updated_at)}</td>
-                <td className="td"><Link href={`/admin/customers/${j.user_id}`} className="hover:underline">{emails.get(j.user_id) ?? j.user_id}</Link></td>
+                <td className="td"><Link href={`/admin/customers/${j.user_id}`} className="hover:text-accent">{emails.get(j.user_id) ?? j.user_id}</Link></td>
                 <td className="td">{j.kind.replace("_", " ")}</td>
                 <td className="td tabular-nums">{j.attempts}/{j.max_attempts}</td>
                 <td className="td text-red">{j.last_error ?? "-"}{j.model && <div className="text-xs text-muted">{j.model}</div>}</td>

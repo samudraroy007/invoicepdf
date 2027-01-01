@@ -1,6 +1,6 @@
 import { addAdmin, setAdminActive } from "@/app/admin/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Back, Notice, PageTitle } from "@/components/ui";
+import { Back, Badge, Notice, PageTitle } from "@/components/ui";
 import { requireAdmin, type Admin } from "@/lib/auth";
 import { day } from "@/lib/format";
 import { db, must } from "@/lib/supabase";
@@ -19,12 +19,12 @@ export default async function Admins(props: PageProps<"/admin/admins">) {
         <form action={addAdmin} className="card p-4 mb-6 flex flex-wrap items-end gap-3">
           <Back to="/admin/admins" />
           <label className="text-sm">
-            <span className="block mb-1 font-medium">Google email</span>
-            <input name="email" type="email" required className="input w-72" placeholder="name@gmail.com" />
+            <span className="mb-1.5 block font-medium">Google email</span>
+            <input name="email" type="email" required className="input w-72 max-w-full" placeholder="name@gmail.com" />
           </label>
           <label className="text-sm">
-            <span className="block mb-1 font-medium">Role</span>
-            <select name="role" className="input">
+            <span className="mb-1.5 block font-medium">Role</span>
+            <select name="role" className="input w-auto">
               <option value="admin">admin</option>
               <option value="superadmin">superadmin (can manage admins)</option>
             </select>
@@ -40,10 +40,10 @@ export default async function Admins(props: PageProps<"/admin/admins">) {
           </thead>
           <tbody>
             {admins.map((a) => (
-              <tr key={a.id}>
+              <tr key={a.id} className="hover:bg-side">
                 <td className="td">{a.email}{a.id === me.id && <span className="text-xs text-muted"> (you)</span>}</td>
                 <td className="td">{a.role}</td>
-                <td className="td">{a.is_active ? "active" : <span className="text-red">off</span>}</td>
+                <td className="td"><Badge value={a.is_active ? "active" : "off"} /></td>
                 <td className="td">{day(a.created_at)}</td>
                 <td className="td text-right">
                   {superadmin && a.id !== me.id && (

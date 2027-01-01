@@ -21,7 +21,7 @@ export default async function AuditLog() {
           </thead>
           <tbody>
             {logs.map((l) => (
-              <tr key={l.id}>
+              <tr key={l.id} className="hover:bg-side">
                 <td className="td whitespace-nowrap">{when(l.created_at)}</td>
                 <td className="td">{l.admin_users?.email ?? "-"}</td>
                 <td className="td font-mono text-xs">{l.action}</td>

@@ -45,10 +45,10 @@ function MfaContent() {
   };
 
   return (
-    <div className="w-full max-w-md">
-      <div className="card p-8 shadow-sm">
-        <h1 className="text-xl font-semibold text-center">Two-step verification</h1>
-        <p className="text-sm text-muted text-center mt-1 mb-6">
+    <div>
+      <div className="card p-6 shadow-sm sm:p-8">
+        <h1 className="text-xl font-semibold tracking-tight">Two-step verification</h1>
+        <p className="mt-1.5 mb-6 text-sm text-muted">
           {factor && !factor.enrolled
             ? "Scan this QR code with Google Authenticator, Authy or 1Password, then enter the 6-digit code."
             : "Enter the 6-digit code from your authenticator app."}
@@ -63,7 +63,7 @@ function MfaContent() {
         {factor?.qrCode && (
           <div className="mb-4 text-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={factor.qrCode} alt="Authenticator QR code" className="w-48 h-48 mx-auto" />
+            <img src={factor.qrCode} alt="Authenticator QR code" className="mx-auto size-48 rounded-lg bg-white p-2" />
             <p className="text-xs text-muted mt-2 break-all">
               Can&apos;t scan? Key: <code>{factor.secret}</code>
             </p>
@@ -100,7 +100,7 @@ function MfaContent() {
 
 export default function AdminMfa() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center">Loading...</div>}>
+    <Suspense fallback={<div className="text-center text-sm text-muted">Loading...</div>}>
       <MfaContent />
     </Suspense>
   );

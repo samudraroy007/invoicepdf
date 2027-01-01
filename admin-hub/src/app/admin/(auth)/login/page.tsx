@@ -3,6 +3,7 @@
 import { Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { clearAdminActivityClock, resetAdminActivityClock } from "@/hooks/useInactivityLogout";
+import { GoogleMark } from "@/components/GoogleMark";
 import { isSafeNextPath } from "@/lib/paths";
 
 function LoginContent() {
@@ -23,9 +24,9 @@ function LoginContent() {
   }, [router, params, safeNext]);
 
   return (
-    <div className="card w-full max-w-sm p-8 shadow-sm">
-      <h1 className="text-xl font-semibold text-center">InvoicePDF Admin</h1>
-      <p className="text-sm text-muted text-center mt-1 mb-6">Staff only. Sign in with your Google account.</p>
+    <div className="card p-6 shadow-sm sm:p-8">
+      <h1 className="text-xl font-semibold tracking-tight">InvoicePDF Admin</h1>
+      <p className="mt-1.5 mb-6 text-sm text-muted">Staff only. Sign in with your Google account.</p>
       {error && (
         <p role="alert" className="mb-4 rounded-lg bg-red-soft px-3 py-2 text-sm text-red">
           {error}
@@ -33,13 +34,13 @@ function LoginContent() {
       )}
       <button
         type="button"
-        className="btn w-full justify-center py-2"
+        className="btn w-full justify-center gap-2 py-2"
         onClick={() => {
           clearAdminActivityClock(); // the callback seeds a fresh one
           window.location.href = `/api/admin/login?provider=google${safeNext ? `&next=${encodeURIComponent(safeNext)}` : ""}`;
         }}
       >
-        Continue with Google
+        <GoogleMark /> Continue with Google
       </button>
     </div>
   );

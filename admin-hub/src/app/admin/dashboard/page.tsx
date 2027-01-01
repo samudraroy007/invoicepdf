@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PageTitle } from "@/components/ui";
+import { PageTitle, Section } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
 import { day } from "@/lib/format";
 import { db, must } from "@/lib/supabase";
@@ -23,36 +23,36 @@ export default async function Dashboard() {
     { label: "Pages this month", value: s.pages_this_month, sub: `${s.documents_today} documents uploaded today` },
     { label: "AI cost this month", value: `$${Number(s.ai_cost_this_month).toFixed(2)}`, sub: "all extraction attempts" },
     { label: "Jobs waiting", value: s.jobs_waiting, sub: "queued or running now" },
-    { label: "Failed jobs (24h)", value: s.jobs_failed_24h, sub: <Link href="/admin/jobs" className="underline">see failed jobs</Link>, bad: s.jobs_failed_24h > 0 },
+    { label: "Failed jobs (24h)", value: s.jobs_failed_24h, sub: <Link href="/admin/jobs" className="text-accent underline">see failed jobs</Link>, bad: s.jobs_failed_24h > 0 },
   ];
   return (
     <div>
       <PageTitle title="Dashboard" sub={<>Signed in as {admin.email} ({admin.role}). Days and months are UTC.</>} />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-3">
         {cards.map((c) => (
-          <div key={c.label} className="card p-5">
-            <div className={`text-3xl font-semibold tabular-nums ${c.bad ? "text-red" : ""}`}>{c.value.toLocaleString()}</div>
-            <div className="text-sm font-medium mt-1">{c.label}</div>
-            <div className="text-xs text-muted mt-0.5">{c.sub}</div>
+          <div key={c.label} className="card p-4">
+            <div className="text-sm text-muted">{c.label}</div>
+            <div className={`mt-1 font-mono text-2xl tracking-tight ${c.bad ? "text-red" : ""}`}>{c.value.toLocaleString()}</div>
+            <div className="text-xs text-muted">{c.sub}</div>
           </div>
         ))}
       </div>
-      <h2 className="mt-8 text-lg font-semibold">New customers per week</h2>
-      <p className="mt-1 mb-3 text-sm text-muted">Each customer counts once per column, in the week of their first time. Weeks start on Monday. Deleted accounts and plans given by an admin are not counted.</p>
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr><th className="th">Week of</th><th className="th">Signed up</th><th className="th">First upload</th><th className="th">First export</th><th className="th">Started paying</th></tr>
-          </thead>
-          <tbody className="tabular-nums">
-            {weeks.map((w) => (
-              <tr key={w.week}>
-                <td className="td">{day(w.week)}</td><td className="td">{w.signups}</td><td className="td">{w.first_uploads}</td><td className="td">{w.first_exports}</td><td className="td">{w.paid}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Section title="New customers per week" sub="Each customer counts once per column, in the week of their first time. Weeks start on Monday. Deleted accounts and plans given by an admin are not counted.">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr><th className="th">Week of</th><th className="th">Signed up</th><th className="th">First upload</th><th className="th">First export</th><th className="th">Started paying</th></tr>
+            </thead>
+            <tbody className="tabular-nums">
+              {weeks.map((w) => (
+                <tr key={w.week} className="hover:bg-side">
+                  <td className="td">{day(w.week)}</td><td className="td">{w.signups}</td><td className="td">{w.first_uploads}</td><td className="td">{w.first_exports}</td><td className="td">{w.paid}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
     </div>
   );
 }

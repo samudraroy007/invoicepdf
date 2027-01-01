@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { unblockEmail } from "@/app/admin/actions";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Back, Badge, Notice, PageTitle } from "@/components/ui";
+import { Back, Badge, Notice, PageTitle, Section } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
 import { day, param } from "@/lib/format";
 import { db, must } from "@/lib/supabase";
@@ -25,7 +26,10 @@ export default async function Customers(props: PageProps<"/admin/customers">) {
       <PageTitle title="Customers" sub="Newest first, up to 100. Pages are this UTC month." />
       <Notice sp={sp} />
       <form className="mb-4 flex gap-2">
-        <input name="q" defaultValue={q} placeholder="Search email or name" aria-label="Search customers" className="input w-72" />
+        <div className="relative w-full max-w-sm">
+          <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
+          <input name="q" defaultValue={q} placeholder="Search email or name" aria-label="Search customers" className="input rounded-full border-transparent pl-9" />
+        </div>
         <button className="btn">Search</button>
       </form>
       <div className="card overflow-x-auto">
@@ -37,7 +41,7 @@ export default async function Customers(props: PageProps<"/admin/customers">) {
             {rows.map((c) => (
               <tr key={c.user_id} className="hover:bg-side">
                 <td className="td">
-                  <Link href={`/admin/customers/${c.user_id}`} className="font-medium underline-offset-2 hover:underline">{c.email ?? c.user_id}</Link>
+                  <Link href={`/admin/customers/${c.user_id}`} className="font-medium hover:text-accent">{c.email ?? c.user_id}</Link>
                   {c.full_name && <div className="text-xs text-muted">{c.full_name}</div>}
                 </td>
                 <td className="td">
@@ -53,28 +57,30 @@ export default async function Customers(props: PageProps<"/admin/customers">) {
         </table>
       </div>
 
-      <h2 className="font-semibold mt-8 mb-2">Blocked emails</h2>
-      <p className="text-sm text-muted mb-2">These can never sign up or sign in again, with email or Google. Block one when deleting a customer.</p>
-      <div className="card overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead><tr><th className="th">Email</th><th className="th">Blocked</th><th className="th"><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>
-            {blocked.map((b) => (
-              <tr key={b.email}>
-                <td className="td">{b.email}</td>
-                <td className="td">{day(b.created_at)}</td>
-                <td className="td text-right">
-                  <form action={unblockEmail}>
-                    <input type="hidden" name="email" value={b.email} />
-                    <Back to="/admin/customers" />
-                    <ConfirmButton className="btn" message={`Let ${b.email} sign up again?`}>Unblock</ConfirmButton>
-                  </form>
-                </td>
-              </tr>
-            ))}
-            {blocked.length === 0 && <tr><td className="td text-muted" colSpan={3}>None.</td></tr>}
-          </tbody>
-        </table>
+      <div className="mt-6">
+        <Section title="Blocked emails" sub="These can never sign up or sign in again, with email or Google. Block one when deleting a customer.">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr><th className="th">Email</th><th className="th">Blocked</th><th className="th"><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {blocked.map((b) => (
+                  <tr key={b.email} className="hover:bg-side">
+                    <td className="td">{b.email}</td>
+                    <td className="td">{day(b.created_at)}</td>
+                    <td className="td text-right">
+                      <form action={unblockEmail}>
+                        <input type="hidden" name="email" value={b.email} />
+                        <Back to="/admin/customers" />
+                        <ConfirmButton className="btn" message={`Let ${b.email} sign up again?`}>Unblock</ConfirmButton>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+                {blocked.length === 0 && <tr><td className="td text-muted" colSpan={3}>None.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Section>
       </div>
     </div>
   );

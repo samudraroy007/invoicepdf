@@ -23,9 +23,9 @@ export default async function Subscriptions(props: PageProps<"/admin/subscriptio
     <div>
       <PageTitle title="Subscriptions" sub="Newest 200. Cancelling here works like the customer's own Cancel button." />
       <Notice sp={sp} />
-      <nav className="mb-4 flex gap-2" aria-label="Filter">
+      <nav className="mb-4 flex flex-wrap gap-2" aria-label="Filter">
         {FILTERS.map((f) => (
-          <Link key={f} href={`/admin/subscriptions?show=${f}`} aria-current={f === show ? "page" : undefined} className={f === show ? "btn-primary" : "btn"}>
+          <Link key={f} href={`/admin/subscriptions?show=${f}`} aria-current={f === show ? "page" : undefined} className={`capitalize ${f === show ? "btn-primary" : "btn"}`}>
             {f}
           </Link>
         ))}
@@ -37,9 +37,9 @@ export default async function Subscriptions(props: PageProps<"/admin/subscriptio
           </thead>
           <tbody>
             {subs.map((s) => (
-              <tr key={s.id}>
+              <tr key={s.id} className="hover:bg-side">
                 <td className="td">
-                  <Link href={`/admin/customers/${s.user_id}`} className="hover:underline">{emails.get(s.user_id) ?? s.user_id}</Link>
+                  <Link href={`/admin/customers/${s.user_id}`} className="hover:text-accent">{emails.get(s.user_id) ?? s.user_id}</Link>
                   <div className="font-mono text-xs text-muted">{s.provider_subscription_id}</div>
                 </td>
                 <td className="td">{s.plan} <span className="text-xs text-muted">({s.monthly_page_limit} pages)</span></td>

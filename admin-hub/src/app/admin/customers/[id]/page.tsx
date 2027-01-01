@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { cancelPlan, deleteCustomer, endPlanNow, grantPlan, resetPageLimit } from "@/app/admin/actions";
 import type { Customer } from "@/app/admin/customers/page";
 import { ConfirmButton } from "@/components/ConfirmButton";
-import { Back, Badge, Notice, PageTitle } from "@/components/ui";
+import { Back, Badge, Notice, PageTitle, Section } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
 import { day, when } from "@/lib/format";
 import { MANUAL_PLAN_ID, PLAN_PAGES } from "@/lib/plans";
@@ -70,9 +70,8 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
         </p>
       </div>
 
-      <section>
-        <h2 className="font-semibold mb-2">Page limit</h2>
-        <form action={resetPageLimit} className="card flex flex-wrap items-center gap-3 p-4">
+      <Section title="Page limit">
+        <form action={resetPageLimit} className="flex flex-wrap items-center gap-3 p-4">
           <input type="hidden" name="user_id" value={id} />
           <Back to={here} />
           <p className="flex-1 text-sm">
@@ -81,42 +80,40 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
           </p>
           <ConfirmButton className="btn-primary" message={`Reset ${c.email}'s page limit for this month?`}>Reset page limit</ConfirmButton>
         </form>
-      </section>
+      </Section>
 
-      <section>
-        <h2 className="font-semibold mb-2">{given ? "Change given plan" : "Give a plan"}</h2>
+      <Section title={given ? "Change given plan" : "Give a plan"}>
         {live && !given ? (
-          <p className="text-sm text-muted">They pay through Razorpay. Use End now below first if you want to give them a plan instead.</p>
+          <p className="p-4 text-sm text-muted">They pay through Razorpay. Use End now below first if you want to give them a plan instead.</p>
         ) : (
-          <form action={grantPlan} className="card flex flex-wrap items-end gap-3 p-4">
+          <form action={grantPlan} className="flex flex-wrap items-end gap-3 p-4">
             <input type="hidden" name="user_id" value={id} />
             <Back to={here} />
             <label className="text-sm">
               Plan
-              <select name="plan" defaultValue={given?.plan ?? "pro"} className="input mt-1 block">
+              <select name="plan" defaultValue={given?.plan ?? "pro"} className="input mt-1.5 block w-auto">
                 {Object.entries(PLAN_PAGES).map(([p, n]) => <option key={p} value={p}>{p} ({n} pages / month)</option>)}
               </select>
             </label>
             <label className="text-sm">
               Premium until (UTC, end of day)
-              <input type="date" name="until" required defaultValue={defaultUntil} min={new Date().toISOString().slice(0, 10)} className="input mt-1 block" />
+              <input type="date" name="until" required defaultValue={defaultUntil} min={new Date().toISOString().slice(0, 10)} className="input mt-1.5 block w-auto" />
             </label>
             <button type="submit" className="btn-primary">{given ? "Save" : "Give plan"}</button>
             <p className="w-full text-xs text-muted">Free, no Razorpay charge. It ends by itself on that date and they go back to the free allowance.</p>
           </form>
         )}
-      </section>
+      </Section>
 
-      <section>
-        <h2 className="font-semibold mb-2">Subscriptions</h2>
-        <div className="card overflow-x-auto">
+      <Section title="Subscriptions">
+        <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr><th className="th">Plan</th><th className="th">Status</th><th className="th">Pages / month</th><th className="th">Period ends</th><th className="th">Razorpay id</th><th className="th"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {subs.map((s) => (
-                <tr key={s.id}>
+                <tr key={s.id} className="hover:bg-side">
                   <td className="td">{s.plan}</td>
                   <td className="td"><Badge value={s.status} />{s.cancel_at_period_end && <div className="text-xs text-muted">cancels at period end</div>}</td>
                   <td className="td tabular-nums">{s.monthly_page_limit}</td>
@@ -151,20 +148,18 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
             </tbody>
           </table>
         </div>
-      </section>
+      </Section>
 
-      <section>
-        <h2 className="font-semibold mb-2">Payments</h2>
-        <p className="text-sm text-muted mb-2">Live from Razorpay: every invoice on their subscriptions and the payment for it.</p>
-        {txns.error && <p role="alert" className="mb-2 rounded-lg bg-red-soft px-3 py-2 text-sm text-red">Couldn&apos;t load from Razorpay: {txns.error}</p>}
-        <div className="card overflow-x-auto">
+      <Section title="Payments" sub="Live from Razorpay: every invoice on their subscriptions and the payment for it.">
+        {txns.error && <p role="alert" className="border-b border-line bg-red-soft px-4 py-2 text-sm text-red">Couldn&apos;t load from Razorpay: {txns.error}</p>}
+        <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr><th className="th">Date</th><th className="th">Amount</th><th className="th">Status</th><th className="th">Period</th><th className="th">Payment</th><th className="th">Refunded</th><th className="th">Receipt</th></tr>
             </thead>
             <tbody>
               {txns.rows.map(({ inv, pay }) => (
-                <tr key={inv.id}>
+                <tr key={inv.id} className="hover:bg-side">
                   <td className="td">{when(unix(inv.paid_at ?? inv.issued_at ?? inv.created_at))}</td>
                   <td className="td tabular-nums">{money(inv.amount, inv.currency)}{inv.amount_paid !== inv.amount && <div className="text-xs text-muted">paid {money(inv.amount_paid, inv.currency)}</div>}</td>
                   <td className="td"><Badge value={inv.status} /></td>
@@ -174,22 +169,22 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
                     <div className="font-mono text-xs text-muted">{inv.subscription_id} · {inv.id}</div>
                   </td>
                   <td className="td tabular-nums">{pay?.amount_refunded ? <>{money(pay.amount_refunded, inv.currency)} <span className="text-xs text-muted">{pay.refund_status}</span></> : "-"}</td>
-                  <td className="td">{inv.short_url ? <a href={inv.short_url} target="_blank" rel="noreferrer" className="hover:underline">Open</a> : "-"}</td>
+                  <td className="td">{inv.short_url ? <a href={inv.short_url} target="_blank" rel="noreferrer" className="hover:text-accent">Open</a> : "-"}</td>
                 </tr>
               ))}
               {!txns.error && txns.rows.length === 0 && <tr><td className="td text-muted" colSpan={7}>No payments.</td></tr>}
             </tbody>
           </table>
         </div>
+      </Section>
 
-        <h3 className="font-semibold mt-6 mb-2">Billing events</h3>
-        <p className="text-sm text-muted mb-2">What Razorpay told us, newest 100 (charges, failures, cancellations).</p>
-        <div className="card overflow-x-auto">
+      <Section title="Billing events" sub="What Razorpay told us, newest 100 (charges, failures, cancellations).">
+        <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr><th className="th">Received</th><th className="th">Event</th><th className="th">Subscription status</th><th className="th">Problem</th></tr></thead>
             <tbody>
               {events.map((e, i) => (
-                <tr key={i}>
+                <tr key={i} className="hover:bg-side">
                   <td className="td">{when(e.received_at)}</td>
                   <td className="td">{e.event_type}</td>
                   <td className="td"><Badge value={e.payload?.payload?.subscription?.entity?.status} /></td>
@@ -200,18 +195,17 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
             </tbody>
           </table>
         </div>
-      </section>
+      </Section>
 
-      <section>
-        <h2 className="font-semibold mb-2">Latest documents</h2>
-        <div className="card overflow-x-auto">
+      <Section title="Latest documents">
+        <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr><th className="th">File</th><th className="th">Kind</th><th className="th">Pages</th><th className="th">Status</th><th className="th">Uploaded</th></tr>
             </thead>
             <tbody>
               {docs.map((d) => (
-                <tr key={d.id}>
+                <tr key={d.id} className="hover:bg-side">
                   <td className="td">{d.file_name}{d.error && <div className="text-xs text-red">{d.error}</div>}</td>
                   <td className="td">{d.kind.replace("_", " ")}</td>
                   <td className="td tabular-nums">{d.pages}</td>
@@ -223,11 +217,10 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
             </tbody>
           </table>
         </div>
-      </section>
+      </Section>
 
-      <section>
-        <h2 className="font-semibold mb-2 text-red">Delete customer</h2>
-        <form action={deleteCustomer} className="card space-y-3 p-4">
+      <Section title="Delete customer" tone="text-red">
+        <form action={deleteCustomer} className="space-y-3 p-4">
           <input type="hidden" name="user_id" value={id} />
           <Back to={here} />
           <p className="text-sm">
@@ -235,17 +228,17 @@ export default async function CustomerDetail(props: PageProps<"/admin/customers/
             first, so they aren&apos;t charged again. This can&apos;t be undone.
           </p>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="block" /> Also block this email forever (no new account, with email or Google)
+            <input type="checkbox" name="block" className="accent-accent" /> Also block this email forever (no new account, with email or Google)
           </label>
           <label className="block text-sm">
             Type <strong>{c.email}</strong> to confirm
-            <input name="confirm" required autoComplete="off" className="input mt-1 block w-80" />
+            <input name="confirm" required autoComplete="off" className="input mt-1.5 block w-80 max-w-full" />
           </label>
           <ConfirmButton className="btn-danger" message={`Permanently delete ${c.email} and all their data? This can't be undone.`}>
             Delete customer
           </ConfirmButton>
         </form>
-      </section>
+      </Section>
     </div>
   );
 }
