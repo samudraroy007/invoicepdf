@@ -289,6 +289,7 @@ test("the dispatcher re-checks payments every run, and a failure there never sto
 // 11
 test("redundant dispatches and the extra runs they start never run a job twice or more than the cap at once", async () => {
   const ds = [await enqueued(USER_A), await enqueued(USER_A), await enqueued(USER_B)];
+  await new Promise((r) => setTimeout(r, 5)); // a job queued this very millisecond is not due yet
   const outs = await Promise.all([dispatchHandler(), dispatchHandler()]);
   assert.deepEqual(outs.map((r) => r.status), [200, 200]);
   const starts = triggered.reduce((a, b) => a + b, 0);
