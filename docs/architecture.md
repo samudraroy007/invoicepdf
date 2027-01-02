@@ -69,10 +69,14 @@ Pre-existing nit: `friendly()` in `lib/pipeline.ts` falls back to the raw error 
 Built as below. Plans: `scripts/razorpay-plans.mjs` → `lib/razorpay-plans.json` (one Razorpay plan per priceKey, tagged
 `notes.app = invoicepdf` because the Razorpay account is shared). Page limits: the plan's `monthly_page_limit`, or
 `FREE_MONTHLY_PAGES` without one, passed to the existing database limit (UTC calendar month, not the billing period).
-Plan changes keep the subscription's region and currency; upgrades apply now, downgrades and interval switches at renewal.
-Razorpay refuses plan changes on subscriptions paid by an Indian card, UPI Autopay or eMandate. So with a rupee plan, an upgrade
-(or adding the bank add-on) opens checkout for a new subscription whose `notes.replaces` names the old one; once it is paid, the
-webhook cancels the old one and refunds its unused part. Downgrades and interval switches there: cancel and resubscribe.
+Plan changes keep the subscription's region and currency. An upgrade (or adding the bank add-on) opens checkout for a new
+subscription whose `notes.upgrade_of` names the old one (`upgradeOffer`): the difference for the days left is an upfront add-on, and
+`start_at` is the old renewal date. Once that is paid (`authenticated`), the webhook cancels the old one and the new plan runs the rest
+of its period. It stays `authenticated` until the first renewal. This works for every payment method, where Razorpay's own plan change
+doesn't (Indian cards, UPI Autopay, eMandate). No upgrade in the last 36 hours before a renewal (Razorpay may already be collecting it).
+If a replaced plan is charged anyway, or an upgrade is paid twice, the webhook refunds it. Downgrades and interval switches are booked
+for the renewal where Razorpay allows it (`canSwitch`); otherwise cancel and choose again. Expired documents are kept for the
+current plan's period before the sweep deletes them.
 
 1. Server creates a Razorpay subscription for a plan → returns `subscription_id` → browser opens Razorpay Checkout.
 2. The browser's success callback grants **nothing**. It only shows "activating…" and may ask the server to re-fetch the subscription from Razorpay's API (server to server).
@@ -82,11 +86,12 @@ webhook cancels the old one and refunds its unused part. Downgrades and interval
    - apply to `subscriptions` only if the event is newer than `last_event_at` (webhooks can arrive out of order).
 4. Events to handle: `subscription.authenticated`, `.activated`, `.charged` (renewal: move the period forward), `.pending` (payment failing, retrying), `.halted` (retries exhausted: revoke), `.cancelled`, `.completed`, `.paused`, `.resumed`, `.updated`.
    Paying twice: subscribe checks the earlier unpaid checkout with Razorpay first (refuses if paid, opens it again for the same plan, else cancels it). If a second subscription is still authorised or charged while another is live, the webhook cancels it, refunds the charge and alerts. A plan given by an admin is not a second plan: checkout is open to its holder, and the webhook ends it once the new plan is paid.
-5. Entitlement check (server-side, before enqueueing a job): a live subscription with `current_period_end > now()`, and `sum(usage_records.pages)` for the current period plus this upload's pages ≤ `monthly_page_limit`.
+5. Entitlement check (server-side, before enqueueing a job): a live subscription with `current_period_end > now()` (plus 3 days while a renewal is being collected), and `sum(usage_records.pages)` for the current period plus this upload's pages ≤ `monthly_page_limit`.
 6. Decide later: the free tier, the grace policy while `pending`, and which payment methods (UPI Autopay / cards / eMandate) your Razorpay account supports for subscriptions.
 7. Missed webhooks: every 5 minutes the dispatcher runs `lib/payment-recheck.ts`. It asks Razorpay about subscriptions still
    `created` or `authenticated` (5 minutes to 7 days old, at most 40 per run) and lists paid top-up orders of the last 3 days
    that added no pages, applies both through `applyEvent` (the webhook's own code) and sends an alert when it fixed one.
+   It also asks about plans whose period ended over an hour ago with no word of the renewal.
    Event ids are fixed (`recheck:…`), so repeating it changes nothing. A recovered top-up counts for the month it is recovered in.
 
 ### Regional pricing (Stage 5: display only)

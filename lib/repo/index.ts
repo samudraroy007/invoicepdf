@@ -56,7 +56,7 @@ export interface Repo {
   /** Sets the expiry of the owner's documents among `ids` to `until`; returns the ids changed. Never bumps their version. */
   extendDocuments(userId: string, ids: string[], until: string): Promise<string[]>;
   /** For the retention sweep only (server-side, across owners): up to `limit` documents that expired before `before`. */
-  listExpired(before: string, limit: number): Promise<{ userId: string; id: string }[]>;
+  listExpired(before: string, limit: number): Promise<{ userId: string; id: string; createdAt: string }[]>;
   /** The owner's exports, newest first. */
   listExports(userId: string): Promise<ExportRecord[]>;
   addExport(record: ExportRecord): Promise<void>;

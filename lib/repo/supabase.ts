@@ -388,9 +388,9 @@ export function createSupabaseRepo(client: () => SupabaseClient): Repo {
 
     async listExpired(before, limit) {
       const op = "list_expired"; // the one query across owners: it only feeds the sweep, which deletes per owner
-      const rows = await run<{ id: string; user_id: string }[]>(op, db().from("documents").select("id,user_id")
+      const rows = await run<{ id: string; user_id: string; created_at: string }[]>(op, db().from("documents").select("id,user_id,created_at")
         .lt("expires_at", iso(before)).limit(limit));
-      return (rows ?? []).map((r) => ({ userId: r.user_id, id: r.id }));
+      return (rows ?? []).map((r) => ({ userId: r.user_id, id: r.id, createdAt: r.created_at }));
     },
 
     async listExports(userId) {

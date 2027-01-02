@@ -9,9 +9,9 @@ import { workspaceDb } from "../lib/owner.ts";
 import { PERKS } from "../lib/pricing.ts";
 import { repo } from "../lib/repo/index.ts";
 import { createSupabaseRepo } from "../lib/repo/supabase.ts";
-import { expiresSoon, expiryFrom, RETENTION_DAYS, timeLeft } from "../lib/retention.ts";
+import { expiresSoon, expiryFrom, keptUntil, RETENTION_DAYS, timeLeft } from "../lib/retention.ts";
 import type { Doc } from "../lib/schema.ts";
-import { sweepExpired } from "../lib/sweep.ts";
+import { sweepDeps, sweepExpired } from "../lib/sweep.ts";
 import fs from "node:fs";
 import { pgrest } from "./postgrest.ts";
 import { migrate } from "./pglite.ts";
@@ -92,6 +92,28 @@ test("sweep: deletes only expired documents and their PDFs, for every owner; a l
   assert.ok(stored(legacy.id)!.expiresAt! > new Date().toISOString(), "legacy documents get a full period, not deletion");
   assert.equal(fs.existsSync(pdfPath(a.id)), false);
   assert.equal(fs.existsSync(pdfPath(live.id)), true);
+});
+
+test("sweep: a document uploaded before an upgrade is kept for the plan's period, and nothing is deleted when the plan can't be read", async () => {
+  const at = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+  const young = doc(USER_A, { createdAt: at(4), expiresAt: at(1) }), old = doc(USER_A, { createdAt: at(400), expiresAt: at(1) });
+  const free = doc(USER_B, { createdAt: at(4), expiresAt: at(1) });
+  mutateStore((db) => void db.documents.push(young, old, free));
+  const real = sweepDeps.days;
+  try {
+    sweepDeps.days = async () => { throw new Error("database down"); };
+    assert.equal(await sweepExpired(), 0);
+    assert.ok(stored(young.id) && stored(old.id) && stored(free.id));
+    sweepDeps.days = async (owner) => (owner === USER_A ? 365 : RETENTION_DAYS);
+    assert.equal(await sweepExpired(), 2);
+  } finally {
+    sweepDeps.days = real;
+  }
+  assert.equal(stored(old.id), undefined);
+  assert.equal(stored(free.id), undefined);
+  assert.equal(stored(young.id)?.expiresAt, expiryFrom(Date.parse(young.createdAt), 365));
+  assert.equal(keptUntil(young, 365), expiryFrom(Date.parse(young.createdAt), 365), "the page shows the same date");
+  assert.equal(keptUntil({ createdAt: at(4), expiresAt: at(-500) }, 365), keptUntil({ createdAt: at(4), expiresAt: at(-500) }, 3), "never shortened");
 });
 
 // ---------- Supabase: the real migration's default and triggers ----------

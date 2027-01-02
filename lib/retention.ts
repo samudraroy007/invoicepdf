@@ -10,6 +10,12 @@ const DAY_MS = 86_400_000;
 /** The expiry for a document uploaded, or extended, at `now`: `days` later. Extending never stacks. */
 export const expiryFrom = (now = Date.now(), days = RETENTION_DAYS) => new Date(now + days * DAY_MS).toISOString();
 
+/** When a document is really deleted: its own expiry, or later if the owner's plan now keeps it longer (lib/sweep.ts applies the same rule). */
+export const keptUntil = (d: { createdAt: string; expiresAt?: string }, days: number) => {
+  const byPlan = expiryFrom(Date.parse(d.createdAt), days);
+  return d.expiresAt && Date.parse(d.expiresAt) < Date.parse(byPlan) ? byPlan : d.expiresAt;
+};
+
 /** "6 days", "23 hours", "40 minutes" or "less than a minute" until `expiresAt`; "now" once it has passed. */
 export function timeLeft(expiresAt: string, now = Date.now()) {
   const ms = Date.parse(expiresAt) - now;

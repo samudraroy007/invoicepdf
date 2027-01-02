@@ -7,7 +7,7 @@ import type { Client, Doc, ExportFormat, ExportTemplate } from "@/lib/schema";
 import type { SortDir, SortKey } from "@/lib/doc-sort";
 import { HoverLink, LinkBusy, StatusBadge } from "./bits";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { RETENTION_DAYS } from "@/lib/retention";
+import { keptUntil, RETENTION_DAYS } from "@/lib/retention";
 import { DeletesIn, extendDocuments } from "./Retention";
 import { exportCheck, issueKind } from "@/lib/review";
 
@@ -166,12 +166,12 @@ export function DocumentsTable({ docs, sort, dir, sortHrefs, empty, days, client
                     {/* Below xl only this column is visible without scrolling, so status and duplicate flags repeat here. */}
                     <div className="max-w-48 truncate text-xs font-normal text-muted xl:hidden">{d.fileName}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1 font-normal xl:hidden"><StatusBadge status={d.status} /><DupTag doc={d} /></div>
-                    <div className="text-xs font-normal text-muted xl:hidden"><DeletesIn expiresAt={d.expiresAt} prefix="Deletes in " /></div>
+                    <div className="text-xs font-normal text-muted xl:hidden"><DeletesIn expiresAt={keptUntil(d, days)} prefix="Deletes in " /></div>
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{d.invoice?.invoiceNumber ?? "—"}</td>
                   <td className="px-3 py-3 whitespace-nowrap">{shortDate(d.invoice?.invoiceDate)}</td>
                   <td className="px-3 py-3 whitespace-nowrap text-muted">{shortDate(d.createdAt)}</td>
-                  <td className="px-3 py-3 whitespace-nowrap text-muted"><DeletesIn expiresAt={d.expiresAt} /></td>
+                  <td className="px-3 py-3 whitespace-nowrap text-muted"><DeletesIn expiresAt={keptUntil(d, days)} /></td>
                   <td className="px-3 py-3"><StatusBadge status={d.status} /></td>
                   <td className="px-3 py-3 text-muted">
                     {d.invoice ? d.issues.length || "None" : "—"}

@@ -1,3 +1,4 @@
+import { keptUntil } from "@/lib/retention";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ExternalLink } from "lucide-react";
@@ -30,7 +31,7 @@ export default async function StatementPage({ params }: PageProps<"/app/statemen
           <a href={`/api/documents/${doc.id}/file`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">Open PDF <ExternalLink className="size-3.5" aria-hidden /></a>
         </p>
       </div>
-      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} days={ws.perks.retentionDays} />
+      <RetentionNotice id={doc.id} expiresAt={keptUntil(doc, ws.perks.retentionDays)} days={ws.perks.retentionDays} />
       {doc.status === "failed" && <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red"><strong>Reading failed.</strong> {doc.error}</div>}
       {busy && (
         <div className="card space-y-5 p-8" role="status">

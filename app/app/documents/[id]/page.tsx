@@ -1,3 +1,4 @@
+import { keptUntil } from "@/lib/retention";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, ExternalLink, Info } from "lucide-react";
@@ -43,7 +44,7 @@ export default async function DocumentPage({ params }: PageProps<"/app/documents
         <div className="ml-auto"><DocumentActions id={doc.id} fileName={doc.fileName} hasData={!!doc.invoice} processing={busy || !!hold} corrections={doc.review?.corrections.length ?? 0} /></div>
       </div>
 
-      <RetentionNotice id={doc.id} expiresAt={doc.expiresAt} days={ws.perks.retentionDays} />
+      <RetentionNotice id={doc.id} expiresAt={keptUntil(doc, ws.perks.retentionDays)} days={ws.perks.retentionDays} />
 
       {doc.status === "failed" && (
         <div role="alert" className="rounded-xl bg-red-soft p-4 text-sm text-red">

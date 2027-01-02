@@ -19,8 +19,8 @@ import { repo } from "@/lib/repo";
 import { listMembers } from "@/lib/team";
 import { PageHeader, PreviewNote } from "@/components/ui";
 import { PLANS } from "@/lib/pricing";
-import { MANUAL_PLAN_ID } from "@/lib/billing";
-import { billingDate, shownSubscription } from "@/lib/razorpay";
+import { MANUAL_PLAN_ID, periodEndDate } from "@/lib/billing";
+import { shownSubscription } from "@/lib/razorpay";
 import { authConfigured } from "@/lib/supabase/config";
 import { currentUser, supabaseServer } from "@/lib/supabase/server";
 import { cookies, headers } from "next/headers";
@@ -76,7 +76,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/app/set
   const host = (await headers()).get("host");
   const origin = host ? `${host.startsWith("localhost") ? "http" : "https"}://${host}` : "";
   const upsell = (what: string) => <p className="text-sm text-muted">{what} <Link href="/app/billing" className="text-accent hover:underline">See plans</Link></p>;
-  const end = billingDate(sub?.current_period_end ?? null);
+  const end = periodEndDate(sub);
   const accountingResult = (await cookies()).get("accounting_result")?.value ?? null;
   const passwordUpdated = (await searchParams).password === "updated";
   return (

@@ -125,3 +125,51 @@ test("Razorpay being down for top-ups doesn't stop subscriptions being fixed", a
   assert.equal(await recheckPayments(client, async (m, p) => { if (p.startsWith("/orders")) throw new Error("down"); return api(m, p); }), 1);
   assert.equal(await status("sub_A"), "active");
 });
+
+test("a paid upgrade whose webhook never came: switched once, renewal date kept; cancelled later, it stays until then", async () => {
+  await add("sub_old", "active", "9 days");
+  await db.query("update public.subscriptions set current_period_start = now() - interval '9 days', current_period_end = now() + interval '21 days'");
+  await add("sub_up");
+  const start_at = S() + 21 * 86400;
+  remote.sub_up = { status: "authenticated", paid_count: 0, current_start: null, current_end: null, start_at, notes: { ...notes, upgrade_of: "sub_old" } };
+  assert.equal(await run(), 1);
+  assert.deepEqual([await status("sub_old"), await status("sub_up")], ["cancelled", "authenticated"]);
+  assert.ok(calls.includes("POST /subscriptions/sub_old/cancel"));
+  const row = async () => (await db.query<{ current_period_end: Date; cancel_at_period_end: boolean }>("select * from public.subscriptions where provider_subscription_id = 'sub_up'")).rows[0];
+  assert.equal((await row()).current_period_end.getTime(), start_at * 1000);
+  assert.equal(await run(), 0, "nothing left to fix");
+  await db.query("update public.subscriptions set created_at = now() - interval '1 day' where provider_subscription_id = 'sub_up'");
+  remote.sub_up.status = "cancelled";
+  await run();
+  await run();
+  assert.deepEqual([await status("sub_up"), (await row()).cancel_at_period_end], ["authenticated", true]);
+});
+
+test("renewals whose message never came: paid, failed and ended ones are all found, each month anew; one still being collected is left alone", async () => {
+  const day = 86400;
+  const due = (ago: string) => db.query(`update public.subscriptions set current_period_start = now() - interval '31 days', current_period_end = now() - interval '${ago}'`);
+  const end = async () => (await db.query<{ current_period_end: Date }>("select current_period_end from public.subscriptions where provider_subscription_id = 'sub_A'")).rows[0].current_period_end.getTime() / 1000;
+  await add("sub_A", "active", "90 days");
+  await due("2 hours");
+  const was = Math.floor(await end());
+  remote.sub_A = { status: "active", paid_count: 1, current_start: was - 30 * day, current_end: was };
+  assert.equal(await run(), 0, "still being collected");
+  assert.equal(await status("sub_A"), "active");
+  for (let month = 2; month <= 3; month++) {
+    await due("2 hours");
+    const next = Math.floor(await end()) + 30 * day;
+    remote.sub_A = { status: "active", paid_count: month, current_start: next - 30 * day, current_end: next };
+    invoices.sub_A = [{ status: "paid", payment_id: `pay_${month}` }];
+    assert.equal(await run(), 1, `month ${month}`);
+    assert.equal(await end(), next);
+    assert.equal(await run(), 0);
+  }
+  assert.ok(!calls.some((c) => c.includes("refund")), "a real renewal is never refunded");
+  for (const outcome of ["halted", "cancelled"]) {
+    await db.query("update public.subscriptions set status = 'active'");
+    await due("3 hours");
+    remote.sub_A = { ...remote.sub_A, status: outcome, current_end: was };
+    await run();
+    assert.equal(await status("sub_A"), outcome);
+  }
+});

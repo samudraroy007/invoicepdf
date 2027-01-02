@@ -2,7 +2,7 @@
 // Run every 5 minutes by the scheduled dispatcher (netlify/dispatch.ts). Safe to repeat: every event id is fixed.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alert } from "./alert.ts";
-import { APP_TAG, applyEvent, LIVE_STATUSES, type Entity, type OrderEntity, type SubscriptionRow } from "./billing.ts";
+import { APP_TAG, applyEvent, LIVE_STATUSES, MANUAL_PLAN_ID, type Entity, type OrderEntity, type SubscriptionRow } from "./billing.ts";
 import { toRepoError } from "./repo/errors.ts";
 
 type Api = (method: "GET" | "POST", path: string, body?: unknown) => Promise<unknown>;
@@ -11,6 +11,8 @@ const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 const WAIT_MS = 5 * MINUTE;
 /** shortcut: a checkout paid more than 7 days after it was opened is not re-checked; widen this if that is ever seen. */
 const SUBSCRIPTION_WINDOW_MS = 7 * DAY;
+/** A renewal is normally collected and reported within hours; the plan stays on for 3 days meanwhile (lib/billing.ts). */
+const RENEWAL_WAIT_MS = 60 * MINUTE;
 /** Razorpay retries a webhook for 24 hours. */
 const ORDER_WINDOW_MS = 3 * DAY;
 const MAX_SUBSCRIPTIONS = 40, PARALLEL = 5, ORDER_PAGE = 100, MAX_ORDER_PAGES = 10;
@@ -22,7 +24,7 @@ const log = (event: string, f: Record<string, unknown> = {}) => console.info(`[r
 /** Returns how many paid subscriptions and top-ups it had to fix. */
 export async function recheckPayments(client: () => SupabaseClient, api: Api, now = Date.now()): Promise<number> {
   const stopAt = Date.now() + BUDGET_MS;
-  const post = (path: string, body: unknown) => api("POST", path, body);
+  const post = (path: string, body?: unknown) => api(body === undefined ? "GET" : "POST", path, body);
   let fixed = 0;
   const attempt = async (what: string, fn: () => Promise<boolean>) => {
     try {
@@ -43,9 +45,14 @@ export async function recheckPayments(client: () => SupabaseClient, api: Api, no
     .lt("created_at", new Date(now - WAIT_MS).toISOString()).gt("created_at", new Date(now - SUBSCRIPTION_WINDOW_MS).toISOString())
     .order("created_at", { ascending: false }).limit(1000);
   if (error) throw toRepoError("recheck_subscriptions", error);
+  // Renewals: the period is over, but no event said that it was paid, failed or ended.
+  const over = await client().from("subscriptions").select("*").in("status", ["authenticated", "active", "pending"]).neq("provider_plan_id", MANUAL_PLAN_ID)
+    .lt("current_period_end", new Date(now - RENEWAL_WAIT_MS).toISOString()).order("current_period_end", { ascending: false }).limit(1000);
+  if (over.error) throw toRepoError("recheck_renewals", over.error);
+  const renewals = over.data as SubscriptionRow[];
   // Most are abandoned checkouts. The last hour's come first; the rest take turns at random, so none is always left out.
-  const turn = (s: SubscriptionRow) => (now - Date.parse(s.created_at) < 60 * MINUTE ? 0 : 1 + Math.random());
-  const due = (data as SubscriptionRow[]).map((s) => ({ s, t: turn(s) })).sort((a, b) => a.t - b.t).slice(0, MAX_SUBSCRIPTIONS).map((x) => x.s);
+  const turn = (s: SubscriptionRow) => (now - Date.parse(s.created_at) < 60 * MINUTE || now - Date.parse(s.current_period_end ?? "") < DAY ? 0 : 1 + Math.random());
+  const due = [...renewals, ...(data as SubscriptionRow[]).filter((s) => !renewals.some((r) => r.id === s.id))].map((s) => ({ s, t: turn(s) })).sort((a, b) => a.t - b.t).slice(0, MAX_SUBSCRIPTIONS).map((x) => x.s);
 
   await attempt("top-up", async () => (await recheckOrders(client, api, now, stopAt)) > 0);
   for (let i = 0; i < due.length && Date.now() < stopAt; i += PARALLEL)
@@ -53,14 +60,16 @@ export async function recheckPayments(client: () => SupabaseClient, api: Api, no
   return fixed;
 }
 
-async function recheckSubscription(client: () => SupabaseClient, api: Api, post: (path: string, body: unknown) => Promise<unknown>, row: SubscriptionRow): Promise<boolean> {
+async function recheckSubscription(client: () => SupabaseClient, api: Api, post: (path: string, body?: unknown) => Promise<unknown>, row: SubscriptionRow): Promise<boolean> {
   const id = encodeURIComponent(row.provider_subscription_id);
   // Taken before asking, so an event that happens after the answer is never treated as older than it.
   const created_at = Math.floor(Date.now() / 1000);
   const entity = (await api("GET", `/subscriptions/${id}`)) as Entity;
-  if (!entity.status || entity.status === row.status) return false;
+  const renewed = !!row.current_period_end && (entity.current_end ?? 0) * 1000 > Date.parse(row.current_period_end);
+  if (!entity.status || (entity.status === row.status && !renewed)) return false;
+  const period = row.current_period_end ? `:${Date.parse(row.current_period_end) / 1000}` : ""; // one id per renewal
   const apply = (event: string, payment?: { id: string }) =>
-    applyEvent(client, `recheck:${row.provider_subscription_id}:${event}`, { event, created_at, payload: { subscription: { entity }, ...(payment && { payment: { entity: payment } }) } }, post);
+    applyEvent(client, `recheck:${row.provider_subscription_id}:${event}${period}`, { event, created_at, payload: { subscription: { entity }, ...(payment && { payment: { entity: payment } }) } }, post);
 
   let paid: string | undefined;
   if (entity.paid_count) {

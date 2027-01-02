@@ -70,7 +70,7 @@ export const USD_PRICES: Record<PlanId, Record<Tier, number>> = {
   api: { 1: 199, 2: 199, 3: 199, 4: 199 }, // one price everywhere, like rival API plans
 };
 
-/** One-time page top-up: this many pages, usable until the end of the UTC month it was bought in. Paid plans only. */
+/** One-time page top-up: this many pages, usable in the UTC month it was bought in; unused ones carry over one month. Paid plans only. */
 export const TOPUP_PAGES = 100;
 export const TOPUP_USD: Record<Tier, number> = { 1: 25, 2: 18, 3: 14, 4: 10 };
 export const TOPUP_LOCAL: Partial<Record<string, number>> = { IN: 1_299, GB: 20 };

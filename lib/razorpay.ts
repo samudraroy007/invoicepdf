@@ -27,9 +27,6 @@ export async function pageLimit(userId: string) {
   return pageAllowance(billingDb.client, userId);
 }
 
-/** "Mar 5, 2027", in UTC like the rest of billing. */
-export const billingDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }) : null);
-
 /** Billable pages recorded this UTC month (what the limit counts), or null on the local store. */
 export async function recordedPagesThisMonth(userId: string): Promise<number | null> {
   if (userId === LOCAL_OWNER || (process.env.DATA_STORE || defaultStore()) !== "supabase") return null;

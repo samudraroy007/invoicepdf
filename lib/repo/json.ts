@@ -167,7 +167,7 @@ export const jsonRepo: Repo = {
     let docs = load().documents;
     // Documents stored before retention existed get a full period from now, like the database migration gives them.
     if (docs.some((d) => !d.expiresAt)) docs = mutate((db) => (db.documents.forEach((d) => void (d.expiresAt ??= expiryFrom())), db.documents));
-    return docs.filter((d) => d.userId && d.expiresAt! < before).slice(0, limit).map((d) => ({ userId: d.userId, id: d.id }));
+    return docs.filter((d) => d.userId && d.expiresAt! < before).slice(0, limit).map((d) => ({ userId: d.userId, id: d.id, createdAt: d.createdAt }));
   },
   async listExports(userId) {
     return load().exports.filter((e) => e.userId === userId);

@@ -31,13 +31,13 @@ const showMonthly = "group-has-[[value=yearly]:checked]:hidden";
 const toggleOption = "cursor-pointer rounded-full px-4 py-1.5 text-sm font-medium text-muted transition has-[:checked]:bg-ink has-[:checked]:text-panel has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent has-[:focus-visible]:ring-offset-2";
 
 /** The three plan cards with a Monthly | Yearly toggle that only changes the prices. `action` renders each card's button; marketing pages default to sign-up. */
-export function PlanCards({ pricing, action }: { pricing: RegionalPricing; action?: (plan: PlanId) => ReactNode }) {
+export function PlanCards({ pricing, action, yearly = false }: { pricing: RegionalPricing; yearly?: boolean; action?: (plan: PlanId) => ReactNode }) {
   return (
     <div className="group space-y-6">
     <fieldset className="mx-auto flex w-fit gap-1 rounded-full border border-line bg-panel p-1">
       <legend className="sr-only">Billing period</legend>
-      <label className={toggleOption}><input type="radio" name="billing-period" value="monthly" defaultChecked className="sr-only" />Monthly</label>
-      <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" className="sr-only" />Yearly <span>· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
+      <label className={toggleOption}><input type="radio" name="billing-period" value="monthly" defaultChecked={!yearly} className="sr-only" />Monthly</label>
+      <label className={toggleOption}><input type="radio" name="billing-period" value="yearly" defaultChecked={yearly} className="sr-only" />Yearly <span>· {12 - YEARLY_MONTHS_CHARGED} months free</span></label>
     </fieldset>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       {PLAN_IDS.map((id) => {

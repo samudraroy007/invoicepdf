@@ -34,7 +34,7 @@ export async function cancelPlan(formData: FormData) {
       await razorpayPost(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: atPeriodEnd });
     must(await db().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id));
     await audit(admin, "subscription.cancel", sub.user_id, { subscription: sub.provider_subscription_id, plan: sub.plan, at_period_end: atPeriodEnd });
-    msg = atPeriodEnd ? "Cancelled. They keep the plan until the paid period ends." : "Cancelled now (nothing was paid for this period).";
+    msg = atPeriodEnd || sub.current_period_end ? "Cancelled. They keep the plan until the paid period ends." : "Cancelled now (nothing was paid for this period).";
   } catch (e) {
     back(formData, "error", (e as Error).message);
   }
@@ -88,7 +88,8 @@ export async function endPlanNow(formData: FormData) {
       must(await db().from("subscriptions").update({ status: "cancelled", current_period_end: new Date().toISOString() }).eq("id", sub.id));
     } else {
       await razorpayPost(`/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: false });
-      must(await db().from("subscriptions").update({ cancel_at_period_end: true }).eq("id", sub.id));
+      // An upgrade stays authenticated until its first renewal, and the main app keeps it until the paid period ends, so end that too.
+      must(await db().from("subscriptions").update({ cancel_at_period_end: true, ...(sub.status === "authenticated" && { current_period_end: new Date().toISOString() }) }).eq("id", sub.id));
     }
     await audit(admin, "subscription.end_now", sub.user_id, { subscription: sub.provider_subscription_id, plan: sub.plan });
   } catch (e) {
@@ -148,6 +149,9 @@ export async function deleteCustomer(formData: FormData) {
     const live = must(await db().from("subscriptions").select("*").eq("user_id", userId).in("status", LIVE_STATUSES).maybeSingle());
     if (live && live.provider_plan_id !== MANUAL_PLAN_ID)
       await razorpayPost(`/subscriptions/${encodeURIComponent(live.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: false });
+    // Payment windows left open: closed too, or they could be paid for an account that is gone. One that already expired can't be.
+    const open = must(await db().from("subscriptions").select("provider_subscription_id").eq("user_id", userId).eq("status", "created")) ?? [];
+    await Promise.allSettled(open.map((s) => razorpayPost(`/subscriptions/${encodeURIComponent(s.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: false })));
 
     const bucket = db().storage.from(BUCKET);
     for (let round = 0; ; round++) {
