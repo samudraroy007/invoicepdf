@@ -122,7 +122,7 @@ describe("Phase 0 direct uploads on real PostgreSQL (127.0.0.1:54329/phaseb_test
     assert.equal(done.outcome, "created");
     await admin.query("update public.upload_intents set expires_at = now() - interval '3 hours', url_expires_at = now() - interval '3 hours'");
     const cs = await open(4);
-    const rs = await Promise.all(cs.map((c) => asService<{ r: { id: string }[] }>(c, "select public.claim_upload_cleanup(10, 900) as r").then((x) => x.rows[0].r)));
+    const rs = await Promise.all(cs.map((c) => asService<{ r: { id: string }[] }>(c, "select public.claim_upload_cleanup(10, 900) as r, pg_sleep(0.5)").then((x) => x.rows[0].r)));
     const claimed = rs.flat().map((r) => r.id);
     assert.equal(new Set(claimed).size, claimed.length, "no intent handed to two cleanups");
     assert.ok(!claimed.includes(ids[0]), "the finalized intent is never claimed");
