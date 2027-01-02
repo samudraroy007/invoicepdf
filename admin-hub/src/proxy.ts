@@ -53,7 +53,7 @@ export async function proxy(request: NextRequest) {
     clearActivity(redirect);
     return redirect;
   };
-  // scope "local": end only this browser's admin session, not the person's InvoicePDF session elsewhere.
+  // scope "local": end only this browser's admin session, not the person's InvoicePulls session elsewhere.
   const signOut = () => supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
 
   if (!isLoginPage) {

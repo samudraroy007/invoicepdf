@@ -144,7 +144,7 @@ function Welcome() {
       <div className="text-center">
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Turn supplier invoices into spreadsheet rows</h1>
         <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-muted text-pretty sm:text-base">
-          Upload invoice PDFs and InvoicePDF extracts the invoice details and line items for you to check and export.
+          Upload invoice PDFs and InvoicePulls extracts the invoice details and line items for you to check and export.
         </p>
         <Link href="/app/upload" className="btn-primary mt-6 px-4 py-2.5 text-base">
           <CloudUpload className="size-4" aria-hidden /> Upload your first invoice

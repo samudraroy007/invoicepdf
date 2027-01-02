@@ -97,6 +97,7 @@ test("webhooks: signed delivery of the owner's own invoice; free plans get none;
   assert.deepEqual(sent.map((s) => s.url), ["https://hooks.example/a"]);
   const { body, headers } = sent[0];
   assert.equal(headers["X-InvoicePDF-Signature"], `sha256=${createHmac("sha256", hook.secret).update(body).digest("hex")}`);
+  assert.equal(headers["X-InvoicePulls-Signature"], `sha256=${createHmac("sha256", hook.secret).update(body).digest("hex")}`);
   const e = JSON.parse(body);
   assert.equal(e.event, "invoice.extracted");
   assert.equal(e.document.invoice.invoiceNumber, "INV-1");

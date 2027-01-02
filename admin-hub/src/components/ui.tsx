@@ -9,7 +9,7 @@ export function Logo() {
         <span className="rounded-sm bg-chart-2" /><span className="rounded-sm bg-ink" />
       </span>
       <span className="leading-tight">
-        <span className="block font-semibold tracking-tight">InvoicePDF</span>
+        <span className="block font-semibold tracking-tight">InvoicePulls</span>
         <span className="block text-xs text-muted">Admin hub</span>
       </span>
     </Link>
@@ -50,6 +50,8 @@ export function Notice({ sp }: { sp: Record<string, string | string[] | undefine
 }
 
 const TONE: Record<string, string> = {
+  up: "bg-green-soft text-green",
+  down: "bg-red-soft text-red",
   active: "bg-green-soft text-green",
   authenticated: "bg-green-soft text-green",
   ready: "bg-green-soft text-green",

@@ -29,6 +29,22 @@ test("flags total mismatch, missing fields, bad line math, bad dates, duplicates
   for (const f of ["currency", "total", "lineItems.0.lineTotal", "dueDate", "invoiceNumber"]) assert.ok(fields.includes(f), f);
 });
 
+test("tax-inclusive bills and 5-cent rounding add up; a subtotal read as the total is still flagged", () => {
+  const sums = (p: Partial<Invoice>) => validateInvoice(inv(p)).filter((i) => i.kind === "mismatch").map((i) => i.field);
+  assert.deepEqual(sums({ subtotal: 15.9, taxAmount: 0.9, total: 15.9 }), []); // 6% inside
+  assert.deepEqual(sums({ subtotal: 717.97, taxAmount: 124.61, total: 717.97 }), []); // 21% inside
+  assert.deepEqual(sums({ subtotal: 100, taxAmount: 20, total: 100 }), ["total"]); // 20% on top, or 25% inside: ask
+  assert.deepEqual(sums({ subtotal: 741, taxAmount: 61.13, total: 741 }), ["total"]); // 8.25% on top
+  assert.deepEqual(sums({ subtotal: 15.9, taxAmount: 0.9, total: 16.9 }), ["total"]);
+  assert.deepEqual(sums({ currency: "MYR", subtotal: 33.92, total: 33.9 }), []);
+  assert.deepEqual(sums({ currency: "MYR", subtotal: 33.95, total: 33.9 }), ["total"]);
+  assert.deepEqual(sums({ subtotal: 33.92, total: 33.9 }), ["total"]); // USD has no cash rounding
+  // Unit prices before tax, amounts after it.
+  const lines = [item(1, 50, 53), item(2, 25, 53)];
+  assert.deepEqual(sums({ subtotal: 100, taxAmount: 6, total: 106, lineItems: lines }), []);
+  assert.deepEqual(sums({ subtotal: 100, taxAmount: 6, total: 106, lineItems: [item(1, 40, 53), item(2, 25, 53)] }), ["lineItems.0.lineTotal"]);
+});
+
 test("duplicates: definite vs possible, never on unrelated invoices", () => {
   const dup = (p: Partial<Invoice>, o: Parameters<typeof validateInvoice>[1]) =>
     validateInvoice(inv({ total: 100, ...p }), o).filter((i) => i.kind === "duplicate");

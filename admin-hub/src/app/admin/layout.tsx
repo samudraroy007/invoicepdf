@@ -2,7 +2,7 @@
 
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
-import { CreditCard, LayoutGrid, LoaderCircle, LogOut, ScrollText, ShieldCheck, TriangleAlert, Users, type LucideIcon } from "lucide-react";
+import { Activity, CreditCard, LayoutGrid, LoaderCircle, LogOut, ScrollText, ShieldCheck, TriangleAlert, Users, type LucideIcon } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "@/components/ui";
 import { clearAdminActivityClock, useInactivityLogout } from "@/hooks/useInactivityLogout";
@@ -12,6 +12,7 @@ const navItems = [
   { href: "/admin/customers", label: "Customers", short: "Customers", icon: Users },
   { href: "/admin/subscriptions", label: "Subscriptions", short: "Plans", icon: CreditCard },
   { href: "/admin/jobs", label: "Failed jobs", short: "Failed", icon: TriangleAlert },
+  { href: "/admin/uptime", label: "Uptime", short: "Uptime", icon: Activity },
   { href: "/admin/admins", label: "Admin users", short: "Admins", icon: ShieldCheck },
   { href: "/admin/audit-log", label: "Audit log", short: "Audit", icon: ScrollText },
 ];

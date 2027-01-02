@@ -1,6 +1,6 @@
 // Single source for the product name and public contact details. Rename the product here.
 export const BRAND = {
-  name: "InvoicePDF",
+  name: "InvoicePulls",
   tagline: "Invoices to accounting-ready data",
   description: "Process invoice PDFs in bulk, review the extracted values and export clean Excel or CSV files without manual data entry.",
   // shortcut: temporary personal address, replace with one on your own domain. No brackets: they would break the mail link.

@@ -96,7 +96,7 @@ export async function readSpreadsheet(buf: Uint8Array, fileName: string): Promis
 /** Cleaned workbook as .xlsx: one worksheet per sheet, header styled like the invoice exports. Values only. */
 export async function buildCleanXlsx(sheets: { name: string; rows: string[][] }[]): Promise<Uint8Array<ArrayBuffer>> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "InvoicePDF";
+  wb.creator = "InvoicePulls";
   // Excel rejects some characters and duplicate sheet names; names can collide after the 31-character cut.
   const used = new Set<string>();
   for (const [at, s] of sheets.entries()) {

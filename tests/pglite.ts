@@ -1,5 +1,5 @@
 // In-process Postgres (PGlite) with the real migrations applied, on small stand-ins for what Supabase provides:
-// the anon/authenticated/service_role roles, auth.users, auth.uid() and the storage tables. Roles get NO default
+// the anon/authenticated/service_role roles, auth.users, auth.uid(), the storage tables, pg_cron and pg_net (which only records what it was asked to send). Roles get NO default
 // table privileges (like a current Supabase project), but new functions are granted to the API roles by default (as
 // Supabase does), so every table privilege tested comes from a migration and every function revoke is exercised.
 // This checks the SQL, the GRANTs and the RLS policies; it is not a test against a real Supabase project.
@@ -19,6 +19,13 @@ export const SUPABASE_STANDIN = `
   create table storage.objects (bucket_id text, name text);
   alter table storage.objects enable row level security;
   create function storage.foldername(name text) returns text[] language sql as $$ select string_to_array(name, '/') $$;
+  create schema cron;
+  create function cron.schedule(name text, schedule text, command text) returns bigint language sql as $$ select 1::bigint $$;
+  create schema net;
+  create table net.sent (id bigint generated always as identity, url text, body jsonb);
+  create table net._http_response (id bigint, status_code int, timed_out boolean, error_msg text);
+  create function net.http_get(url text, timeout_milliseconds int) returns bigint language sql as $$ insert into net.sent (url) values ($1) returning id $$;
+  create function net.http_post(url text, body jsonb, timeout_milliseconds int) returns bigint language sql as $$ insert into net.sent (url, body) values ($1, $2) returning id $$;
 `;
 
 export async function migrate(db: PGlite) {

@@ -13,7 +13,7 @@ test("alerts carry no error message, are not repeated, and never throw", async (
   const secret = new TypeError("supplier Acme, total 500");
   await alert("billing: cancel", secret);
   await alert("billing: cancel", secret);
-  assert.deepEqual(bodies.map((b) => JSON.parse(b).content), ["InvoicePDF error: billing: cancel (TypeError)"]);
+  assert.deepEqual(bodies.map((b) => JSON.parse(b).content), ["InvoicePulls error: billing: cancel (TypeError)"]);
   fetchMock.mock.mockImplementation(async () => { throw new Error("offline"); });
   await alert("worker: run failed");
 });

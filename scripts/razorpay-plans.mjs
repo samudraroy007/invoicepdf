@@ -50,7 +50,7 @@ for (const w of wanted) {
   if (found) { map[w.priceKey] = found.id; continue; }
   const plan = await api("/plans", {
     period: w.period, interval: 1,
-    item: { name: `invoicepdf-${w.priceKey}`, amount, currency: w.currency },
+    item: { name: `InvoicePulls ${w.priceKey}`, amount, currency: w.currency },
     notes: { app: "invoicepdf", price_key: w.priceKey },
   });
   map[w.priceKey] = plan.id;

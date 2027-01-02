@@ -31,7 +31,7 @@ export const metadata: Metadata = { title: "Settings" };
 /** `later`: the section needs accounts, so its controls are rendered disabled and labelled as such. */
 function Section({ icon: Icon, title, description, later = false, children }: { icon: typeof UserRound; title: string; description: string; later?: boolean; children: ReactNode }) {
   return (
-    <section className="card grid gap-6 p-5 md:grid-cols-[240px_1fr] md:p-6" aria-labelledby={`s-${title}`}>
+    <section className="card grid grid-cols-[minmax(0,1fr)] gap-6 p-5 md:grid-cols-[240px_minmax(0,1fr)] md:p-6" aria-labelledby={`s-${title}`}>
       <div>
         <h2 id={`s-${title}`} className="flex items-center gap-2 font-semibold"><Icon className="size-4 text-muted" aria-hidden /> {title}</h2>
         <p className="mt-1 text-sm text-muted">{description}</p>

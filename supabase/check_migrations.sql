@@ -24,6 +24,7 @@ select migration, case when applied then 'applied' else 'MISSING' end as status 
   ('20261228000000_document_search',                   to_regprocedure('public.document_stats(uuid, timestamptz, text, text)') is not null),
   ('20261229000000_admin_weekly',                      to_regprocedure('public.admin_weekly(int)') is not null),
   ('20261231000000_allow_openai_extractor',         exists (select 1 from pg_constraint where conname = 'documents_extractor_check' and pg_get_constraintdef(oid) like '%openai%')),
-  ('20270101000000_document_sort',                     pg_get_functiondef(to_regprocedure('public.search_documents(uuid, jsonb, boolean, text, text, text, int, int)')) like '%''deletes''%')
+  ('20270101000000_document_sort',                     pg_get_functiondef(to_regprocedure('public.search_documents(uuid, jsonb, boolean, text, text, text, int, int)')) like '%''deletes''%'),
+  ('20270102000000_uptime_monitor',                    to_regclass('public.uptime_monitor') is not null)
 ) as m(migration, applied)
 order by migration;

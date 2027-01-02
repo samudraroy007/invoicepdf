@@ -22,6 +22,18 @@ function misreadHint(printed: number, expected: number) {
   return diff.length === 1 && CONFUSABLE.has(diff[0]) ? ` A "${diff[0][0]}" may have been misread for "${diff[0][1]}".` : "";
 }
 
+// Countries whose cash totals are rounded to 5 cents, so the printed total may be 2 cents off.
+const FIVE_CENT_CURRENCIES = ["MYR", "SGD", "AUD", "CAD", "CHF"];
+
+/**
+ * Is `tax` already inside `amount`? Only when it is a whole-number rate of the amount without it (0.90 in 15.90 = 6%)
+ * and not one of the amount itself: 100 + 20 tax with total 100 is more likely a subtotal read as the total.
+ */
+function taxIncluded(amount: number, tax: number) {
+  const wholeRate = (net: number) => !differs((net * Math.round((tax / net) * 100)) / 100, tax);
+  return tax > 0 && amount > tax && wholeRate(amount - tax) && !wholeRate(amount);
+}
+
 /** Duplicate-check normalisation. Unicode-aware so non-Latin names don't normalise to "". */
 export const dupKey = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -81,18 +93,21 @@ export function validateInvoice(
 
   const { subtotal, discount, taxAmount, total, amountPaid, amountDue } = inv;
   if (subtotal !== null && total !== null) {
-    const expected = subtotal - (discount ?? 0) + (taxAmount ?? 0);
-    if (differs(expected, total))
+    const net = subtotal - (discount ?? 0), expected = net + (taxAmount ?? 0);
+    const matches = (n: number) => !differs(n, total) || (FIVE_CENT_CURRENCIES.includes(inv.currency ?? "") && cents(total) % 5 === 0 && Math.abs(cents(n) - cents(total)) <= 2);
+    if (!matches(expected) && !(matches(net) && taxIncluded(net, taxAmount ?? 0)))
       add("total", "mismatch", `Subtotal − discount + tax = ${fmt(expected)}, but total is ${fmt(total)}.${misreadHint(total, expected)}`.replace(/\.$/, ""), "error");
   }
   if (total !== null && amountDue !== null && differs(total - (amountPaid ?? 0), amountDue))
     add("amountDue", "mismatch", `Total − paid = ${fmt(total - (amountPaid ?? 0))}, but amount due is ${fmt(amountDue)}`);
 
+  let linesIncludeTax = false;
   const lineTotals = inv.lineItems.map((l) => l.lineTotal).filter((n): n is number => n !== null);
   if (lineTotals.length && lineTotals.length === inv.lineItems.length) {
     const sum = lineTotals.reduce((a, b) => a + b, 0);
     // Line totals may be shown net (= subtotal) or tax-inclusive (= total); either is consistent.
     const target = subtotal ?? total;
+    linesIncludeTax = subtotal !== null && total !== null && differs(sum, subtotal) && !differs(sum, total);
     if (target !== null && differs(sum, target) && (total === null || differs(sum, total)))
       add("lineItems", "mismatch", `Line items sum to ${fmt(sum)}, but ${subtotal !== null ? "subtotal" : "total"} is ${fmt(target)}`, "error");
   }
@@ -111,7 +126,9 @@ export function validateInvoice(
     if (gst && l.taxRate !== null && !GST_RATES.includes(l.taxRate))
       add(`lineItems.${i}.taxRate`, "invalid", `${line}: ${l.taxRate}% is not a GST rate`, "warning", l.sourcePage);
     const base = l.quantity !== null && l.unitPrice !== null ? l.quantity * l.unitPrice - (l.discount ?? 0) : null;
-    if (base !== null && l.lineTotal !== null && differs(base, l.lineTotal) && differs(base + (l.taxAmount ?? 0), l.lineTotal))
+    // Unit price before tax, amount after it: the amounts are already confirmed by adding up to the total.
+    const taxOnTop = linesIncludeTax && base !== null && l.lineTotal !== null && l.lineTotal > base && l.lineTotal - base <= (taxAmount ?? 0);
+    if (base !== null && l.lineTotal !== null && differs(base, l.lineTotal) && differs(base + (l.taxAmount ?? 0), l.lineTotal) && !taxOnTop)
       add(`lineItems.${i}.lineTotal`, "mismatch", `${line}: qty × price = ${fmt(base)}, but line total is ${fmt(l.lineTotal)}.${misreadHint(l.lineTotal, base)}`.replace(/\.$/, ""), "warning", l.sourcePage);
     if (l.taxRate !== null && l.taxAmount !== null) {
       // The tax base may be qty × price, a net line total, or a tax-inclusive line total minus its tax.

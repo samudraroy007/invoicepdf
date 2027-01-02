@@ -1,4 +1,4 @@
-# InvoicePDF
+# InvoicePulls
 
 Supplier invoice PDFs → reviewed Excel workbooks, for bookkeepers.
 

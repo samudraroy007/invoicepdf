@@ -303,7 +303,7 @@ export function WebhooksManager({ hooks }: { hooks: Hook[] }) {
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted">Own software: check the <code>X-InvoicePDF-Signature</code> header, &ldquo;sha256=&rdquo; plus the HMAC-SHA256 of the raw body with the signing secret.</p>
+      <p className="text-xs text-muted">Own software: check the <code>X-InvoicePulls-Signature</code> header, &ldquo;sha256=&rdquo; plus the HMAC-SHA256 of the raw body with the signing secret.</p>
     </div>
   );
 }

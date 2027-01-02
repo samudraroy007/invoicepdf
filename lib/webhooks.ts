@@ -68,7 +68,9 @@ async function deliver(hook: Row, event: WebhookEvent, doc: Doc | null): Promise
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { userId, ...document } = doc ?? ({} as Doc);
   const body = JSON.stringify({ id: randomUUID(), event, createdAt: new Date().toISOString(), document: doc ? document : null });
-  const headers = { "Content-Type": "application/json", "X-InvoicePDF-Signature": `sha256=${createHmac("sha256", hook.secret).update(body).digest("hex")}` };
+  const signature = `sha256=${createHmac("sha256", hook.secret).update(body).digest("hex")}`;
+  // The old header stays for receivers set up before the rename.
+  const headers = { "Content-Type": "application/json", "X-InvoicePulls-Signature": signature, "X-InvoicePDF-Signature": signature };
   let status = await transport.post(hook.url, headers, body);
   if (!ok(status) && event !== "test") {
     await new Promise((r) => setTimeout(r, 2000));

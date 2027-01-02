@@ -25,7 +25,7 @@ export type Quality = {
 const SCAN_CODES: QualityCode[] = ["low_resolution", "low_contrast", "blurry", "skewed", "sideways"];
 
 export const POOR_SCAN_MESSAGE =
-  "This PDF appears to contain low-quality scanned pages. Some invoice values may not be readable. InvoicePDF will attempt extraction, but you may need to verify the results manually.";
+  "This PDF appears to contain low-quality scanned pages. Some invoice values may not be readable. InvoicePulls will attempt extraction, but you may need to verify the results manually.";
 export const HANDWRITING_MESSAGE =
   "Handwritten values may not be extracted reliably. For better results, upload a printed or digitally generated invoice instead.";
 export const VERIFY_REMINDER =

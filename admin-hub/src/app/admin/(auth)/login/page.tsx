@@ -25,7 +25,7 @@ function LoginContent() {
 
   return (
     <div className="card p-6 shadow-sm sm:p-8">
-      <h1 className="text-xl font-semibold tracking-tight">InvoicePDF Admin</h1>
+      <h1 className="text-xl font-semibold tracking-tight">InvoicePulls Admin</h1>
       <p className="mt-1.5 mb-6 text-sm text-muted">Staff only. Sign in with your Google account.</p>
       {error && (
         <p role="alert" className="mb-4 rounded-lg bg-red-soft px-3 py-2 text-sm text-red">

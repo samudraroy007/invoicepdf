@@ -48,13 +48,13 @@ const standIn = () => {
 };
 
 /**
- * Destroys and recreates everything the migrations own (schemas public, auth, storage) in phaseb_test. Fails closed:
+ * Destroys and recreates everything the migrations own (schemas public, auth, storage) and the cron and net stand-ins in phaseb_test. Fails closed:
  * the connection must have been opened by connect() and the server must still confirm the exact target. Logs the target.
  */
 export async function reset(client: Client) {
   if (!verified.has(client)) throw new Error("reset refused: not a connection opened by connect()");
   await verify(client);
-  console.info(`[pg-test] RESET ${TARGET_LABEL}: dropping schemas public, auth, storage`);
+  console.info(`[pg-test] RESET ${TARGET_LABEL}: dropping schemas public, auth, storage, cron, net`);
   await client.query("begin");
   try {
     await client.query(`
@@ -67,6 +67,8 @@ export async function reset(client: Client) {
       drop schema if exists public cascade;
       drop schema if exists auth cascade;
       drop schema if exists storage cascade;
+      drop schema if exists cron cascade;
+      drop schema if exists net cascade;
       create schema public;
       grant usage on schema public to public;`);
     await client.query(standIn());

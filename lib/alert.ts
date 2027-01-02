@@ -8,7 +8,7 @@ export async function alert(where: string, e?: unknown): Promise<void> {
   if (!url) return;
   const x = e as { code?: unknown; status?: unknown; name?: unknown } | null | undefined;
   const why = String(x?.code ?? x?.status ?? x?.name ?? "");
-  const text = `InvoicePDF error: ${where}${why ? ` (${why})` : ""}`;
+  const text = `InvoicePulls error: ${where}${why ? ` (${why})` : ""}`;
   // shortcut: quiet period per server instance, so a fresh instance can repeat an alert; store it if that gets noisy.
   if (Date.now() - (sent.get(text) ?? -QUIET_MS) < QUIET_MS) return;
   sent.set(text, Date.now());

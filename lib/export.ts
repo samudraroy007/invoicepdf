@@ -25,7 +25,7 @@ function sheet(wb: ExcelJS.Workbook, name: string, columns: Col[], rows: Record<
 
 export async function buildXlsx(docs: Doc[]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "InvoicePDF";
+  wb.creator = "InvoicePulls";
   const withInv = docs.filter((x) => x.invoice);
 
   sheet(wb, "Invoice Summary", [
@@ -80,7 +80,7 @@ export async function buildXlsx(docs: Doc[]): Promise<Buffer> {
 /** One sheet from a saved template's table: dates as Excel dates, numbers as numbers. */
 export async function buildTableXlsx(name: string, t: { header: string[]; rows: unknown[][] }): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "InvoicePDF";
+  wb.creator = "InvoicePulls";
   const keys = t.header.map((_, i) => `c${i}`);
   // Excel sheet names: at most 31 characters, none of [ ] : * ? / \
   sheet(wb, name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31) || "Export", t.header.map((header, i) => ({ header, key: keys[i], width: Math.max(10, Math.min(40, header.length + 4)) })),
@@ -112,7 +112,7 @@ const txRows = (docs: Doc[]) => docs.filter((d) => d.statement).flatMap((d) => d
 /** Transactions (one row each, in printed order), a summary per statement, and every open check. */
 export async function buildStatementsXlsx(docs: Doc[]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "InvoicePDF";
+  wb.creator = "InvoicePulls";
   sheet(wb, "Transactions", [
     d("Date", "date"), { header: "Description", key: "desc", width: 44 }, { header: "Reference", key: "ref", width: 16 },
     m("Debit", "debit"), m("Credit", "credit"), m("Balance", "balance"), { header: "Currency", key: "currency", width: 9 },

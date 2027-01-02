@@ -5,7 +5,7 @@ the main app.
 
 - **Sign-in:** Google, then a 6-digit code from an authenticator app. Only people listed in `admin_users` get in.
 - **Auto sign-out:** after 15 minutes of no activity.
-- **Pages:** Dashboard, Customers (with plan, pages used, documents), Subscriptions (cancel a plan), Failed jobs, Admin
+- **Pages:** Dashboard, Customers (with plan, pages used, documents), Subscriptions (cancel a plan), Failed jobs, Uptime, Admin
   users (superadmin adds or removes admins), Audit log (every sign-in and action).
 - **Cancel plan** does the same thing as the customer's own Cancel button: Razorpay cancels at the end of the paid
   period, and the app shows "Cancels on …".
@@ -17,7 +17,7 @@ Run it locally: `npm --prefix admin-hub install`, put the three Supabase lines f
 
 ### 1. Database (Supabase)
 
-1. Open supabase.com → your InvoicePDF project → **SQL Editor** → **New query**.
+1. Open supabase.com → your InvoicePulls project → **SQL Editor** → **New query**.
 2. Paste all of `supabase/migrations/20261207000000_admin_hub.sql` → **Run**. You should see "Success".
 3. Make yourself the first superadmin. You must have signed in to the main app with Google once. New query, put your
    Google email in, **Run**:
@@ -68,6 +68,22 @@ Skip this and Google sign-in lands on the main app instead of the hub.
 1. Open `https://<your-vercel-address>/admin/login` → **Continue with Google**.
 2. A QR code appears. Scan it with Google Authenticator (or Authy / 1Password) → type the 6 digits → **Verify**.
 3. You're on the Dashboard. Next time you only type the 6 digits.
+
+### 6. Uptime monitor and Discord alerts
+
+The database checks the customer site every 5 minutes. After two failed checks in a row it posts to Discord, and again
+when the site is back. It can't tell you that Supabase itself is down.
+
+1. Deploy the main site and the hub first. `<main site>/internal/health` must show `{"ok":true}`.
+2. Supabase → **SQL Editor** → **New query** → paste all of `supabase/migrations/20270102000000_uptime_monitor.sql` → **Run**.
+3. New query. Put in your site address and your Discord webhook address (the `ALERT_WEBHOOK_URL` value in `.env.local`) → **Run**:
+   ```sql
+   update public.uptime_monitor set url = 'https://<main site>/internal/health', webhook_url = 'https://discord.com/api/webhooks/...';
+   ```
+4. Within about 3 minutes Discord says "InvoicePulls uptime monitor is on". The hub's **Uptime** page shows **Up**.
+
+To turn it off (before planned work, say): `update public.uptime_monitor set url = null, request_id = null, up = null, failing_since = null;`. Turn it
+on again with step 3.
 
 To add another admin: they sign in to the main app with Google once, then you open **Admin users** → type their email →
 **Add or change role**.

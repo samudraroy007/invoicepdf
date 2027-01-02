@@ -16,7 +16,7 @@ export async function GET() {
   for (const f of data.all.filter((f) => f.factor_type === "totp" && f.status !== "verified")) {
     await supabase.auth.mfa.unenroll({ factorId: f.id });
   }
-  const { data: enrolled, error: enrollError } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "InvoicePDF Admin" });
+  const { data: enrolled, error: enrollError } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "InvoicePulls Admin" });
   if (enrollError) return NextResponse.json({ error: enrollError.message }, { status: 500 });
   return NextResponse.json({ factorId: enrolled.id, enrolled: false, qrCode: enrolled.totp.qr_code, secret: enrolled.totp.secret });
 }
