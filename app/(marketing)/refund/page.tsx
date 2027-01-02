@@ -19,6 +19,7 @@ export default function RefundPage() {
 
       <section><h2>Changing plan</h2>
         <p>An upgrade starts straight away, and you pay only the difference for the rest of the current period. A downgrade, or a switch between monthly and yearly billing, starts at your next renewal.</p>
+        <p>If you pay in Indian rupees, you pay for the upgraded plan in full, and we refund the unused part of your old plan to the original payment method. To move to a smaller plan or another billing period, cancel and choose the new plan when the current one ends.</p>
       </section>
 
       <section><h2>No refunds</h2>
@@ -33,6 +34,7 @@ export default function RefundPage() {
 
       <section><h2>The only exceptions</h2>
         <ul>
+          <li>The unused part of a plan paid in Indian rupees that you upgraded, as described above.</li>
           <li>You were charged twice, or charged after cancelling.</li>
           <li>The law where you live gives you a right to a refund that cannot be waived.</li>
         </ul>

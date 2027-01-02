@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { alert } from "@/lib/alert";
-import { findSubscription, priceKeyOf, providerPlanId, TOTAL_COUNT, type Interval } from "@/lib/billing";
+import { findSubscription, isUpgrade, mustReplace, priceKeyOf, providerPlanId, samePriceRegion, TOTAL_COUNT, type Interval } from "@/lib/billing";
 import { unauthorized } from "@/lib/owner";
 import { PLAN_IDS, type PlanId } from "@/lib/pricing";
 import { billingDb, razorpay, RazorpayError, razorpayKeyId } from "@/lib/razorpay";
@@ -30,15 +30,14 @@ export async function POST(req: Request) {
     if (sub.cancel_at_period_end) return bad("Your plan is set to cancel. Subscribe again after it ends to pick a new plan.", 409);
     const current = priceKeyOf(sub.provider_plan_id);
     if (!current) return bad("This plan can't be changed here. Contact support.", 409);
-    const region = current.priceKey.slice(current.plan.length + 1, current.priceKey.lastIndexOf("-")).replace(/^bank-/, ""); // e.g. "in-inr"
     const bank = typeof body?.bank === "boolean" ? body.bank : current.bank; // not sent: the add-on stays as it is
-    const priceKey = `${plan}${bank ? "-bank" : ""}-${region}-${interval}`;
+    const priceKey = samePriceRegion(current, plan, bank, interval);
     if (priceKey === current.priceKey) return bad("You're already on this plan.");
+    const upgrade = isUpgrade(current, plan, bank); // now; anything else: at renewal
+    if (mustReplace(current)) return bad(upgrade ? "Refresh the page, then try the upgrade again." : "Plans paid in rupees can't be switched down or to another billing period. Cancel this plan, then choose the new one after it ends.", 409);
     const planId = providerPlanId(priceKey, razorpayKeyId());
     if (!planId) return bad("Payments aren't available right now. Try again later.", 503);
 
-    // Costs more (bigger plan, or the add-on added to the same plan): now. Anything else: at renewal.
-    const upgrade = PLAN_IDS.indexOf(plan) > PLAN_IDS.indexOf(current.plan) || (plan === current.plan && bank && !current.bank);
     await razorpay("PATCH", `/subscriptions/${encodeURIComponent(sub.provider_subscription_id)}`, {
       plan_id: planId, schedule_change_at: upgrade ? "now" : "cycle_end", customer_notify: true,
       // Charges left are counted in billing periods: 10 yearly ones must not become 10 months.

@@ -7,7 +7,7 @@ import { CancelAnytime, PlanCards, RegionNote, pages } from "@/components/Pricin
 import { PageHeader } from "@/components/ui";
 import { repo } from "@/lib/repo";
 import { pageWorkspace } from "@/lib/owner";
-import { MANUAL_PLAN_ID, priceKeyOf } from "@/lib/billing";
+import { MANUAL_PLAN_ID, mustReplace, priceKeyOf } from "@/lib/billing";
 import { billingDate, pageLimit, recordedPagesThisMonth, shownSubscription } from "@/lib/razorpay";
 import { getDisplayPricing } from "@/lib/display-pricing";
 import { FREE_MONTHLY_PAGES, PLANS, planChange, type PlanId } from "@/lib/pricing";
@@ -54,6 +54,7 @@ export default async function BillingPage() {
   const canSubscribe = !sub || sub.status === "halted" || sub.status === "paused";
   const canChange = sub && (sub.status === "active" || sub.status === "authenticated") && !sub.cancel_at_period_end;
   const manual = sub?.provider_plan_id === MANUAL_PLAN_ID;
+  const replaces = canChange && priced && mustReplace(priced) ? PLANS[priced.plan].name : undefined; // upgrades go through checkout
   const renews = billingDate(sub?.current_period_end ?? null);
   const used = recorded ?? pagesThisMonth(await repo.listDocuments(owner));
   const pct = Math.min(100, Math.round((used / limit) * 100));
@@ -132,7 +133,7 @@ export default async function BillingPage() {
             }
             if (change === "current" || (!canSubscribe && !canChange && !manual))
               return <button type="button" disabled className="btn w-full justify-center">{change === "current" ? "Current plan" : `${ACTION_LABEL[change]} ${PLANS[id].name}`}</button>;
-            return <PlanButton plan={id} label={`${ACTION_LABEL[change]} ${PLANS[id].name}`} primary={primary} change={!canSubscribe && !manual} />;
+            return <PlanButton plan={id} label={`${ACTION_LABEL[change]} ${PLANS[id].name}`} primary={primary} change={!canSubscribe && !manual && !(replaces && change === "upgrade")} replaces={change === "upgrade" ? replaces : undefined} />;
           }}
         />
       </section>
@@ -140,7 +141,8 @@ export default async function BillingPage() {
       {sub && !canSubscribe && !manual && (
         <Card icon={Landmark} title="Bank statements add-on" aside={<span className="rounded-full bg-side px-2.5 py-0.5 text-xs font-medium text-muted">{bank ? "On" : "Off"}</span>}>
           <p className="mb-4 text-sm text-muted">Turn bank statement PDFs into Excel, with every running balance checked. Statement pages use your monthly pages.</p>
-          {canChange ? <BankAddOnButton plan={current!} interval={interval ?? "month"} on={bank} price={`${pricing.bankAddOn.label}`} />
+          {replaces && !bank ? <PlanButton plan={current!} label={`Add for ${pricing.bankAddOn.label}/month`} primary change={false} replaces={replaces} interval={interval ?? "month"} bank />
+            : canChange ? <BankAddOnButton plan={current!} interval={interval ?? "month"} on={bank} price={`${pricing.bankAddOn.label}`} />
             : <p className="text-sm text-muted">The add-on can be changed while your plan is active.</p>}
         </Card>
       )}

@@ -70,7 +70,9 @@ Built as below. Plans: `scripts/razorpay-plans.mjs` → `lib/razorpay-plans.json
 `notes.app = invoicepdf` because the Razorpay account is shared). Page limits: the plan's `monthly_page_limit`, or
 `FREE_MONTHLY_PAGES` without one, passed to the existing database limit (UTC calendar month, not the billing period).
 Plan changes keep the subscription's region and currency; upgrades apply now, downgrades and interval switches at renewal.
-Razorpay refuses plan changes on UPI Autopay and eMandate subscriptions (cancel and resubscribe instead).
+Razorpay refuses plan changes on subscriptions paid by an Indian card, UPI Autopay or eMandate. So with a rupee plan, an upgrade
+(or adding the bank add-on) opens checkout for a new subscription whose `notes.replaces` names the old one; once it is paid, the
+webhook cancels the old one and refunds its unused part. Downgrades and interval switches there: cancel and resubscribe.
 
 1. Server creates a Razorpay subscription for a plan → returns `subscription_id` → browser opens Razorpay Checkout.
 2. The browser's success callback grants **nothing**. It only shows "activating…" and may ask the server to re-fetch the subscription from Razorpay's API (server to server).

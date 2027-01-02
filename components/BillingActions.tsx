@@ -29,8 +29,11 @@ async function post(url: string, body?: unknown) {
   return json;
 }
 
-/** Subscribe (no plan yet) or change plan. Payment success grants nothing here: the webhook activates the plan. */
-export function PlanButton({ plan, label, primary, change }: { plan: PlanId; label: string; primary: boolean; change: boolean }) {
+/**
+ * Subscribe (no plan yet, or `replaces`: an upgrade that must be bought anew) or change plan. Payment success grants nothing here: the webhook activates the plan.
+ * `interval` and `bank` are given by the add-on button; otherwise they are what the page's toggle and box say.
+ */
+export function PlanButton({ plan, label, primary, change, replaces, interval, bank: withBank }: { plan: PlanId; label: string; primary: boolean; change: boolean; replaces?: string; interval?: "month" | "year"; bank?: boolean }) {
   const router = useRouter();
   const [state, setState] = useState<"idle" | "busy" | "activating" | "done">("idle");
   const [msg, setMsg] = useState<string | null>(null);
@@ -38,6 +41,7 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
   useEffect(() => { if (!change) loadCheckout().catch(() => {}); }, [change]);
 
   async function click() {
+    if (replaces && !confirm(`You pay for the new plan in full now. It replaces your ${replaces} plan as soon as you've paid, and the unused part of that plan is refunded to how you paid for it.`)) return;
     setMsg(null);
     setState("busy");
     try {
@@ -49,8 +53,8 @@ export function PlanButton({ plan, label, primary, change }: { plan: PlanId; lab
         setTimeout(() => router.refresh(), 3000);
         return;
       }
-      const bank = bankChosen();
-      const { subscriptionId, keyId } = await post("/api/billing/subscribe", { plan, interval: chosenInterval(), bank });
+      const bank = withBank ?? bankChosen();
+      const { subscriptionId, keyId } = await post("/api/billing/subscribe", { plan, interval: interval ?? chosenInterval(), bank });
       await loadCheckout();
       new window.Razorpay!({
         key: keyId,

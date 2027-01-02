@@ -382,6 +382,33 @@ test("a plan given by an admin: checkout opens, it stays until the new plan is p
   assert.deepEqual(undone, [], "nothing cancelled or refunded at Razorpay");
 });
 
+test("rupee upgrade: checkout opens, and once paid the old plan is cancelled and its unused half refunded, once", async () => {
+  const pro = testPlans["pro-bank-in-inr-month"];
+  await created(USER_A, "sub_A", pro);
+  const start = Math.floor(Date.now() / 1000) - 15 * 86400, end = start + 30 * 86400, now = start + 15 * 86400;
+  const charge = (id: string, planId: string, at: number, from: number, notes: object) => {
+    const raw = JSON.stringify({ entity: "event", event: "subscription.charged", created_at: at, payload: { subscription: { entity: { id, status: "active", plan_id: planId, current_start: from, current_end: from + 30 * 86400, notes: { app: "invoicepdf", ...notes } } }, payment: { entity: { id: `pay_${id}`, amount: 100_000 } } } });
+    return { raw, headers: new Headers({ "x-razorpay-signature": sign(raw), "x-razorpay-event-id": randomUUID() }) };
+  };
+  assert.equal((await send(charge("sub_A", pro, start, start, {}))).result, "applied");
+  const calls = fakeRazorpay();
+  const changed = (body: object) => change.POST(new Request("http://t/api/billing/change", { method: "POST", body: JSON.stringify(body) }));
+  assert.equal((await changed({ plan: "starter", interval: "month" })).status, 409);
+  assert.equal((await sub({ plan: "starter", interval: "month" })).status, 409, "a downgrade can't be bought on top");
+  assert.equal(calls.length, 0);
+  // From another country: the subscription's own currency and add-on are kept.
+  assert.equal((await sub({ plan: "business", interval: "month" }, "US")).status, 200);
+  const business = testPlans["business-bank-in-inr-month"];
+  assert.equal(calls[0].body.plan_id, business);
+  assert.equal((calls[0].body.notes as { replaces: string }).replaces, "sub_A");
+  const made: [string, unknown][] = [];
+  const deliver = (d: { raw: string; headers: Headers }) => handleWebhook(client, d.raw, d.headers, SECRET, async (path, body) => void made.push([path, body]));
+  assert.equal((await row("sub_A")).status, "active", "kept until the new plan is paid");
+  for (let i = 0; i < 2; i++) assert.equal((await deliver(charge("sub_1", business, now, now, { replaces: "sub_A" }))).result, "applied");
+  assert.deepEqual(made, [["/subscriptions/sub_A/cancel", { cancel_at_cycle_end: false }], ["/payments/pay_sub_A/refund", { amount: 50_000 }]]);
+  assert.deepEqual([(await row("sub_A")).status, (await row("sub_1")).status, (await row("sub_1")).plan, end > now], ["cancelled", "active", "business", true]);
+});
+
 test("change: a new billing period resets the charges left; the same period leaves them alone", async () => {
   await created(USER_A, "sub_A", testPlans["starter-t1-usd-year"]);
   await db.query("update public.subscriptions set status = 'active', plan = 'starter'");

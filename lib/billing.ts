@@ -50,6 +50,18 @@ export function priceKeyOf(planId: string): { priceKey: string; plan: PlanId; in
   return null;
 }
 
+type CurrentPlan = NonNullable<ReturnType<typeof priceKeyOf>>;
+/** The price key for `plan` in the region and currency of the current subscription. */
+export const samePriceRegion = (current: CurrentPlan, plan: PlanId, bank: boolean, interval: Interval) => {
+  const region = current.priceKey.slice(current.plan.length + 1, current.priceKey.lastIndexOf("-")).replace(/^bank-/, ""); // e.g. "in-inr"
+  return `${plan}${bank ? "-bank" : ""}-${region}-${interval}`;
+};
+/** Costs more: a bigger plan, or the bank add-on added to the same plan. */
+export const isUpgrade = (current: CurrentPlan, plan: PlanId, bank: boolean) =>
+  PLAN_IDS.indexOf(plan) > PLAN_IDS.indexOf(current.plan) || (plan === current.plan && bank && !current.bank);
+/** Razorpay can't change a subscription paid by an Indian card, UPI or bank mandate: an upgrade buys a new one that replaces it. */
+export const mustReplace = (current: CurrentPlan) => current.priceKey.includes("-in-inr-");
+
 /** X-Razorpay-Signature: hex HMAC-SHA256 of the raw body with the webhook secret, compared in constant time. */
 export function verifySignature(raw: string, signature: string | null, secret: string | undefined): boolean {
   if (!signature || !secret) return false;
@@ -137,10 +149,26 @@ export async function cancelAllSubscriptions(client: () => SupabaseClient, userI
 
 export type OrderEntity = { id?: string; amount?: number; amount_paid?: number; currency?: string; status?: string; notes?: Record<string, unknown> | unknown[] };
 export type Entity = { id?: string; status?: string; plan_id?: string; customer_id?: string | null; current_start?: number | null; current_end?: number | null; paid_count?: number; notes?: Record<string, unknown> | unknown[] };
-type EventBody = { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity }; payment?: { entity?: { id?: string } } } };
+type EventBody = { event?: unknown; created_at?: unknown; payload?: { subscription?: { entity?: Entity }; order?: { entity?: OrderEntity }; payment?: { entity?: { id?: string; amount?: number } } } };
 type Call = (path: string, body: unknown) => Promise<unknown>;
 const iso = (s: number | null | undefined) => (typeof s === "number" && s > 0 ? new Date(s * 1000).toISOString() : undefined);
 const AUDITED: Record<string, string> = { "subscription.activated": "subscription.activated", "subscription.cancelled": "subscription.cancelled" };
+
+/** Refunds the unused part of a plan that an upgrade replaced. Never throws: the old plan is already closed, so a retry would not come back here. */
+async function refundUnused(db: SupabaseClient, old: SubscriptionRow, now: number, call: Call) {
+  try {
+    const events = await rows<{ payload: EventBody }>("last_charge", db.from("billing_events").select("payload").eq("user_id", old.user_id)
+      .eq("event_type", "subscription.charged").order("received_at", { ascending: false }).limit(50));
+    const paid = events.find((e) => e.payload.payload?.subscription?.entity?.id === old.provider_subscription_id)?.payload.payload?.payment?.entity;
+    const start = Date.parse(old.current_period_start ?? ""), end = Date.parse(old.current_period_end ?? "");
+    if (!paid?.id || !paid.amount || !(end > start)) throw new Error("last charge not found");
+    const amount = Math.floor(paid.amount * Math.min(1, Math.max(0, (end - now) / (end - start))));
+    if (amount >= 100) await call(`/payments/${encodeURIComponent(paid.id)}/refund`, { amount }); // Razorpay's minimum is 1.00
+  } catch (e) {
+    console.error(`[billing] ${JSON.stringify({ event: "upgrade_refund_failed", subscription: old.id })}`);
+    await alert("billing: upgrade paid, but the old plan's unused part was not refunded; refund it in Razorpay", e);
+  }
+}
 
 /**
  * Handles one Razorpay webhook delivery and returns the HTTP status to answer with. 400: bad signature or body.
@@ -210,16 +238,19 @@ export async function applyEvent(client: () => SupabaseClient, eventId: string, 
   // Out of order: an older event never overwrites a newer one. Same second is applied (activated + charged often share it).
   if (row.last_event_at && at < Date.parse(row.last_event_at)) return done("stale", row.user_id);
 
+  // A repeat finds it already cancelled or refunded, which is fine; anything else throws so Razorpay retries.
+  const once = (path: string, payload: unknown) => call(path, payload).catch((e) => {
+    if (!/already|not cancellable/i.test((e as { description?: string }).description ?? "")) throw e;
+  });
+  // The subscription this one was bought to replace (written by our server in /api/billing/subscribe).
+  const replaces = typeof notes.replaces === "string" ? notes.replaces : "";
+
   // Paid twice: a subscription that never ran here is being paid while another of theirs is live. Stop it and give the
   // money back. Before the age check, because the charge to refund can arrive after a newer event.
   const paymentId = event === "subscription.charged" ? body.payload?.payment?.entity?.id : undefined;
   if (!row.current_period_start && !isLive(row.status) && (paymentId || isLive(sub.status))) {
-    const [other] = await rows<SubscriptionRow>("other_live", db.from("subscriptions").select("*").eq("user_id", row.user_id).neq("provider_plan_id", MANUAL_PLAN_ID).in("status", [...LIVE_STATUSES]).limit(1));
+    const [other] = await rows<SubscriptionRow>("other_live", db.from("subscriptions").select("*").eq("user_id", row.user_id).neq("provider_plan_id", MANUAL_PLAN_ID).neq("provider_subscription_id", replaces).in("status", [...LIVE_STATUSES]).limit(1));
     if (other) {
-      // A repeat finds it already cancelled or refunded, which is fine; anything else throws so Razorpay retries.
-      const once = (path: string, payload: unknown) => call(path, payload).catch((e) => {
-        if (!/already|not cancellable/i.test((e as { description?: string }).description ?? "")) throw e;
-      });
       await once(`/subscriptions/${encodeURIComponent(sub.id)}/cancel`, { cancel_at_cycle_end: false });
       if (paymentId) await once(`/payments/${encodeURIComponent(paymentId)}/refund`, {});
       const up = await db.from("subscriptions").update({ status: "cancelled" }).eq("id", row.id);
@@ -230,14 +261,19 @@ export async function applyEvent(client: () => SupabaseClient, eventId: string, 
     }
   }
 
-  // A plan given by an admin makes way for the paid one (only one may be live), but not before the payment went through.
+  // A plan given by an admin, or the one this upgrade replaces, makes way for the paid one (only one may be live), but not before the payment went through.
   if (!isLive(row.status) && isLive(sub.status)) {
-    const [given] = await rows<SubscriptionRow>("given_plan", db.from("subscriptions").select("*").eq("user_id", row.user_id).eq("provider_plan_id", MANUAL_PLAN_ID).in("status", [...LIVE_STATUSES]).limit(1));
+    const [live] = await rows<SubscriptionRow>("replaced_plan", db.from("subscriptions").select("*").eq("user_id", row.user_id).neq("id", row.id).in("status", [...LIVE_STATUSES]).limit(1));
+    const given = live && (live.provider_plan_id === MANUAL_PLAN_ID || live.provider_subscription_id === replaces) ? live : undefined;
     // Left unprocessed on purpose: the activated or charged event does the switch.
     if (given && sub.status !== "active" && !paymentId) return { status: 200, result: "waiting" };
     if (given) {
-      const end = await db.from("subscriptions").update({ status: "cancelled", current_period_end: new Date().toISOString() }).eq("id", given.id);
-      if (end.error) throw toRepoError("end_given_plan", end.error);
+      const bought = given.provider_plan_id !== MANUAL_PLAN_ID;
+      if (bought) await once(`/subscriptions/${encodeURIComponent(given.provider_subscription_id)}/cancel`, { cancel_at_cycle_end: false });
+      // Only the delivery that closes the old plan refunds it: activated and charged arrive together.
+      const ended = await rows<{ id: string }>("end_replaced_plan", db.from("subscriptions").update({ status: "cancelled", current_period_end: new Date().toISOString() })
+        .eq("id", given.id).in("status", [...LIVE_STATUSES]).select("id"));
+      if (bought && ended.length) await refundUnused(db, given, at, call);
     }
   }
 
